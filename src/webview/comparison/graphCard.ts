@@ -6,7 +6,7 @@ import { convertDisplayUnit, preferredDisplayUnit, resolveDisplayUnit } from '..
 import type { ComparisonSeriesDto, ComparisonTargetStateDto } from '../../extension/comparison/comparisonProtocol';
 import type { SignalGroupDto } from '../../extension/editors/rawLogProtocol';
 import { layoutTimestampMarker, timestampGutterRows, paintTimestampConnector, paintValueBoxes, type HoverLabelRect, type ValueBox } from '../shared/chartHoverLabels';
-import { crossesSeriesGap, displaySeriesRange, interpolatedSeriesSample, SeriesPath, seriesReceivePointLimit } from '../shared/chartSeries';
+import { crossesSeriesGap, displaySeriesRange, interpolatedSeriesSample, hasEveryReceiveTime, SeriesPath } from '../shared/chartSeries';
 import { chartWheelGesture, wheelZoomFactor } from '../shared/chartWheel';
 import { enhanceChoiceSelect } from '../shared/choiceGroup';
 import { graphDisplayPolicy, partitionActualGraphs } from '../shared/graphDisplayPolicy';
@@ -547,7 +547,7 @@ export class GraphCard implements ComparisonCard {
       }));
       const values = hover === undefined ? [] : own.flatMap(({ entry, displayUnit }) => { const sample = interpolatedSeriesSample(entry.series, entry.anchor + hover, this.connectGaps); return sample ? [`${this.valueLabel(entry, sample.value, displayUnit, normalized)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}`] : []; });
       return { name: definitions.get(signalId)?.name ?? signalId, color: this.color(signalId), emphasized: highlighted === signalId, markers: markerValues, value: values.length ? values.join('  ') : undefined,
-        lines: own.map(({ entry, displayUnit }) => ({ runs: laneRuns(entry.series, (value) => this.value(entry, value, displayUnit, normalized), this.connectGaps, entry.anchor), dash: dashFor(entry.targetIndex), complete: entry.series.totalSamplesInRange <= entry.series.samples.length })) };
+        lines: own.map(({ entry, displayUnit }) => ({ runs: laneRuns(entry.series, (value) => this.value(entry, value, displayUnit, normalized), this.connectGaps, entry.anchor), dash: dashFor(entry.targetIndex), complete: hasEveryReceiveTime(entry.series) })) };
     });
     const left = 72; const right = groups.length > 1 ? 72 : 24;
     paintChartLanes(context, lanes, { left, width: Math.max(32, width - left - right), top }, { start: range.start, end: range.end === range.start ? range.start + 1 : range.end }, { cursor: hover, markers: markers.map((marker) => marker.time), selection: interactive ? this.selection : undefined });
@@ -587,7 +587,7 @@ export class GraphCard implements ComparisonCard {
       for (const entry of group.entries) {
         const color = this.color(entry.signalId);
         context.save(); context.beginPath(); context.rect(left, laneTop, plotW, laneHeight); context.clip(); context.setLineDash(dashFor(entry.targetIndex)); context.strokeStyle = color;
-        context.lineWidth = highlighted === entry.signalId ? 3 : 1.5; const path = new SeriesPath(context, seriesReceivePointLimit(plotW, entry.series, xMin + entry.anchor, xMax + entry.anchor), left, left + plotW); let previous: number | undefined;
+        context.lineWidth = highlighted === entry.signalId ? 3 : 1.5; const path = new SeriesPath(context, hasEveryReceiveTime(entry.series), left, left + plotW); let previous: number | undefined;
         for (const sample of entry.series.samples) {
           const value = this.value(entry, sample.value, group.displayUnit, normalized); const usable = Number.isFinite(value) && (sample.quality === undefined || sample.quality === 'valid');
           if (!usable) { if (!this.connectGaps) path.end(); continue; }

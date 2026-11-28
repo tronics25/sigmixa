@@ -1,5 +1,5 @@
 import type { SignalSample } from '../../core/signal/signal';
-import { crossesSeriesGap, receivePointLimit, SeriesPath } from './chartSeries';
+import { crossesSeriesGap, SeriesPath } from './chartSeries';
 import { paintValueBoxes, type HoverLabelRect } from './chartHoverLabels';
 import { t } from './i18n';
 import type { ChartContext } from './svgCanvas';
@@ -118,8 +118,7 @@ export function paintChartLanes(context: ChartContext, lanes: readonly ChartLane
       context.fillStyle = fill; context.setLineDash([]);
       for (const points of line.runs) { if (points.length < 2) continue; context.beginPath(); context.moveTo(x(points[0].time), bandBottom); for (const point of points) context.lineTo(x(point.time), y(point.value)); context.lineTo(x(points[points.length - 1].time), bandBottom); context.closePath(); context.fill(); }
       context.strokeStyle = lane.color; context.lineWidth = lane.emphasized ? 3 : 1.5; context.setLineDash([...(line.dash ?? [])]);
-      const times = { *[Symbol.iterator]() { for (const run of line.runs) for (const point of run) yield point.time; } };
-      const path = new SeriesPath(context, receivePointLimit(plotWidth, line.complete === true, times, view.start, view.end), left, right);
+      const path = new SeriesPath(context, line.complete === true, left, right);
       for (const points of line.runs) { for (const point of points) path.point(x(point.time), y(point.value)); path.end(); }
       path.stroke();
       const value = cursor === undefined ? undefined : valueAt(line.runs, cursor);

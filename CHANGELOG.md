@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Graphs now show when each value was received: a dot on the line at each received value. The dots appear by themselves once you zoom in far enough that they stand apart, and go away when you zoom out, so the line stays clean. A value with no neighbour on its line (received once, or once between breaks in reception) gets the same dot under the same rule. In Visualize (also with lanes open), on the comparison screen, in HTML reports and on saved images.
+- Graphs now show when each value was received: a dot on the line at each received value. The dots appear by themselves wherever values stand apart (about 10 pixels from the values before and after them), and stay off where values are crowded together, so the line stays clean: a line that is mostly sparse with one dense burst shows dots on the sparse part only, and zooming into the burst brings its dots out. A value with no neighbour on its line (received once, or once between breaks in reception) gets the same dot under the same rule. In Visualize (also with lanes open), on the comparison screen, in HTML reports and on saved images.
 
 ## 2.5.0 - 2026-11-23
 

@@ -16,7 +16,7 @@ import { dragClipEdge } from '../../core/project/clipRangeEdit';
 import { drawClipSpans } from '../shared/clipSpans';
 import { t } from '../shared/i18n';
 import { convertDisplayUnit, preferredDisplayUnit, resolveDisplayUnit } from '../../core/units/displayUnit';
-import { crossesSeriesGap, displaySeriesRange, interpolatedSeriesSample, SeriesPath, seriesReceivePointLimit } from '../shared/chartSeries';
+import { crossesSeriesGap, displaySeriesRange, interpolatedSeriesSample, hasEveryReceiveTime, SeriesPath } from '../shared/chartSeries';
 import { MeasuredSamples, measuredValueLabel, type MeasuredSampleQuery } from '../shared/measuredSamples';
 import { chartWheelGesture, wheelPanRange, wheelZoomFactor } from '../shared/chartWheel';
 import { createLegendEntry, markUnmeasured } from '../shared/signalLegend';
@@ -501,7 +501,7 @@ export class TimeSeriesView {
       // Each marker's value as the graph labels it: the measured sample nearest the marker.
       const markers = markerTimes.flatMap(({ id, timestamp }) => { const measured = this.measured.sample(`marker:${id}`, item.definition.id); if (!measured) return []; const value = seriesDisplayValue(item, measured.value, this.mode, displayUnit); return Number.isFinite(value) ? [{ time: timestamp, sampleTime: measured.timestamp, value, text: measuredValueLabel(`${displayValueLabel(item, measured.value, this.mode, displayUnit)}${measured.valueLabel ? ` (${measured.valueLabel})` : ''}`, measured.timestamp, timestamp) }] : []; });
       return { markers, name: item.definition.name, color: this.color(item.definition.id), emphasized: interactions && item.definition.id === this.highlightedSignalId,
-        lines: [{ runs: laneRuns(item, (value) => seriesDisplayValue(item, value, this.mode, displayUnit), this.connectGaps), complete: item.totalSamplesInRange <= item.samples.length }],
+        lines: [{ runs: laneRuns(item, (value) => seriesDisplayValue(item, value, this.mode, displayUnit), this.connectGaps), complete: hasEveryReceiveTime(item) }],
         value: sample ? `${displayValueLabel(item, sample.value, this.mode, displayUnit)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}` : undefined };
     });
     // The Trace line follows the graph's rule: from the first real sample on, while it is shown.
@@ -555,7 +555,7 @@ export class TimeSeriesView {
         context.save(); context.beginPath(); context.rect(left, laneTop, plotW, laneHeight); context.clip();
         for (const item of group.items) {
           const color = this.color(item.definition.id); context.strokeStyle = color; context.lineWidth = interactions && item.definition.id === this.highlightedSignalId ? 3 : 1.5;
-          const path = new SeriesPath(context, seriesReceivePointLimit(plotW, item, this.viewRange!.start, this.viewRange!.end), left, left + plotW); let previousTimestamp: number | undefined;
+          const path = new SeriesPath(context, hasEveryReceiveTime(item), left, left + plotW); let previousTimestamp: number | undefined;
           for (const sample of item.samples) {
             const value = seriesDisplayValue(item, sample.value, this.mode, group.displayUnit); const usable = Number.isFinite(value) && (sample.quality === undefined || sample.quality === 'valid');
             if (!usable) { if (!this.connectGaps) path.end(); continue; }
