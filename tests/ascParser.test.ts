@@ -33,3 +33,19 @@ test('does not zero-fill a truncated payload', () => {
   const result = parseAscLine('1.0 1 123 Rx d 4 01 02', context);
   assert.equal(result.type, 'diagnostic');
 });
+
+test('reads the standard Vector ASC header and footer lines without a warning', () => {
+  for (const line of [
+    'Begin Triggerblock Sat Nov 28 04:59:46.401 2026', 'begin triggerblock', 'Begin TriggerBlock',
+    ' 0.000000 Start of measurement', 'Start of measurement', '   12.5 start of measurement',
+    'End TriggerBlock', 'End Triggerblock  ',
+    'internal events logged', 'no internal events logged', '// version 9.0.0', 'timestamps absolute',
+  ]) assert.deepEqual(parseAscLine(line, context), { type: 'ignored' }, line);
+});
+
+test('still warns about rows that only begin like a standard line', () => {
+  for (const line of ['End TriggerBlock 1 123 Rx d 1 00', '0.0 Start of measurement now', '1.0 1 Start of measurement']) {
+    const result = parseAscLine(line, context);
+    assert.equal(result.type, 'diagnostic', line);
+  }
+});

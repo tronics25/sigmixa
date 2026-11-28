@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- Fixed the RAW log listing standard lines of Vector ASC files as unsupported rows. ASC files written by CANoe, CANalyzer or python-can begin and end with lines such as `Begin Triggerblock`, `Start of measurement` and `End TriggerBlock`, which hold no frame. They no longer appear under **Diagnostics**.
+
 ## 2.5.0 - 2026-11-23
 
 - Added a city drive to the sample workspace: a three-minute drive through city streets, onto a highway and into hard braking behind a car ahead, with prepared views and Clips.

@@ -22,6 +22,13 @@ export type AscLineResult =
   | { readonly type: 'ignored' }
   | { readonly type: 'diagnostic'; readonly diagnostic: Diagnostic };
 
+/**
+ * Header, footer and other non-frame lines that Vector ASC writers (CANoe, CANalyzer, python-can) put in every file:
+ * comments (`// version 9.0.0`), `internal events logged` / `no internal events logged`, a `timestamps …` line,
+ * `Begin Triggerblock <date>`, `<time> Start of measurement` and `End TriggerBlock`. They carry no frame and are read
+ * without a warning.
+ */
+const META_RE = /^(?:\/\/|(?:no\s+)?internal\s+events\b|timestamps\b|begin\s+triggerblock\b|end\s+triggerblock\s*$|(?:[+\-]?\d+(?:\.\d+)?\s+)?start\s+of\s+measurement\s*$)/i;
 const CLASSIC_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+(\d+)\s+([0-9A-Fa-f]+x?)\s+(Rx|Tx)\s+([dr])\s+(\d+)\s*(.*)$/;
 const FD_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+CANFD\s+(.+)$/i;
 
@@ -91,7 +98,7 @@ export function parseAscLine(line: string, context: AscParseContext): AscLineRes
   if (!trimmed) return { type: 'ignored' };
   if (/^base\s+/i.test(trimmed)) return { type: 'base', base: /\bdec\b/i.test(trimmed) ? 'dec' : 'hex' };
   if (/^date\s/i.test(trimmed)) { const start = parseAscDate(trimmed); return start === undefined ? { type: 'ignored' } : { type: 'date', start }; }
-  if (/^(\/\/|internal events|timestamps)/i.test(trimmed)) return { type: 'ignored' };
+  if (META_RE.test(trimmed)) return { type: 'ignored' };
   const fd = FD_RE.exec(line);
   if (fd) return parseFd(fd[1], fd[2], context);
   const classic = CLASSIC_RE.exec(line);
