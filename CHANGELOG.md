@@ -1,5 +1,12 @@
 # Change Log
 
+## Unreleased
+
+- Added **condition search**. Write a condition such as `[Engine].[Speed] > 3000 and [Gear] == "D"`: name a Signal as `[Frame].[Signal]` (or `[Signal]` when only one frame has that name), compare with `>` `>=` `<` `<=` `==` `!=`, test for a change with `changes`, combine with `and`, `or`, `not` and brackets, and add `for 3s` to require that the condition has held for that long. Signals of other frames are read at their last received value. While typing, the box offers Signal names, then comparisons; click a part of the condition to pick a different one. A condition that cannot be used turns the box red and says why, such as a Signal the log does not have.
+- The RAW log search box has a new **ƒx** button. With it on, the box takes a condition and shows only the rows of frames carrying the Signals it names, at the times the condition holds. Frame fields can be used too: `id`, `ch`, `dir` (`Rx`/`Tx`), `dlc` and `data[n]` (byte n), with `&` to test bits, such as `id == 0x2A0 and data[0] & 0x80 != 0`.
+- The Table has a condition box above it. It shows only the rows where the condition holds, with the count of all rows beside.
+- Visualize has a **Condition search** panel. Give a start condition and, optionally, an end condition, which must come within a number of seconds after the start when one is given. Each result runs from the moment the start condition turns true to the first moment the end condition turns true after it (without an end condition: for as long as the start condition holds), with a margin added before and after (1 second unless changed). Results are listed with their start, end and duration, and marked on every graph as #1, #2, …; click one to make it the selected range. **Selected to Clip** makes a Clip of the selected result, and **All to Clips** makes one Clip of each result, numbered, after asking once for their name. A search lists at most 10,000 results, and says so when it stops there. Conditions are not saved.
+
 ## 2.5.0 - 2026-11-23
 
 - Added a city drive to the sample workspace: a three-minute drive through city streets, onto a highway and into hard braking behind a car ahead, with prepared views and Clips.

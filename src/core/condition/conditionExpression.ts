@@ -1,0 +1,274 @@
+/**
+ * The condition language shared by the RAW Log, the Table and Visualize's condition search, e.g.
+ * `[EngineData].[EngSpeed] > 3000 and [Gear] == "D" for 3s`.
+ *
+ * - Signals: `[Frame].[Signal]`, `[Signal]` when the name is unique in the log, or the same without brackets.
+ * - Frame fields (RAW Log rows): `id`, `ch`, `dir`, `dlc`, `data[n]` (byte n), `time`.
+ * - Compare: `>` `>=` `<` `<=` `==` (`=`) `!=`; `&` masks bits (`data[0] & 0x80`); `changes` (the value changed).
+ * - Combine: `and` `or` `not` `( )` (also `&&` `||` `!`); `for 3s` (also `ms`) means "has held for at least that long".
+ *
+ * Parsing gives every token with its place, so the input box can colour it and let a part be picked again.
+ */
+
+export type ConditionTokenKind = 'signal' | 'field' | 'number' | 'string' | 'operator' | 'keyword' | 'paren' | 'duration' | 'unknown';
+export interface ConditionToken { readonly kind: ConditionTokenKind; readonly text: string; readonly start: number; readonly end: number }
+export interface ConditionError { readonly message: string; readonly japanese: string; readonly start: number; readonly end: number }
+
+export type CompareOperator = '>' | '>=' | '<' | '<=' | '==' | '!=';
+export type FrameField = 'id' | 'ch' | 'dir' | 'dlc' | 'time';
+export interface SignalOperand { readonly kind: 'signal'; readonly frame?: string; readonly name: string; readonly start: number; readonly end: number }
+export type ConditionOperand =
+  | SignalOperand
+  | { readonly kind: 'number'; readonly value: number }
+  | { readonly kind: 'string'; readonly value: string }
+  | { readonly kind: 'field'; readonly field: FrameField }
+  | { readonly kind: 'data'; readonly index: number }
+  | { readonly kind: 'mask'; readonly value: ConditionOperand; readonly mask: ConditionOperand };
+export type ConditionNode =
+  | { readonly kind: 'compare'; readonly left: ConditionOperand; readonly operator: CompareOperator; readonly right: ConditionOperand }
+  | { readonly kind: 'changes'; readonly signal: SignalOperand }
+  | { readonly kind: 'and' | 'or'; readonly items: readonly ConditionNode[] }
+  | { readonly kind: 'not'; readonly item: ConditionNode }
+  | { readonly kind: 'hold'; readonly item: ConditionNode; readonly seconds: number };
+
+export interface ParsedCondition { readonly tokens: readonly ConditionToken[]; readonly node?: ConditionNode; readonly error?: ConditionError }
+
+/** Longer inputs are refused rather than read (a pasted log line, not a condition). */
+export const CONDITION_MAX_LENGTH = 2000;
+const MAX_DEPTH = 64;
+const KEYWORDS = new Set(['and', 'or', 'not', 'for', 'changes']);
+const FIELDS = new Set<FrameField>(['id', 'ch', 'dir', 'dlc', 'time']);
+
+const fail = (message: string, japanese: string, start: number, end: number): ConditionError => ({ message, japanese, start, end });
+
+/** Splits the text into tokens; never throws. An unreadable part becomes an `unknown` token and an error. */
+export function tokenizeCondition(text: string): { readonly tokens: ConditionToken[]; readonly error?: ConditionError } {
+  const tokens: ConditionToken[] = []; let error: ConditionError | undefined;
+  const push = (kind: ConditionTokenKind, start: number, end: number) => tokens.push({ kind, text: text.slice(start, end), start, end });
+  let at = 0;
+  while (at < text.length) {
+    const char = text[at];
+    if (/\s/.test(char)) { at++; continue; }
+    const start = at;
+    if (char === '[') {
+      // `[Frame].[Signal]` or `[Signal]`: one signal token. A name may hold anything but `]`.
+      const close = text.indexOf(']', at + 1);
+      if (close < 0) { push('unknown', start, text.length); error ??= fail('Missing "]".', '「]」がありません', start, text.length); break; }
+      at = close + 1;
+      if (text[at] === '.' && text[at + 1] === '[') {
+        const second = text.indexOf(']', at + 2);
+        if (second < 0) { push('unknown', start, text.length); error ??= fail('Missing "]".', '「]」がありません', start, text.length); break; }
+        at = second + 1;
+      }
+      push('signal', start, at); continue;
+    }
+    if (char === '"' || char === '\'') {
+      const close = text.indexOf(char, at + 1);
+      if (close < 0) { push('unknown', start, text.length); error ??= fail('Missing closing quote.', '閉じる引用符がありません', start, text.length); break; }
+      at = close + 1; push('string', start, at); continue;
+    }
+    if (/[0-9]/.test(char) || (char === '.' && /[0-9]/.test(text[at + 1] ?? '')) || (char === '-' && /[0-9.]/.test(text[at + 1] ?? '') && expectsOperand(tokens))) {
+      const match = /^-?(?:0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(ms|s)?(?![\w.])/i.exec(text.slice(at));
+      if (!match) { const word = /^[^\s()]+/.exec(text.slice(at))![0]; push('unknown', start, at + word.length); error ??= fail(`Not a number: ${word}`, `数値として読めません: ${word}`, start, at + word.length); at += word.length; continue; }
+      at += match[0].length; push(match[1] ? 'duration' : 'number', start, at); continue;
+    }
+    const two = text.slice(at, at + 2);
+    if (['>=', '<=', '==', '!=', '&&', '||'].includes(two)) { at += 2; push(two === '&&' || two === '||' ? 'keyword' : 'operator', start, at); continue; }
+    if ('<>=&'.includes(char)) { at++; push('operator', start, at); continue; }
+    if (char === '!') { at++; push('keyword', start, at); continue; }
+    if (char === '(' || char === ')') { at++; push('paren', start, at); continue; }
+    const word = /^[A-Za-z_À-￿][\wÀ-￿]*(?:\.[A-Za-z_À-￿][\wÀ-￿]*)?(?:\[\d+\])?/.exec(text.slice(at));
+    if (word) {
+      at += word[0].length; const lower = word[0].toLowerCase();
+      push(KEYWORDS.has(lower) ? 'keyword' : FIELDS.has(lower as FrameField) || /^data\[\d+\]$/.test(lower) ? 'field' : 'signal', start, at); continue;
+    }
+    at++; push('unknown', start, at); error ??= fail(`Unexpected "${char}".`, `「${char}」は使えません`, start, at);
+  }
+  return { tokens, error };
+}
+
+function expectsOperand(tokens: readonly ConditionToken[]): boolean {
+  const last = tokens[tokens.length - 1];
+  return !last || last.kind === 'operator' || last.kind === 'keyword' || (last.kind === 'paren' && last.text === '(');
+}
+
+/** Reads a condition. An empty text gives neither a node nor an error. */
+export function parseCondition(text: string): ParsedCondition {
+  if (text.length > CONDITION_MAX_LENGTH) return { tokens: [], error: fail(`The condition is longer than ${CONDITION_MAX_LENGTH} characters.`, `条件が ${CONDITION_MAX_LENGTH} 文字を超えています`, 0, text.length) };
+  const { tokens, error } = tokenizeCondition(text);
+  if (error) return { tokens, error };
+  if (!tokens.length) return { tokens };
+  let at = 0; let depth = 0;
+  const peek = () => tokens[at];
+  const word = (token: ConditionToken | undefined) => token?.text.toLowerCase();
+  const end = text.length;
+  const errorAt = (token: ConditionToken | undefined, message: string, japanese: string): never => { throw fail(message, japanese, token?.start ?? end, token?.end ?? end); };
+  const isAnd = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'and' || token.text === '&&');
+  const isOr = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'or' || token.text === '||');
+  const isNot = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'not' || token.text === '!');
+
+  const expression = (): ConditionNode => {
+    if (++depth > MAX_DEPTH) errorAt(peek(), 'The condition is nested too deeply.', '条件の入れ子が深すぎます');
+    let node = orExpression();
+    if (peek()?.kind === 'keyword' && word(peek()) === 'for') {
+      const forToken = tokens[at++]; const duration = peek();
+      if (duration?.kind !== 'duration' && duration?.kind !== 'number') errorAt(duration ?? forToken, 'Write a time after "for", e.g. for 3s.', '「for」の後に時間を書いてください（例 for 3s）');
+      at++; const seconds = durationSeconds(duration!.text);
+      if (!(seconds >= 0) || !Number.isFinite(seconds)) errorAt(duration, 'The time must be zero or more.', '時間は 0 以上にしてください');
+      node = { kind: 'hold', item: node, seconds };
+    }
+    depth--; return node;
+  };
+  const orExpression = (): ConditionNode => {
+    const items = [andExpression()];
+    while (isOr(peek())) { at++; items.push(andExpression()); }
+    return items.length === 1 ? items[0] : { kind: 'or', items };
+  };
+  const andExpression = (): ConditionNode => {
+    const items = [notExpression()];
+    while (isAnd(peek())) { at++; items.push(notExpression()); }
+    return items.length === 1 ? items[0] : { kind: 'and', items };
+  };
+  const notExpression = (): ConditionNode => {
+    if (isNot(peek())) { at++; if (++depth > MAX_DEPTH) errorAt(peek(), 'The condition is nested too deeply.', '条件の入れ子が深すぎます'); const item = notExpression(); depth--; return { kind: 'not', item }; }
+    return primary();
+  };
+  const primary = (): ConditionNode => {
+    const token = peek();
+    if (!token) errorAt(undefined, 'The condition ends too early.', '条件が途中で終わっています');
+    if (token!.kind === 'paren' && token!.text === '(') {
+      at++; const node = expression();
+      if (peek()?.kind !== 'paren' || peek()!.text !== ')') errorAt(peek(), 'Missing ")".', '「)」がありません');
+      at++; return node;
+    }
+    const left = operand();
+    const next = peek();
+    if (next?.kind === 'keyword' && word(next) === 'changes') {
+      at++; if (left.kind !== 'signal') errorAt(next, '"changes" needs a Signal before it.', '「changes」の前にはシグナルを書いてください');
+      return { kind: 'changes', signal: left as SignalOperand };
+    }
+    if (next?.kind !== 'operator' || next.text === '&') errorAt(next, next ? `Expected a comparison (> >= < <= == !=) before "${next.text}".` : 'Add a comparison, e.g. > 100.', next ? `「${next.text}」の前に比較（> >= < <= == !=）が必要です` : '比較を書いてください（例 > 100）');
+    at++; const operator = (next!.text === '=' ? '==' : next!.text) as CompareOperator;
+    const right = operand();
+    return { kind: 'compare', left, operator, right };
+  };
+  const operand = (): ConditionOperand => {
+    const value = term();
+    if (peek()?.kind === 'operator' && peek()!.text === '&') { at++; return { kind: 'mask', value, mask: term() }; }
+    return value;
+  };
+  const term = (): ConditionOperand => {
+    const token = peek();
+    if (!token) errorAt(undefined, 'The condition ends too early.', '条件が途中で終わっています');
+    at++;
+    switch (token!.kind) {
+      case 'number': return { kind: 'number', value: Number(token!.text.toLowerCase().startsWith('-0x') ? -parseInt(token!.text.slice(3), 16) : token!.text) };
+      case 'string': return { kind: 'string', value: token!.text.slice(1, -1) };
+      case 'signal': return signalOperand(token!);
+      case 'field': {
+        const lower = token!.text.toLowerCase(); const data = /^data\[(\d+)\]$/.exec(lower);
+        return data ? { kind: 'data', index: Number(data[1]) } : { kind: 'field', field: lower as FrameField };
+      }
+      default: return errorAt(token, `Expected a Signal or a value, not "${token!.text}".`, `「${token!.text}」の位置にはシグナルか値を書いてください`);
+    }
+  };
+
+  try {
+    const node = expression();
+    if (at < tokens.length) errorAt(tokens[at], `Unexpected "${tokens[at].text}". Join conditions with and / or.`, `「${tokens[at].text}」は読めません。条件は and / or でつないでください`);
+    return { tokens, node };
+  } catch (caught) {
+    if (caught && typeof caught === 'object' && 'japanese' in caught) return { tokens, error: caught as ConditionError };
+    throw caught;
+  }
+}
+
+function signalOperand(token: ConditionToken): SignalOperand {
+  const text = token.text;
+  if (text.startsWith('[')) {
+    const close = text.indexOf(']');
+    const first = text.slice(1, close).trim();
+    if (close + 1 < text.length) return { kind: 'signal', frame: first, name: text.slice(close + 3, -1).trim(), start: token.start, end: token.end };
+    return { kind: 'signal', name: first, start: token.start, end: token.end };
+  }
+  const dot = text.indexOf('.');
+  return dot > 0 ? { kind: 'signal', frame: text.slice(0, dot), name: text.slice(dot + 1), start: token.start, end: token.end } : { kind: 'signal', name: text, start: token.start, end: token.end };
+}
+
+function durationSeconds(text: string): number {
+  const lower = text.toLowerCase();
+  if (lower.endsWith('ms')) return Number(lower.slice(0, -2)) / 1000;
+  if (lower.endsWith('s')) return Number(lower.slice(0, -1));
+  return Number(lower);
+}
+
+/** Every Signal the condition reads, in order of appearance. */
+export function conditionSignals(node: ConditionNode | undefined): SignalOperand[] {
+  const result: SignalOperand[] = [];
+  const operand = (item: ConditionOperand) => { if (item.kind === 'signal') result.push(item); else if (item.kind === 'mask') { operand(item.value); operand(item.mask); } };
+  const visit = (item: ConditionNode | undefined) => {
+    if (!item) return;
+    if (item.kind === 'compare') { operand(item.left); operand(item.right); }
+    else if (item.kind === 'changes') result.push(item.signal);
+    else if ('items' in item) item.items.forEach(visit);
+    else visit(item.item);
+  };
+  visit(node); return result;
+}
+
+/** True when the condition reads a frame field (`id`, `ch`, `dir`, `dlc`, `data[n]`, `time`). */
+export function conditionUsesFrameFields(node: ConditionNode | undefined): boolean {
+  const operand = (item: ConditionOperand): boolean => item.kind === 'field' || item.kind === 'data' || (item.kind === 'mask' && (operand(item.value) || operand(item.mask)));
+  const visit = (item: ConditionNode | undefined): boolean => {
+    if (!item) return false;
+    if (item.kind === 'compare') return operand(item.left) || operand(item.right);
+    if (item.kind === 'changes') return false;
+    if ('items' in item) return item.items.some(visit);
+    return visit(item.item);
+  };
+  return visit(node);
+}
+
+/** The Signals a name can stand for: the frame (or group) name it is listed under and its own name. */
+export interface ConditionSignalName {
+  readonly id: string; readonly frame?: string; readonly name: string; readonly unit?: string; readonly hasValueLabels?: boolean;
+  /** Another way to write the same Signal (its frame's CAN ID); not offered as a completion. */
+  readonly alias?: boolean;
+}
+
+export type SignalResolution = { readonly id: string } | { readonly error: ConditionError };
+
+/**
+ * Finds the Signal a name stands for. Exact spelling first, then ignoring case. A name used by several frames needs its
+ * frame (`[Frame].[Signal]`); one the log does not have is reported as such.
+ */
+export function resolveSignal(operand: SignalOperand, names: readonly ConditionSignalName[]): SignalResolution {
+  const label = operand.frame !== undefined ? `[${operand.frame}].[${operand.name}]` : `[${operand.name}]`;
+  const pick = (equal: (a: string | undefined, b: string | undefined) => boolean) => names.filter((item) => equal(item.name, operand.name) && (operand.frame === undefined || equal(item.frame, operand.frame)));
+  let found = pick((a, b) => a === b);
+  if (!found.length) found = pick((a, b) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase());
+  const unique = [...new Map(found.map((item) => [item.id, item])).values()];
+  if (unique.length === 1) return { id: unique[0].id };
+  if (!unique.length) return { error: fail(`${label}: not in this log`, `${label}: このログにはありません`, operand.start, operand.end) };
+  const choices = unique.slice(0, 3).map((item) => `[${item.frame ?? ''}].[${item.name}]`).join(', ');
+  return { error: fail(`${label}: several frames have it; write its frame, e.g. ${choices}`, `${label}: 複数のフレームにあります。フレームも書いてください（例 ${choices}）`, operand.start, operand.end) };
+}
+
+/** Resolves every Signal of a parsed condition; the first problem is returned as its error. */
+export function resolveConditionSignals(node: ConditionNode, names: readonly ConditionSignalName[]): { readonly ids: ReadonlyMap<SignalOperand, string> } | { readonly error: ConditionError } {
+  const ids = new Map<SignalOperand, string>();
+  for (const operand of conditionSignals(node)) {
+    // `dir == Tx`: Rx and Tx are direction names there, not Signals.
+    if (/^(rx|tx)$/i.test(operand.name) && operand.frame === undefined && !names.some((item) => item.name.toLowerCase() === operand.name.toLowerCase())) continue;
+    const resolved = resolveSignal(operand, names);
+    if ('error' in resolved) return { error: resolved.error };
+    ids.set(operand, resolved.id);
+  }
+  return { ids };
+}
+
+/** How a Signal is written in a condition: `[Frame].[Signal]`, or `[Signal]` when no frame is known. */
+export function signalReference(name: Pick<ConditionSignalName, 'frame' | 'name'>): string {
+  const clean = (text: string) => text.replace(/\]/g, '');
+  return name.frame ? `[${clean(name.frame)}].[${clean(name.name)}]` : `[${clean(name.name)}]`;
+}

@@ -13,12 +13,16 @@ export interface FrameFilter {
   readonly timeStart?: number;
   readonly timeEnd?: number;
   readonly decoded?: boolean;
+  /** A condition (see conditionExpression.ts); rows are matched through `FrameQueryContext.condition`. */
+  readonly condition?: string;
 }
 
 export interface FrameQueryContext {
   readonly cacheKey: string;
   readonly additionalSearchText?: (frame: CanFrame) => string;
   readonly isDecoded?: (frame: CanFrame) => boolean;
+  /** The rows `FrameFilter.condition` matches; absent (or an invalid condition): none. `candidates`: the only rows it can match, ascending. */
+  readonly condition?: { matches(ordinal: number): boolean; readonly candidates?: ArrayLike<number> };
 }
 
 export interface FramePageQuery {
@@ -96,8 +100,9 @@ function plainMatch(frame: CanFrame, search: string, withPayload: boolean, conte
   return (context?.additionalSearchText?.(frame) ?? '').toLowerCase().includes(search);
 }
 
-function matches(frame: CanFrame, filter: FrameFilter | undefined, context?: FrameQueryContext, searchPattern?: RegExp | null): boolean {
+function matches(frame: CanFrame, ordinal: number, filter: FrameFilter | undefined, context?: FrameQueryContext, searchPattern?: RegExp | null): boolean {
   if (!filter) return true;
+  if (filter.condition?.trim() && !context?.condition?.matches(ordinal)) return false;
   if (filter.canIds?.length && !filter.canIds.includes(frame.canId)) return false;
   if (filter.canIdRefs?.length && !filter.canIdRefs.some((item) => item.canId === frame.canId && item.extended === frame.extended)) return false;
   if (filter.direction && frame.direction !== filter.direction) return false;
@@ -275,7 +280,7 @@ export class ChunkedFrameStore implements FrameStore {
       this.count++;
       appendIndex(this.canRefIndexes, canKey(frame.canId, frame.extended), ordinal);
       if (this.routeIndexed) { appendIndex(this.channelIndexes, frame.channel, ordinal); appendIndex(this.directionIndexes, frame.direction, ordinal); }
-      if (this.cachedFilterKey !== undefined && matches(frame, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
+      if (this.cachedFilterKey !== undefined && matches(frame, ordinal, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
     }
     if (frames.length) this.version++;
   }
@@ -333,7 +338,7 @@ export class ChunkedFrameStore implements FrameStore {
           channelIndex.push(ordinal);
           if (flags & FLAG_TX) (txIndex ??= directionIndex('Tx')).push(ordinal); else (rxIndex ??= directionIndex('Rx')).push(ordinal);
         }
-        if (this.cachedFilterKey !== undefined && matches(this.frameAt(ordinal)!, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
+        if (this.cachedFilterKey !== undefined && matches(this.frameAt(ordinal)!, ordinal, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
       }
       from = to;
     }
@@ -383,7 +388,7 @@ export class ChunkedFrameStore implements FrameStore {
   query(query: FramePageQuery, context?: FrameQueryContext, options?: { readonly wait?: boolean }): FramePage {
     const offset = Math.max(0, Math.floor(query.offset));
     const limit = Math.min(2000, Math.max(1, Math.floor(query.limit)));
-    const needsContext = Boolean(query.filter?.search?.trim() || query.filter?.decoded !== undefined);
+    const needsContext = Boolean(query.filter?.search?.trim() || query.filter?.decoded !== undefined || query.filter?.condition?.trim());
     const activeContext = needsContext ? context : undefined;
     const filterKey = `${JSON.stringify(query.filter ?? {})}:${activeContext?.cacheKey ?? ''}`;
     if (filterKey === '{}:') {
@@ -399,7 +404,7 @@ export class ChunkedFrameStore implements FrameStore {
       this.cachedContext = activeContext;
       this.cachedSearchPattern = compileSearchPattern(query.filter);
       this.cachedMatches = new OrdinalIndex(); this.appendedMatches = new OrdinalIndex();
-      this.scanLimit = this.count; this.scan = this.candidateOrdinals(query.filter)[Symbol.iterator]();
+      this.scanLimit = this.count; this.scan = this.candidateOrdinals(query.filter, activeContext)[Symbol.iterator]();
     }
     // Read only as far as this page needs, and for a short time: the rest is read by `continueScan`, so a search over a
     // large log never holds up the extension.
@@ -426,8 +431,10 @@ export class ChunkedFrameStore implements FrameStore {
         for (const ordinal of this.appendedMatches.values()) this.cachedMatches.push(ordinal);
         this.appendedMatches = new OrdinalIndex(); this.scan = undefined; return;
       }
+      // A condition decides from the ordinal alone, before the frame is made.
+      if (this.cachedFilter?.condition?.trim() && !this.cachedContext?.condition?.matches(next.value)) { if (++read % 256 === 0 && performance.now() >= deadline) return; continue; }
       const frame = this.frameAt(next.value);
-      if (frame && matches(frame, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) this.cachedMatches.push(next.value);
+      if (frame && matches(frame, next.value, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) this.cachedMatches.push(next.value);
       if (++read % 256 === 0 && performance.now() >= deadline) return;
     }
   }
@@ -526,10 +533,10 @@ export class ChunkedFrameStore implements FrameStore {
     const fixed = new Map<string, CanFrame>();
     const perId = new Map<number, CanFrame>();
     let first: CanFrame | undefined; let last: CanFrame | undefined; let scanned = 0;
-    for (const ordinal of this.candidateOrdinals(filter)) {
+    for (const ordinal of this.candidateOrdinals(filter, context)) {
       if (++scanned % SCAN_STEP === 0) yield;
       const frame = this.frameAt(ordinal); if (!frame) continue;
-      if (!matches(frame, filter, context, searchPattern)) continue;
+      if (!matches(frame, ordinal, filter, context, searchPattern)) continue;
       if (!first || frame.timestamp < first.timestamp) first = frame;
       if (!last || frame.timestamp > last.timestamp) last = frame;
       const id = frame.extended ? -1 - frame.canId : frame.canId;
@@ -614,7 +621,10 @@ export class ChunkedFrameStore implements FrameStore {
     for (const [direction, index] of ([['Rx', rx], ['Tx', tx]] as const).slice().sort((left, right) => (left[1].at(0) ?? Infinity) - (right[1].at(0) ?? Infinity))) if (index.length) this.directionIndexes.set(direction, index);
   }
 
-  private candidateOrdinals(filter: FrameFilter | undefined): Iterable<number> {
+  private candidateOrdinals(filter: FrameFilter | undefined, context?: FrameQueryContext): Iterable<number> {
+    const conditionList = filter?.condition?.trim() ? context?.condition?.candidates : undefined;
+    if (conditionList) return arrayValues(conditionList);
+    if (filter?.condition?.trim() && !context?.condition) return [];
     if (filter?.direction || filter?.channel !== undefined) this.indexRoutes();
     const constrained: OrdinalIndex[] = [];
     if (filter?.direction) { const index = this.directionIndexes.get(filter.direction); if (!index) return []; constrained.push(index); }
@@ -662,6 +672,7 @@ function upperBound(values: ArrayLike<number>, target: number): number { let low
 function compileSearchPattern(filter: FrameFilter | undefined): RegExp | null | undefined { if (!filter?.searchRegex || !filter.search?.trim()) return undefined; try { return new RegExp(filter.search, 'i'); } catch { return null; } }
 function canKey(canId: number, extended: boolean): string { return `${extended ? 'e' : 's'}:${canId}`; }
 function appendIndex<K>(map: Map<K, OrdinalIndex>, key: K, ordinal: number): void { let index = map.get(key); if (!index) { index = new OrdinalIndex(); map.set(key, index); } index.push(ordinal); }
+function* arrayValues(values: ArrayLike<number>): IterableIterator<number> { for (let index = 0; index < values.length; index++) yield values[index]; }
 function* allOrdinals(count: number): IterableIterator<number> { for (let index = 0; index < count; index++) yield index; }
 
 /** Stable k-way merge for independently append-sorted ordinal indexes. */

@@ -1,3 +1,4 @@
+import type { ConditionSeries } from '../condition/conditionEngine';
 import type { SignalDefinition, SignalEvent, SignalSample } from './signal';
 import { buildStateRuns, type StateRuns } from './stateRuns';
 import { buildDistribution, valueExtent, type DistributionGrid } from './distribution';
@@ -503,13 +504,20 @@ export class InMemorySignalStore {
   /** The Signals this log has samples of; a definition alone does not count. */
   measuredSignalIds(): string[] { return this.seriesList.filter((item) => item.values.n > 0).map((item) => item.definition.id); }
 
-  tablePage(selectedIds: readonly string[], offset: number, limit: number, range?: TimeRange): SignalTablePage {
+  /** `positions`: only these Table rows (positions among all of them, ascending), as a condition picked them. */
+  tablePage(selectedIds: readonly string[], offset: number, limit: number, range?: TimeRange, positions?: ArrayLike<number>): SignalTablePage {
     this.prepareTable(selectedIds, range);
     const safeOffset = Math.max(0, Math.floor(offset));
     const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)));
-    const rows: SignalEventRow[] = [];
-    for (let index = safeOffset; index < Math.min(this.tableCache.n, safeOffset + safeLimit); index++) rows.push(this.rowAt(this.tableCache.a[index]));
-    return { offset: safeOffset, total: this.tableCache.n, rows, generation: this.version };
+    const rows: SignalEventRow[] = []; const total = positions ? positions.length : this.tableCache.n;
+    for (let index = safeOffset; index < Math.min(total, safeOffset + safeLimit); index++) { const position = positions ? positions[index] : index; if (position < this.tableCache.n) rows.push(this.rowAt(this.tableCache.a[position])); }
+    return { offset: safeOffset, total, rows, generation: this.version };
+  }
+
+  /** The times of the Table's rows, in its order (for a condition to pick rows by). */
+  tableRowTimes(selectedIds: readonly string[], range?: TimeRange): { readonly length: number; time(position: number): number } {
+    this.prepareTable(selectedIds, range); const cache = this.tableCache; const times = this.rowTimes;
+    return { length: cache.n, time: (position) => times.a[cache.a[position]] };
   }
 
   tableSample(selectedIds: readonly string[], limit = 300, range?: TimeRange): readonly SignalEventRow[] {
@@ -609,14 +617,14 @@ export class InMemorySignalStore {
   }
 
   /** Only bounded display pages carry metadata; stored rows and exports stay unchanged. */
-  tableDisplayPage(selectedIds: readonly string[], offset: number, limit: number, range?: TimeRange): SignalTablePage {
-    const page = this.tablePage(selectedIds, offset, limit, range);
+  tableDisplayPage(selectedIds: readonly string[], offset: number, limit: number, range?: TimeRange, positions?: ArrayLike<number>): SignalTablePage {
+    const page = this.tablePage(selectedIds, offset, limit, range, positions);
     const selected = new Set(selectedIds);
     // A sample's predecessor is the one before it in time, so the samples are put in time order first.
     for (const id of selected) { const index = this.seriesIndex.get(id); if (index !== undefined) this.ensureSeriesSorted(this.seriesList[index]); }
     const rows = page.rows.map((row, position) => {
       const changes: Record<string, SignalCellChange> = Object.create(null);
-      for (const entry of this.rowEntries(this.tableCache.a[page.offset + position])) {
+      for (const entry of this.rowEntries(this.tableCache.a[positions ? positions[page.offset + position] : page.offset + position])) {
         const target = this.seriesList[entry.series]; const id = target.definition.id;
         if (!selected.has(id) || entry.sample === 0) continue;
         if (range && this.timeAt(target, entry.sample - 1) < range.start) continue;
@@ -711,6 +719,20 @@ export class InMemorySignalStore {
       if (sample >= 0 && Number.isFinite(target.values.a[sample]) && this.qualityAt(target, sample) <= 1) result.push({ signalId: id, sample: this.sampleAt(target, sample) });
     }
     return result;
+  }
+
+  /**
+   * A Signal's samples in time order for a condition (see `ConditionSeries`), with the frame ordinal each came with
+   * (-1 for none). Undefined for an unknown Signal. Valid until samples are reordered (`layout`).
+   */
+  conditionSeries(signalId: string): (ConditionSeries & { frameOrdinal(index: number): number }) | undefined {
+    const index = this.seriesIndex.get(signalId); if (index === undefined) return undefined;
+    const target = this.seriesList[index]; this.ensureSeriesSorted(target);
+    return {
+      length: target.values.n,
+      time: (at) => this.timeAt(target, at), value: (at) => target.values.a[at], label: (at) => this.labelOf(target, at), usable: (at) => this.usable(target, at),
+      frameOrdinal: (at) => { const row = target.rows?.a[at]; if (row === undefined || row === NO_ROW) return -1; const key = this.rowKeys.a[row]; return key >= 0 ? key : -1; },
+    };
   }
 
   /** A Signal as runs of equal values (see `StateRuns`); undefined for an unknown Signal. */

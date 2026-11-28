@@ -1,5 +1,6 @@
 import type { DecodedExplanation } from '../../core/manual/decodedExplanation';
 import type { FrameFilter } from '../../core/frame/frameStore';
+import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import type { DiagnosticGroup } from '../../core/diagnostics/diagnosticTally';
 import type { SignalDefinition, SignalEvent, SignalSample } from '../../core/signal/signal';
 import type { SignalCellChange } from '../../core/signal/tableChanges';
@@ -234,6 +235,15 @@ export type ToExtensionMessage =
   | { readonly type: 'openFrameDefinition'; readonly definitionId: string }
   | { readonly type: 'registerFrame'; readonly canId: number; readonly extended: boolean; readonly frameLength: number }
   | { readonly type: 'selectedRowsRequest'; readonly action: 'copy' | 'open'; readonly ranges: readonly { readonly start: number; readonly end: number }[]; readonly filter?: FrameFilter; readonly contentMode: 'raw' | 'decoded'; readonly timeDisplay?: TimeDisplayMode }
+  /** The names a condition may use (RAW Log, Table, Visualize condition search). */
+  | { readonly type: 'conditionNamesRequest' }
+  /** Visualize's condition search; a newer request (or `conditionSearchCancel`) stops the one before. */
+  | { readonly type: 'conditionSearch'; readonly requestId: number; readonly start: string; readonly end?: string; readonly within?: number; readonly margin: number }
+  | { readonly type: 'conditionSearchCancel' }
+  /** One Clip per range, named "<name> #1", "#2", … after one question for the name. */
+  | { readonly type: 'createClips'; readonly ranges: readonly { readonly start: number; readonly end: number }[] }
+  /** The Table shows only rows matching this condition (empty: all rows). */
+  | { readonly type: 'signalTableCondition'; readonly condition: string }
   | { readonly type: 'signalCatalogRequest'; readonly requestId: number; readonly view: 'table' | 'timeSeries' | 'trajectory' }
   | { readonly type: 'signalTablePageRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly offset: number; readonly limit: number }
   | { readonly type: 'signalTableSampleRequest'; readonly requestId: number; readonly selectedIds: readonly string[] }
@@ -287,8 +297,12 @@ export type ToWebviewMessage =
   | { readonly type: 'rowsCopied'; readonly count: number }
   | { readonly type: 'signalTableRowsCopied'; readonly count: number }
   | { readonly type: 'timeRangeAdjusted'; readonly requestId: number; readonly startTimestamp: number; readonly endTimestamp: number }
+  | { readonly type: 'conditionNames'; readonly names: readonly ConditionSignalName[] }
+  /** `intervals` absent: the search stopped or a condition could not be used. */
+  | { readonly type: 'conditionSearchResult'; readonly requestId: number; readonly intervals?: readonly { readonly start: number; readonly end: number }[]; readonly truncated?: boolean; readonly elapsedMs?: number }
+  | { readonly type: 'clipsCreated'; readonly count: number }
   | { readonly type: 'signalCatalog'; readonly requestId: number; readonly definitions: readonly SignalDefinition[]; readonly groups: readonly SignalGroupDto[]; /** The Signals this log has samples of. Lists show only these (and what is already chosen). */ readonly measuredIds?: readonly string[]; /** True when the view settings are shared in a group (the workspace root included), where Signals another log has may be wanted too. */ readonly unmeasuredOption?: boolean }
-  | { readonly type: 'signalTablePage'; readonly requestId: number; readonly offset: number; readonly total: number; readonly generation: number; readonly rows: readonly SignalTableRowDto[] }
+  | { readonly type: 'signalTablePage'; readonly requestId: number; readonly offset: number; readonly total: number; readonly generation: number; readonly rows: readonly SignalTableRowDto[]; /** Every row's count, while a condition shows only some. */ readonly unfiltered?: number }
   | { readonly type: 'signalTableSample'; readonly requestId: number; readonly rows: readonly SignalTableRowDto[] }
   | { readonly type: 'frameTiming'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly FrameTimingRowDto[] }
   | { readonly type: 'frameIntervals'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly data: FrameIntervalsDto; readonly items: readonly FrameIntervalsDto[] }

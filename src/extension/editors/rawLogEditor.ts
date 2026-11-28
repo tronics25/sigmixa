@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { PluginManager } from '../plugins/pluginManager';
 import * as path from 'path';
 import { signalCatalogGroups } from './signalCatalogGroups';
+import { CONDITION_SEARCH_LIMIT } from './rawLogDocument';
 import { reportCatalog, reportGraphs, reportSeries, reportTable, saveReport } from '../report/reportExporter';
 import { REPORT_FORMAT_VERSION } from '../report/reportData';
 import { inVisualizeOrder, reportAnalysis } from '../report/reportAnalysis';
@@ -150,7 +151,9 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     const runtimeSubscription = this.pluginManager.onDidChangeRuntime(() => {
       void document.rebuildSignals(sourceProject(this.projectStore, document.uri), knownAnalysisRevision, true).then(() => send({ type: 'definitionsChanged' }));
     });
-    panel.onDidDispose(() => { if (reloadTimer !== undefined) clearTimeout(reloadTimer); subscription.dispose(); projectSubscription.dispose(); moveSubscription.dispose(); runtimeSubscription.dispose(); visibilitySubscription.dispose(); });
+    // The condition search that is running (a newer one, a cancel or closing the editor stops it).
+    let conditionSearchId = 0; let panelDisposed = false; const disposed = () => panelDisposed;
+    panel.onDidDispose(() => { panelDisposed = true; if (reloadTimer !== undefined) clearTimeout(reloadTimer); subscription.dispose(); projectSubscription.dispose(); moveSubscription.dispose(); runtimeSubscription.dispose(); visibilitySubscription.dispose(); });
     panel.webview.onDidReceiveMessage((message: ToExtensionMessage) => {
       if (message.type === 'ready') {
         staleSettings = false;
@@ -194,6 +197,20 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
         void this.frameEditor.create({ canId: message.canId, extended: message.extended, frameLength: message.frameLength, groupId: sourceGroup(this.projectStore, document.uri)?.id });
       } else if (message.type === 'selectedRowsRequest') {
         void this.transferSelectedRows(document, message, send);
+      } else if (message.type === 'conditionSearch') {
+        const id = ++conditionSearchId; const began = Date.now();
+        void document.findConditionIntervals(message, () => id !== conditionSearchId || disposed()).then((result) => {
+          if (id !== conditionSearchId) return; conditionSearchId++;
+          void send({ type: 'conditionSearchResult', requestId: message.requestId, ...(result ? { intervals: result.intervals, truncated: result.truncated, elapsedMs: Date.now() - began } : {}) });
+        });
+      } else if (message.type === 'conditionSearchCancel') {
+        conditionSearchId++;
+      } else if (message.type === 'createClips') {
+        void this.createClips(document, message.ranges, send);
+      } else if (message.type === 'signalTableCondition') {
+        document.setTableCondition(message.condition);
+      } else if (message.type === 'conditionNamesRequest') {
+        void send({ type: 'conditionNames', names: document.conditionNames(sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision) });
       } else if (message.type === 'signalCatalogRequest') {
         const allDefinitions = document.signalCatalog();
         const definitions = message.view === 'table'
@@ -203,7 +220,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'signalTablePageRequest') {
         const page = document.signalTablePage(message.selectedIds, message.offset, message.limit);
         void send({
-          type: 'signalTablePage', requestId: message.requestId, offset: page.offset, total: page.total, generation: page.generation,
+          type: 'signalTablePage', requestId: message.requestId, offset: page.offset, total: page.total, generation: page.generation, ...('unfiltered' in page ? { unfiltered: page.unfiltered } : {}),
           rows: page.rows.map((row) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])), changes: row.changes })),
         });
       } else if (message.type === 'signalTableSampleRequest') {
@@ -342,6 +359,22 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       }] }));
       void send({ type: 'clipCreated', clipId: id });
     } catch (error) { void vscode.window.showErrorMessage(t(`Could not create Clip: ${errorText(error)}`, `クリップを作成できませんでした: ${errorText(error)}`)); }
+  }
+
+  /** One Clip per range of the condition search, after asking once for the name they share ("<name> #1", "#2", …). */
+  private async createClips(document: RawLogDocument, ranges: readonly { readonly start: number; readonly end: number }[], send: (message: ToWebviewMessage) => Thenable<boolean>): Promise<void> {
+    const root = this.projectStore.requireWorkspace(); if (!root) return;
+    const valid = ranges.filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start).slice(0, CONDITION_SEARCH_LIMIT);
+    if (!valid.length) return;
+    const name = await vscode.window.showInputBox({ title: valid.length === 1 ? t('Create Clip', 'クリップを作成') : t(`Create ${valid.length} Clips`, `${valid.length} 件のクリップを作成`), prompt: t('Clip name (numbered #1, #2, …)', 'クリップ名（#1, #2, … と番号が付きます）'), value: `${document.fileName} ${t('condition', '条件')}`, validateInput: (value) => value.trim() ? undefined : t('Clip name is required.', 'クリップ名を入力してください') });
+    if (!name) return;
+    try {
+      const sourcePath = portableClipPath(document.filePath, root.fsPath);
+      await this.projectStore.update((project) => ({ ...project, clips: [...project.clips, ...valid.map((range, index) => ({
+        id: `clip-${randomUUID()}`, name: `${name.trim()} #${index + 1}`, sourcePath, sourceFileName: document.fileName, startTimestamp: range.start, endTimestamp: range.end,
+      }))] }));
+      void send({ type: 'clipsCreated', count: valid.length });
+    } catch (error) { void vscode.window.showErrorMessage(t(`Could not create Clips: ${errorText(error)}`, `クリップを作成できませんでした: ${errorText(error)}`)); }
   }
 
   private async exportSignals(document: RawLogDocument, selectedIds: readonly string[], timeDisplay?: TimeDisplayMode): Promise<void> {

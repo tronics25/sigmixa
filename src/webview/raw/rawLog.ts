@@ -3,6 +3,9 @@ import { FRAME_TIMING_STYLES } from '../timing/frameTimingStyle';
 import { SIGNAL_LEGEND_STYLES } from '../shared/signalLegend';
 import { CHART_LANES_STYLES } from '../shared/chartLanes';
 import { COMPONENT_STYLES, DESIGN_TOKENS } from '../shared/designTokens';
+import { CONDITION_INPUT_STYLES, ConditionInput } from '../shared/conditionInput';
+import { CONDITION_SEARCH_STYLES } from './conditionSearchPanel';
+import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import { attachNumberStepper } from '../shared/numberStepper';
 import { CHOICE_GROUP_STYLES, enhanceChoiceSelect, syncChoiceSelect } from '../shared/choiceGroup';
 import { DATA_TABLE_ROW_HEIGHT, DATA_TABLE_STYLES, FRAME_TABLE_LABELS, measureTableText, appendTableValue } from '../shared/dataTableStyle';
@@ -52,7 +55,7 @@ const columns: readonly SizingColumn<RawRowDto>[] = [
   { id: 'content', label: FRAME_TABLE_LABELS.content, minWidth: 180, maxWidth: 6000, flex: 5, value: contentSizingValue },
 ];
 
-interface SavedState { readonly regexEnabled?: boolean; readonly contentMode?: ContentMode; }
+interface SavedState { readonly regexEnabled?: boolean; readonly conditionEnabled?: boolean; readonly contentMode?: ContentMode; }
 const saved = (vscode.getState() ?? {}) as SavedState;
 let contentMode: ContentMode = saved.contentMode === 'raw' ? 'raw' : 'decoded';
 let widths: Record<string, number> = { time: 112, direction: 68, canId: 96, name: 130, channel: 52, dlc: 54, length: 74, content: 360 };
@@ -84,6 +87,9 @@ let saveTimer: number | undefined;
 let drawFrame: number | undefined;
 let filterValid = true;
 let regexEnabled = saved.regexEnabled === true;
+let conditionEnabled = saved.conditionEnabled === true;
+/** The names a condition may use; undefined until the log's Signals are known. */
+let conditionNames: readonly ConditionSignalName[] | undefined;
 /** Column widths are not saved: every column is fitted to the content each time the log opens. */
 let automaticWidthsPending = true;
 let selectionRanges: SelectionRange[] = [];
@@ -177,10 +183,10 @@ ${FRAME_TIMING_STYLES}
 
 .range-edge{display:inline-flex;align-items:center;gap:var(--sm-space-2xs);white-space:nowrap}.range-controls{border-left:0;background:transparent;gap:var(--sm-space-sm)}.visualize-card-actions .range-controls{padding:0}.visualize-card-actions .range-controls>strong,.visualize-card-actions .range-controls>.clip-range{display:none}.range-actions,.range-edge>.segmented{gap:var(--sm-space-2xs)}.visualize-card{position:relative}.visualize-card-nodata{display:none;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}.visualize-card.view-no-data .visualize-card-nodata{display:inline}.visualize-card.view-no-data .visualize-card-body,.visualize-card.view-no-data .view-resizer{display:none}.visualize-card.view-no-data{height:auto!important;min-height:0}.visualize-card.view-no-data .visualize-card-header{border-bottom:0}.visualize-card.view-no-data .visualize-card-header input{flex:0 0 auto;width:var(--title-width,120px);max-width:60%}.visualize-card .visualize-card-actions{visibility:hidden}.visualize-card:hover .visualize-card-actions,.visualize-card-actions:has(:focus-visible){visibility:visible}/* Like a notebook cell's toolbar: the actions sit on the card's top edge, outside the legend, and show on hover. */.visualize-card.title-inline{overflow:visible}.visualize-card.title-inline>.visualize-card-body{overflow:hidden;border-radius:var(--sm-radius-card)}.visualize-card.title-inline .visualize-card-header{position:absolute;top:-17px;right:var(--sm-space-lg);z-index:7;padding:0;border:0;background:transparent;flex-wrap:nowrap;pointer-events:none}.visualize-list{padding-top:var(--sm-space-md)}.visualize-card.title-inline .visualize-card-actions{pointer-events:auto;flex-wrap:nowrap;padding:0 var(--sm-space-xs);border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-card);background:var(--vscode-editorWidget-background,var(--vscode-editor-background));box-shadow:0 2px 8px rgba(0,0,0,.28)}.chart-legend .visualize-card-title,.trajectory-legend .visualize-card-title,.frame-timing-legend .visualize-card-title{flex:0 0 auto;width:var(--title-width,120px);max-width:100%;margin:0 var(--sm-space-sm) 0 0;padding:var(--sm-space-2xs) var(--sm-space-xs);text-align:left;font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold);background:transparent;border:0;color:var(--vscode-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.visualize-view>.view-toolbar .icon-text-button,.view-toolbar .visualize-range .icon-text-button{margin:0}.visualize-range{padding:0;flex-wrap:nowrap}.visualize-range .clip-range{flex:0 0 auto}.visualize-range[hidden],.visualize-zoom-all[hidden],.range-zoom-own[hidden],.zoom-in[hidden],.zoom-out[hidden],.zoom-all-in[hidden],.zoom-all-out[hidden]{display:none}.visualize-range .clip-range{white-space:nowrap}.visualize-context-menu{max-height:calc(100vh - 8px);max-width:calc(100vw - 8px);min-width:210px;overflow:auto;border-radius:var(--sm-radius-menu)}.visualize-context-menu button{display:flex;align-items:center;gap:var(--sm-space-md);min-height:28px;padding:var(--sm-space-xs) var(--sm-space-md);font-size:var(--sm-font-small);border:0;border-radius:var(--sm-radius-legacy-3)}.visualize-context-menu button .codicon{flex:0 0 16px;font-size:var(--sm-font-heading)}.visualize-context-menu button:disabled{opacity:.4;background:transparent;cursor:default}.visualize-context-menu button:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px;background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}.visualize-context-menu [role=separator]{height:1px;background:var(--vscode-menu-separatorBackground,var(--vscode-panel-border));margin:var(--sm-space-xs) var(--sm-space-sm)}
 ${ICON_BUTTON_STYLES}
-${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${COMPONENT_STYLES}</style>
+${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${COMPONENT_STYLES}${CONDITION_INPUT_STYLES}${CONDITION_SEARCH_STYLES}.search-box .condition-field>input{border:0;outline:0;background:transparent}.table-condition{display:flex;align-items:center;gap:var(--sm-space-md);padding:var(--sm-space-xs) var(--sm-space-md);border-bottom:1px solid var(--vscode-panel-border)}.table-condition .search-box{flex:1;min-width:200px}.table-condition .search-box button{cursor:default;opacity:1}.search-box .condition-mirror{padding:var(--sm-space-xs) var(--sm-space-sm)}#search-condition{font-style:italic}</style>
 <div id="source-breadcrumb" style="display:none"></div><nav class="tabs" aria-label="${t('Log views', 'ログ表示')}"><button class="tab active" data-view="raw-view">${t('Raw Log', 'RAWログ')}</button><button class="tab" data-view="table-view">${t('Table', 'テーブル')}</button><button class="tab" data-view="visualize-view">Visualize</button><span class="spacer"></span><label class="view-scope-control" hidden>${t('View settings', '表示設定')} <select id="view-settings-scope" aria-label="${t('Where view settings are saved', '表示設定の保存先')}"><option value="file">${t('This file', 'ファイル個別')}</option><option value="group">${t('Shared in group', 'グループ共通')}</option></select></label></nav><div id="clip-scope" class="toolbar muted" hidden></div>
 <section id="raw-view" class="view"><div class="toolbar">
-  <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Keyword', 'キーワード')}" aria-label="${t('Filter RAW Log by Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワードでRAWログを絞り込み')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button></div>
+  <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Keyword', 'キーワード')}" aria-label="${t('Filter RAW Log by Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワードでRAWログを絞り込み')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button><button id="search-condition" type="button" title="${t('Use Condition, e.g. [Frame].[Signal] > 10', '条件を使用（例 [Frame].[Signal] > 10）')}" aria-label="${t('Use Condition', '条件を使用')}" aria-pressed="false">ƒx</button></div>
   <select id="direction" aria-label="${t('Filter by direction', '送受信方向で絞り込み')}"><option value="">${t('All directions', 'すべての方向')}</option><option value="Rx">${t('Rx only', 'Rxのみ')}</option><option value="Tx">${t('Tx only', 'Txのみ')}</option></select>
   <select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option></select>
   <select id="channel" aria-label="${t('Filter by channel', 'チャンネルで絞り込み')}"><option value="">${t('All channels', 'すべてのCH')}</option></select>
@@ -208,7 +214,7 @@ const cancelButton = document.getElementById('cancel') as HTMLButtonElement;
 function displayWidths(): Readonly<Record<string, number>> { return fitColumnsToView(columns, widths, grid.clientWidth); }
 function template(): string { const visible = displayWidths(); return columns.map((column) => `${Math.round(visible[column.id])}px`).join(' '); }
 function totalWidth(): number { const visible = displayWidths(); return columns.reduce((sum, column) => sum + visible[column.id], 0); }
-function persist(): void { vscode.setState({ regexEnabled, contentMode }); }
+function persist(): void { vscode.setState({ regexEnabled, conditionEnabled, contentMode }); }
 
 function applyWidths(): void {
   const value = template();
@@ -486,15 +492,19 @@ function updateFilter(): void {
     const typedEnd = endText ? Number(endText) : undefined;
     const timeStart = typedStart === undefined ? undefined : timestampFromShownSeconds(typedStart);
     const timeEnd = typedEnd === undefined ? undefined : timestampFromShownSeconds(typedEnd);
-    let invalidRegex = false; if (search && regexEnabled) try { void new RegExp(search, 'i'); } catch { invalidRegex = true; }
+    let invalidRegex = false; if (search && regexEnabled && !conditionEnabled) try { void new RegExp(search, 'i'); } catch { invalidRegex = true; }
+    // A condition waits for the log's Signal names before it is checked and sent.
+    conditionInput.refresh();
+    if (search && conditionEnabled && !conditionNames) return;
+    const conditionError = search && conditionEnabled ? conditionInput.problem?.text : undefined; if (conditionError) invalidRegex = true;
     const invalidRange = timeStart !== undefined && timeEnd !== undefined && timeStart > timeEnd;
     filterValid = !invalidRegex && !invalidRange; searchInput.setAttribute('aria-invalid', String(invalidRegex)); document.getElementById('search-box')!.classList.toggle('invalid', invalidRegex);
     document.getElementById('search-box')!.classList.toggle('filtered', Boolean(search));
     for (const [id, active] of [['direction', Boolean(direction)], ['decoded', Boolean(decodedText)], ['channel', Number.isFinite(channel)], ['time-start', Number.isFinite(timeStart)], ['time-end', Number.isFinite(timeEnd)]] as const) document.getElementById(id)!.classList.toggle('filtered', active);
     (document.getElementById('time-start') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange)); (document.getElementById('time-end') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange));
-    const error = document.getElementById('filter-error')!; error.hidden = filterValid; error.textContent = invalidRegex ? t('Invalid Regular Expression', '正規表現が不正です') : invalidRange ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : '';
+    const error = document.getElementById('filter-error')!; error.hidden = filterValid; error.textContent = conditionError ? conditionError : invalidRegex ? t('Invalid Regular Expression', '正規表現が不正です') : invalidRange ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : '';
     const activeFilters: ActiveFilter[] = [];
-    if (search && !invalidRegex) activeFilters.push({ label: regexEnabled ? `/${search}/` : `${t('Keyword', 'キーワード')}: ${search}`, clearIds: ['search'] });
+    if (search && !invalidRegex) activeFilters.push({ label: conditionEnabled ? ConditionInput.label(search) : regexEnabled ? `/${search}/` : `${t('Keyword', 'キーワード')}: ${search}`, clearIds: ['search'] });
     if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clearIds: ['direction'] });
     if (decodedText) activeFilters.push({ label: decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clearIds: ['decoded'] });
     if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clearIds: ['channel'] });
@@ -503,7 +513,7 @@ function updateFilter(): void {
     renderActiveFilters(activeFilters);
     if (!filterValid) { latestPageRequestId = ++requestId; selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; pagePending = false; rows.clear(); total = 0; lastRequested = ''; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); draw(); return; }
     filter = {
-      ...(search ? { search, searchRegex: regexEnabled, searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
+      ...(search && conditionEnabled ? { condition: search } : search ? { search, searchRegex: regexEnabled, searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
       ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd } : {}),
       ...(decodedText ? { decoded: decodedText === 'true' } : {}),
     };
@@ -611,7 +621,7 @@ function activateView(id: string): void {
 window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   const message = event.data;
   tableView?.handle(message); visualizeView?.handle(message);
-  if (message.type === 'init') { const scope = document.getElementById('view-settings-scope') as HTMLSelectElement; scope.parentElement!.hidden = false; shownScope = message.viewSettingsScope ?? 'file'; scope.value = shownScope; syncChoiceSelect(scope); document.getElementById('source-breadcrumb')!.textContent = [message.place, message.fileName, message.clip?.name].filter(Boolean).join(' › '); setTimeReference(message.timeReference); setTimeDisplayMode(isShownTimeMode(message.viewState?.timeDisplay) ? message.viewState.timeDisplay : undefined); syncTimeFilterTitles(); initializeSignalViews(message.viewState); updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = message.parsing; pagePending = true; cancelButton.hidden = !parsing; openedClip = message.clip ? { fileName: message.fileName, ...message.clip } : undefined; renderClipScope(); parseCancelled = false; if (parsing) statusEl.textContent = `${message.fileName} · ${t('parsing', '解析中')}`; else showDiagnosticStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); if (!message.parsing) requestAutomaticWidths(message.frames); }
+  if (message.type === 'init') { const scope = document.getElementById('view-settings-scope') as HTMLSelectElement; scope.parentElement!.hidden = false; shownScope = message.viewSettingsScope ?? 'file'; scope.value = shownScope; syncChoiceSelect(scope); document.getElementById('source-breadcrumb')!.textContent = [message.place, message.fileName, message.clip?.name].filter(Boolean).join(' › '); setTimeReference(message.timeReference); setTimeDisplayMode(isShownTimeMode(message.viewState?.timeDisplay) ? message.viewState.timeDisplay : undefined); syncTimeFilterTitles(); initializeSignalViews(message.viewState); updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = message.parsing; pagePending = true; cancelButton.hidden = !parsing; openedClip = message.clip ? { fileName: message.fileName, ...message.clip } : undefined; renderClipScope(); parseCancelled = false; if (parsing) statusEl.textContent = `${message.fileName} · ${t('parsing', '解析中')}`; else showDiagnosticStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); if (!message.parsing) requestAutomaticWidths(message.frames); vscode.postMessage({ type: 'conditionNamesRequest' }); }
   else if (message.type === 'page') {
     if (message.requestId !== latestPageRequestId) return;
     total = message.total; pagePending = false; searching = message.complete === false; if (!activeFilterCount) unfilteredFrameCount = message.total;
@@ -627,9 +637,10 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
     updateResultStatus(); updateEmptyState();
   }
   // A filter over a large log is read in the background: ask for the shown rows again as matches come in.
+  else if (message.type === 'conditionNames') { conditionNames = message.names; conditionInput.refresh(); if (conditionEnabled && conditionInput.value.trim()) updateFilter(); }
   else if (message.type === 'searchProgress') requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true);
   else if (message.type === 'progress') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = true; cancelButton.hidden = false; const percent = message.totalBytes ? Math.floor(message.bytesRead / message.totalBytes * 100) : 0; statusEl.textContent = `${t('Parsing', '解析中')} ${percent}%`; updateResultStatus(); updateEmptyState(); requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
-  else if (message.type === 'parseComplete') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = false; pagePending = true; cancelButton.hidden = true; parseCancelled = message.cancelled; showDiagnosticStatus(); showDiagnostics(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); requestAutomaticWidths(message.frames); }
+  else if (message.type === 'parseComplete') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = false; pagePending = true; cancelButton.hidden = true; parseCancelled = message.cancelled; showDiagnosticStatus(); showDiagnostics(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); requestAutomaticWidths(message.frames); vscode.postMessage({ type: 'conditionNamesRequest' }); }
   else if (message.type === 'analysisDiagnostics') {
     analysisDiagnosticGroups = message.groups;
     showDiagnostics(); showDiagnosticStatus();
@@ -652,12 +663,21 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   }
   else if (message.type === 'rowsCopied') showCopyFeedback(message.count);
   else if (message.type === 'timeReference') setTimeReference(message.reference);
-  else if (message.type === 'definitionsChanged') { selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); pagePending = true; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); showDiagnostics(); lastRequested = ''; requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
+  else if (message.type === 'definitionsChanged') { selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); pagePending = true; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); showDiagnostics(); lastRequested = ''; requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); vscode.postMessage({ type: 'conditionNamesRequest' }); }
 });
 
 grid.addEventListener('scroll', scheduleDraw);
 window.addEventListener('resize', () => { applyWidths(); scheduleDraw(); });
 document.getElementById('search')!.addEventListener('input', updateFilter);
+const conditionButton = document.getElementById('search-condition') as HTMLButtonElement;
+const conditionInput = new ConditionInput(document.getElementById('search') as HTMLInputElement, () => conditionNames ?? [], () => { /* the search input's own listener updates the filter */ });
+function syncConditionMode(): void {
+  conditionButton.classList.toggle('active', conditionEnabled); conditionButton.setAttribute('aria-pressed', String(conditionEnabled));
+  (document.getElementById('search-regex') as HTMLButtonElement).disabled = conditionEnabled; conditionInput.setEnabled(conditionEnabled);
+  (document.getElementById('search') as HTMLInputElement).placeholder = conditionEnabled ? t('Condition', '条件') : t('Keyword', 'キーワード');
+}
+conditionButton.addEventListener('click', () => { conditionEnabled = !conditionEnabled; syncConditionMode(); persist(); updateFilter(); });
+syncConditionMode();
 const regexButton = document.getElementById('search-regex')!; regexButton.classList.toggle('active', regexEnabled); regexButton.setAttribute('aria-pressed', String(regexEnabled)); regexButton.addEventListener('click', () => { regexEnabled = !regexEnabled; regexButton.classList.toggle('active', regexEnabled); regexButton.setAttribute('aria-pressed', String(regexEnabled)); persist(); updateFilter(); });
 document.getElementById('direction')!.addEventListener('change', updateFilter);
 document.getElementById('decoded')!.addEventListener('change', updateFilter);

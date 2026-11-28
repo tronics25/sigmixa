@@ -1,3 +1,9 @@
+import { ConditionRunner, findIntervals, type IntervalResult } from '../../core/condition/conditionEngine';
+/** Visualize's condition search stops after this many intervals. */
+export const CONDITION_SEARCH_LIMIT = 10_000;
+import { conditionUsesFrameFields, parseCondition, resolveConditionSignals, type ConditionSignalName } from '../../core/condition/conditionExpression';
+import { conditionCandidates, ConditionFrameMatcher } from '../../core/condition/conditionFrames';
+import { conditionSignalNames } from './conditionNames';
 import { decodedExplanation } from '../../core/manual/decodedExplanation';
 import { TraceIndex, type TraceSnapshot } from '../../core/frame/traceIndex';
 import type { LastFrameDto } from './rawLogProtocol';
@@ -494,7 +500,35 @@ export class RawLogDocument implements vscode.CustomDocument {
 
   signalCatalog(): readonly SignalDefinition[] { return this.signalStore.catalog(); }
   measuredSignalIds(): string[] { return this.signalStore.measuredSignalIds(); }
-  signalTablePage(selectedIds: readonly string[], offset: number, limit: number) { return this.serving(() => this.signalStore.tableDisplayPage(selectedIds, offset, limit, this.scope)); }
+  signalTablePage(selectedIds: readonly string[], offset: number, limit: number) {
+    return this.serving(() => {
+      const positions = this.tablePositions(selectedIds); const page = this.signalStore.tableDisplayPage(selectedIds, offset, limit, this.scope, positions);
+      return positions ? { ...page, unfiltered: this.signalStore.tableRowTimes(selectedIds, this.scope).length } : page;
+    });
+  }
+
+  private tableCondition = '';
+  private tablePositionCache?: { readonly key: string; readonly positions: Uint32Array };
+  /** The Table shows only the rows this condition matches (empty: every row). */
+  setTableCondition(text: string): void { this.tableCondition = text.trim(); }
+  /**
+   * The Table rows the condition matches, as positions among all its rows; undefined without a condition. Signals are
+   * read at their last value at each row's time. An invalid condition matches no row (the screen says why).
+   */
+  private tablePositions(selectedIds: readonly string[]): Uint32Array | undefined {
+    const text = this.tableCondition; if (!text) return undefined;
+    const key = JSON.stringify([text, selectedIds, this.scope, this.projectRevision, this.signalStore.generation, this.signalStore.layout]);
+    if (this.tablePositionCache?.key === key) return this.tablePositionCache.positions;
+    const runner = this.conditionRunner(text)?.runner; const times = this.signalStore.tableRowTimes(selectedIds, this.scope);
+    let positions = new Uint32Array(0);
+    if (runner) {
+      const found = new Uint32Array(times.length); let count = 0;
+      for (let position = 0; position < times.length; position++) if (runner.evaluate(times.time(position))) found[count++] = position;
+      positions = found.slice(0, count);
+    }
+    this.tablePositionCache = { key, positions };
+    return positions;
+  }
   /** Table rows that together hold the widest text of every column, from all rows the Table shows. */
   signalTableWidthRows(selectedIds: readonly string[]) { return runScan(this.signalStore.tableWidthScan(selectedIds, this.scope)); }
   /** For HTML reports: up to `maxPoints` per Signal (no display cap), evenly thinned when there are more. */
@@ -807,7 +841,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     for (const range of normalized) {
       let offset = range.start;
       while (offset <= range.end) {
-        const page = this.signalStore.tablePage(ids, offset, Math.min(2000, range.end - offset + 1), this.scope);
+        const page = this.signalStore.tablePage(ids, offset, Math.min(2000, range.end - offset + 1), this.scope, this.tablePositions(ids));
         if (!page.rows.length) break;
         for (const row of page.rows) {
           const line = [this.exportTime(row.timestamp, timeDisplay, this.csvSeconds), ...ids.map((id) => { const value = row.values.get(id)?.value; return value === undefined ? '' : formatCsvSignalValue(value); })].map(cleanTsvCell).join('\t');
@@ -993,14 +1027,65 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   private queryContext(filter?: FrameFilter) {
+    const condition = filter?.condition?.trim() ? this.conditionMatcher(filter.condition) : undefined;
     return {
-      cacheKey: `project:${this.projectRevision}:display:${this.displayRevision}`,
+      cacheKey: `project:${this.projectRevision}:display:${this.displayRevision}${condition ? `:condition:${condition.key}` : ''}`,
+      ...(condition?.matcher ? { condition: condition.matcher } : {}),
       additionalSearchText: (frame: CanFrame) => {
         const definition = this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`);
         return `${definition?.name ?? ''} ${filter?.searchContent === 'raw' ? '' : this.searchTags(frame).join(' ')}`;
       },
       isDecoded: (frame: CanFrame) => this.searchTags(frame).length > 0,
     };
+  }
+
+  private conditionCache?: { readonly key: string; readonly matcher?: ConditionFrameMatcher };
+  /**
+   * The RAW rows a condition matches, made again when the definitions or the decoded values change. An invalid
+   * condition matches no row (the screen shows why).
+   */
+  private conditionMatcher(text: string): { readonly key: string; readonly matcher?: ConditionFrameMatcher } {
+    const key = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation]);
+    if (this.conditionCache?.key === key) return this.conditionCache;
+    const runner = this.conditionRunner(text);
+    let matcher: ConditionFrameMatcher | undefined;
+    if (runner) {
+      const series = runner.signalIds.map((id) => this.signalStore.conditionSeries(id)).filter((item) => item !== undefined);
+      const candidates = runner.usesFrameFields ? undefined : conditionCandidates(series, this.store.size);
+      matcher = new ConditionFrameMatcher(runner.runner, candidates, this.store.size, (ordinal) => this.store.frame(ordinal));
+    }
+    this.conditionCache = { key: String(hashText(key)), matcher };
+    return this.conditionCache;
+  }
+
+  /** A runner for a condition over this log's Signals; undefined when the condition is empty or invalid. */
+  conditionRunner(text: string): { readonly runner: ConditionRunner; readonly signalIds: readonly string[]; readonly usesFrameFields: boolean } | undefined {
+    const parsed = parseCondition(text); if (!parsed.node) return undefined;
+    const resolved = resolveConditionSignals(parsed.node, this.conditionNames()); if ('error' in resolved) return undefined;
+    return { runner: new ConditionRunner(parsed.node, resolved.ids, (id) => this.signalStore.conditionSeries(id)), signalIds: [...new Set(resolved.ids.values())], usesFrameFields: conditionUsesFrameFields(parsed.node) };
+  }
+
+  /**
+   * Visualize's condition search: intervals from the start condition turning true to the end condition turning true after
+   * it (or while the start holds, without an end), with margins, inside an opened Clip's range. Runs in steps;
+   * undefined when stopped or a condition is invalid.
+   */
+  async findConditionIntervals(search: { readonly start: string; readonly end?: string; readonly within?: number; readonly margin: number }, stopped: () => boolean): Promise<IntervalResult | undefined> {
+    const start = this.conditionRunner(search.start); const end = search.end?.trim() ? this.conditionRunner(search.end) : undefined;
+    if (!start || (search.end?.trim() && !end)) return undefined;
+    const bounds = this.store.timeRange;
+    const within = search.within !== undefined && Number.isFinite(search.within) && search.within >= 0 ? search.within : undefined;
+    const margin = Number.isFinite(search.margin) && search.margin > 0 ? search.margin : 0;
+    // Samples reordered or replaced while searching would be read at the wrong places: the search stops (and is asked again).
+    const store = this.signalStore; const layout = store.layout; const changed = () => this.signalStore !== store || store.layout !== layout;
+    const result = await runScan(findIntervals({ start: start.runner, end: end?.runner, within, margin, range: this.scope, bounds, limit: CONDITION_SEARCH_LIMIT }), () => stopped() || changed());
+    return changed() ? undefined : result;
+  }
+
+  /** What a condition may call this log's Signals (only Signals it has values of). */
+  conditionNames(project?: SigMixaProject, revision?: number): ConditionSignalName[] {
+    if (project && revision !== undefined) this.setProject(project, revision);
+    return conditionSignalNames(this.signalStore.catalog(), this.currentProject, new Set(this.signalStore.measuredSignalIds()));
   }
 
   private scopedFilter(filter: FramePageQuery['filter']): FramePageQuery['filter'] {
@@ -1199,3 +1284,6 @@ function contextFor(contexts: DecodeContexts, definitionId: string, frame: CanFr
 }
 
 function trimmedMicroseconds(value: number): string { const text = value.toFixed(6).replace(/\.?0+$/, ''); return text === '-0' ? '0' : text; }
+
+/** A short stable number for a text (cache keys). */
+function hashText(text: string): number { let hash = 2166136261; for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 16777619); } return hash >>> 0; }

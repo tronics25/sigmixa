@@ -582,6 +582,8 @@ export class TimeSeriesView {
       // The log's Clips: a faint band and a span marker |← name →| above the plot.
       const drawnClips = drawClipSpans(context, this.timeline?.clipRanges ?? [], this.viewRange, x, laneTop, laneHeight, css('--vscode-charts-green', '#89d185'));
       if (interactions) this.clipMarkers.push(...drawnClips);
+      // What the condition search found, marked the same way (they are not Clips, so their edges are not dragged).
+      if (this.timeline?.searchHits.length) drawClipSpans(context, this.timeline.searchHits, this.viewRange, x, laneTop, laneHeight, css('--vscode-charts-orange', '#d18616'));
       // The selection is see-through: the lines under it stay visible, so its edges can be set against them.
       if (this.selectedRange) { const rangeStart = Math.max(this.viewRange.start, this.selectedRange.start); const rangeEnd = Math.min(this.viewRange.end, this.selectedRange.end); if (rangeEnd >= rangeStart) { const start = x(rangeStart); const end = x(rangeEnd); context.save(); context.fillStyle = css('--vscode-focusBorder', '#007acc'); context.globalAlpha = .16; context.fillRect(start, laneTop, end - start, laneHeight); context.globalAlpha = .8; context.strokeStyle = css('--vscode-focusBorder', '#007acc'); context.strokeRect(start, laneTop, end - start, laneHeight); context.restore(); } }
       const visibleMarkers = markers.filter((marker) => findGraphIndexBySignals(graphSignalIds, marker.signalIds) === graphIndex && marker.timestamp >= this.viewRange!.start && marker.timestamp <= this.viewRange!.end);

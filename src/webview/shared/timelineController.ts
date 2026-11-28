@@ -68,6 +68,10 @@ export class TimelineController {
   get clipRanges(): readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] { return this.clipRangesValue; }
   setClipRanges(clips: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[]): void { this.clipRangesValue = clips.filter((clip) => Number.isFinite(clip.start) && Number.isFinite(clip.end) && clip.end > clip.start); for (const listener of this.clipRangeListeners) listener(); }
   subscribeClipRanges(listener: () => void): () => void { this.clipRangeListeners.add(listener); return () => this.clipRangeListeners.delete(listener); }
+  private searchHitsValue: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] = [];
+  /** The intervals Visualize's condition search found (`#1`, `#2`, …): every time-series graph marks them like Clips. */
+  get searchHits(): readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] { return this.searchHitsValue; }
+  setSearchHits(hits: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[]): void { this.searchHitsValue = hits.filter((hit) => Number.isFinite(hit.start) && Number.isFinite(hit.end) && hit.end >= hit.start); for (const listener of this.clipRangeListeners) listener(); }
   get timestamp(): number | undefined { return this.timestampValue; }
   set(timestamp: number | undefined, source: TimelineSource): void {
     if (timestamp !== undefined && !Number.isFinite(timestamp)) return;

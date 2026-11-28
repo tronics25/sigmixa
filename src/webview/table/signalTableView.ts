@@ -9,6 +9,8 @@ import { emphasizeSignal } from '../shared/signalEmphasis';
 import { bindColumnHover, bindHeadingMenu, bindResizeKeyboard, blurTableFocus, fitColumnAction, widthToFit } from '../shared/tableBehavior';
 import { closeActionMenu, showActionMenu } from '../shared/contextMenu';
 import { t } from '../shared/i18n';
+import { ConditionInput } from '../shared/conditionInput';
+import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import { chosenTimeMode, onTimeDisplayChange, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeFormatActions } from '../shared/timeDisplay';
 import { addSelectionRange, removeSelectionIndex, selectionContains, selectionCount, type SelectionRange } from '../raw/selectionRanges';
 
@@ -72,8 +74,9 @@ export class SignalTableView {
     onTimeDisplayChange(() => { this.buildHeader(); this.draw(); });
     this.fittedWidths = new Set();
     this.paneWidth = Math.max(180, Math.min(440, initial?.tablePaneWidth ?? 250)); this.paneCollapsed = initial?.tablePaneCollapsed ?? false;
-    host.innerHTML = `<div class="signal-layout"><aside class="signal-pane table-pane"><div class="table-selector"></div></aside><div class="pane-separator table-pane-separator"></div><section class="signal-main"><div class="view-toolbar"><button class="table-pane-toggle">${t('Signals', 'シグナル')}</button><button class="table-clip" disabled>✂ ${t('Create Clip from selection', '選択範囲からクリップ作成')}</button><button class="table-export">${t('Export CSV…', 'CSVへ出力…')}</button><span class="spacer"></span><span class="table-selection-status status selection-status" hidden></span><span class="table-status muted">${t('Select Signals', 'シグナルを選択')}</span><button class="table-analysis-cancel" hidden>${t('Cancel analysis', '解析を中止')}</button></div><div class="signal-grid" data-scrollbar="editor" role="table" aria-multiselectable="true" tabindex="0"><div class="signal-grid-header" role="row"></div><div class="signal-grid-sizer"><div class="signal-grid-window"></div></div><div class="table-empty raw-empty" hidden><span></span></div></div></section></div><div class="context-menu table-context-menu" hidden></div>`;
+    host.innerHTML = `<div class="signal-layout"><aside class="signal-pane table-pane"><div class="table-selector"></div></aside><div class="pane-separator table-pane-separator"></div><section class="signal-main"><div class="view-toolbar"><button class="table-pane-toggle">${t('Signals', 'シグナル')}</button><button class="table-clip" disabled>✂ ${t('Create Clip from selection', '選択範囲からクリップ作成')}</button><button class="table-export">${t('Export CSV…', 'CSVへ出力…')}</button><span class="spacer"></span><span class="table-selection-status status selection-status" hidden></span><span class="table-status muted">${t('Select Signals', 'シグナルを選択')}</span><button class="table-analysis-cancel" hidden>${t('Cancel analysis', '解析を中止')}</button></div><div class="table-condition"><div class="search-box table-condition-box"><input class="table-condition-input" type="search" placeholder="${t('Condition', '条件')}" aria-label="${t('Show rows matching a condition, e.g. [Frame].[Signal] > 10', '条件に合う行だけを表示（例 [Frame].[Signal] > 10）')}"><button class="active" type="button" tabindex="-1" disabled aria-hidden="true">ƒx</button></div><span class="condition-error" hidden></span></div><div class="signal-grid" data-scrollbar="editor" role="table" aria-multiselectable="true" tabindex="0"><div class="signal-grid-header" role="row"></div><div class="signal-grid-sizer"><div class="signal-grid-window"></div></div><div class="table-empty raw-empty" hidden><span></span></div></div></section></div><div class="context-menu table-context-menu" hidden></div>`;
     this.grid = host.querySelector('.signal-grid')!; this.header = host.querySelector('.signal-grid-header')!; this.sizer = host.querySelector('.signal-grid-sizer')!; this.rowWindow = host.querySelector('.signal-grid-window')!;
+    this.conditionInput = new ConditionInput(host.querySelector<HTMLInputElement>('.table-condition-input')!, () => this.conditionNames ?? [], () => this.conditionChanged(), { frameFields: false });
     this.exportButton = host.querySelector('.table-export')!; this.status = host.querySelector('.table-status')!; this.selectionStatus = host.querySelector('.table-selection-status')!; this.empty = host.querySelector('.table-empty')!; this.pane = host.querySelector('.table-pane')!; this.separator = host.querySelector('.table-pane-separator')!; this.contextMenu = host.querySelector('.table-context-menu')!; this.analysisCancel = host.querySelector('.table-analysis-cancel')!;
     this.selector = new SignalSelector({ host: host.querySelector('.table-selector')!, selected: this.selected, grouping: initial?.tableSignalGrouping, onGroupingChange: () => this.persist(), onSelectionChange: () => this.selectionChanged(), onHighlightChange: (id) => this.highlightColumn(id) });
     this.grid.addEventListener('scroll', () => requestAnimationFrame(() => this.draw()));
@@ -98,15 +101,37 @@ export class SignalTableView {
     this.updateActions();
   }
 
-  show(): void { this.visible = true; if (!this.catalogRequested) { this.catalogRequested = true; this.latestCatalogRequest = ++this.counter; this.post({ type: 'signalCatalogRequest', requestId: this.latestCatalogRequest, view: 'table' }); } this.applyPane(); this.draw(); }
+  show(): void { this.visible = true; if (!this.conditionNames) this.post({ type: 'conditionNamesRequest' }); if (!this.catalogRequested) { this.catalogRequested = true; this.latestCatalogRequest = ++this.counter; this.post({ type: 'signalCatalogRequest', requestId: this.latestCatalogRequest, view: 'table' }); } this.applyPane(); this.draw(); }
   hide(): void { this.visible = false; this.contextMenu.hidden = true; closeActionMenu(); }
 
+  private readonly conditionInput: ConditionInput;
+  private conditionNames: readonly ConditionSignalName[] | undefined;
+  private conditionTimer: number | undefined;
+  /** Every row's count while a condition hides some. */
+  private unfiltered: number | undefined;
+  private sentCondition = '';
+  /** The condition was typed or the Signals changed: the Table shows only matching rows (an invalid one shows none and says why). */
+  private conditionChanged(): void {
+    window.clearTimeout(this.conditionTimer);
+    this.conditionTimer = window.setTimeout(() => {
+      const text = this.conditionInput.value.trim();
+      if (text && !this.conditionNames) return;
+      this.conditionInput.refresh(); const problem = text ? this.conditionInput.problem : undefined;
+      const error = this.host.querySelector<HTMLElement>('.condition-error')!; error.hidden = !problem; error.textContent = problem?.text ?? '';
+      const box = this.host.querySelector<HTMLElement>('.table-condition-box')!; box.classList.toggle('invalid', Boolean(problem)); box.classList.toggle('filtered', Boolean(text));
+      if (text === this.sentCondition) return;
+      this.sentCondition = text; this.post({ type: 'signalTableCondition', condition: text });
+      this.rows.clear(); this.rowWindow.replaceChildren(); this.total = 0; this.clearSelection(); this.pagePending = this.shownIds().length > 0; this.requestPage(true);
+    }, 180);
+  }
+
   handle(message: ToWebviewMessage): void {
+    if (message.type === 'conditionNames') { this.conditionNames = message.names; this.conditionChanged(); return; }
     if (message.type === 'signalCatalog' && message.requestId === this.latestCatalogRequest) {
       this.definitions.clear(); for (const definition of message.definitions) this.definitions.set(definition.id, definition);
       this.syncColumnOrder(); this.selector.setCatalog(message.definitions, message.groups, message); this.buildHeader(); this.updateActions(); this.pagePending = this.shownIds().length > 0; this.requestPage(true); this.requestMissingWidths(); this.updatePresentation();
     } else if (message.type === 'signalTablePage' && message.requestId === this.latestPageRequest) {
-      if (this.rowsGeneration !== message.generation) { this.rows.clear(); this.clearSelection(); } this.rowsGeneration = message.generation; this.pagePending = false; this.total = message.total; for (let index = 0; index < message.rows.length; index++) this.rows.set(message.offset + index, message.rows[index]);
+      if (this.rowsGeneration !== message.generation) { this.rows.clear(); this.clearSelection(); } this.rowsGeneration = message.generation; this.pagePending = false; this.total = message.total; this.unfiltered = message.unfiltered; for (let index = 0; index < message.rows.length; index++) this.rows.set(message.offset + index, message.rows[index]);
       this.pruneRows(); this.draw();
     } else if (message.type === 'signalTableSample' && message.requestId === this.latestSampleRequest) {
       const columns = this.sizingColumns(); const fitted = autoFitColumns(columns, message.rows, measureText);
@@ -114,6 +139,7 @@ export class SignalTableView {
       else { Object.assign(this.widths, fitted); for (const id of Object.keys(fitted)) this.fittedWidths.add(id); }
       this.autoFitTargets = undefined; this.persistWidths(); this.applyWidths();
     } else if (message.type === 'definitionsChanged') {
+      this.conditionNames = undefined; this.sentCondition = '\u0000';
       this.catalogRequested = false; this.selector.expectCatalog(); this.rows.clear(); this.rowWindow.replaceChildren(); this.total = 0; this.pagePending = this.shownIds().length > 0; this.clearSelection(); if (this.visible) this.show();
     } else if (message.type === 'progress') {
       this.parsing = true; if (this.visible && this.shownIds().length) this.requestPage(true, this.topRowIndex()); this.updatePresentation();
@@ -260,7 +286,7 @@ export class SignalTableView {
     else if (this.analysisProgress) { const percent = this.analysisProgress.total ? Math.floor(this.analysisProgress.processed / this.analysisProgress.total * 100) : 100; this.status.textContent = `${t('Analyzing', '解析中')} ${percent}%`; }
     else if (this.parsing) this.status.textContent = `${this.total.toLocaleString()} ${t('event rows', 'イベント行')} · ${t('importing', '読込中')}`;
     else if (this.pagePending && this.total === 0) this.status.textContent = t('Loading events…', 'イベントを読み込み中…');
-    else this.status.textContent = `${this.total.toLocaleString()} ${t('event rows', 'イベント行')}`;
+    else this.status.textContent = this.unfiltered !== undefined ? `${this.total.toLocaleString()} / ${this.unfiltered.toLocaleString()} ${t('event rows', 'イベント行')}` : `${this.total.toLocaleString()} ${t('event rows', 'イベント行')}`;
     const text = this.empty.querySelector('span')!;
     if (!this.shownIds().length) text.textContent = t('Select one or more Signals to build the event table.', 'シグナルを選択するとイベントテーブルを表示します。');
     else if (this.analysisProgress) text.textContent = t('Analyzing Signal events…', 'シグナルイベントを解析しています…');
