@@ -113,11 +113,13 @@ export class E2EScan {
     const state = this.states.get(key(canId, extended)); if (!state || !this.kindsAt(ordinal, canId, extended)) return undefined;
     const frame = source.payloadAt(ordinal); const ordinals = source.canRefOrdinals(canId, extended); if (!frame || !ordinals) return undefined;
     let previous: number | undefined;
-    // The previous frame of the CAN ID on the same channel (at most a few thousand frames back on a busy multi-channel log).
+    // The previous frame of the CAN ID on the same channel that could be checked, as in `steps`: a frame too short for
+    // the settings is passed over (at most a few thousand frames back on a busy multi-channel log).
     let index = lowerIn(ordinals, ordinal) - 1;
     for (let looked = 0; index >= 0 && looked < 100_000; index--, looked++) {
       const before = source.payloadAt(ordinals.at(index)); if (!before || before.channel !== frame.channel) continue;
-      previous = checkE2EFrame(before.data, state.layout, undefined)?.counter; break;
+      const checked = checkE2EFrame(before.data, state.layout, undefined); if (!checked) continue;
+      previous = checked.counter; break;
     }
     const result = checkE2EFrame(frame.data, state.layout, previous); if (!result) return undefined;
     return { ...result, ordinal, time: frame.timestamp, channel: frame.channel, crcBytes: state.layout.config.profile === 'P05' ? 2 : 1, counterMax: state.layout.counterMax };

@@ -109,3 +109,29 @@ test('The E2E sample finds exactly its deliberate faults', async () => {
     ]);
   } finally { doc.dispose(); }
 });
+
+test('A counter jump across a frame too short to check is shown on its RAW row, as counted', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-e2e-short-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  // Counter 0, 1, then an empty frame, then 4: the jump 1 → 4 is judged against the last frame that could be checked.
+  const counters = [0, 1, undefined, 4, 5];
+  const lines = ['base hex timestamps absolute', ...counters.map((counter, index) => {
+    const time = (index * 0.01).toFixed(6);
+    if (counter === undefined) return `${time} 1 2A0 Rx d 0`;
+    const data = [0, counter, 0, 0, 0, 0, 0, 0]; data[0] = computeE2ECrc('P01', data, 0, counter, P01);
+    return `${time} 1 2A0 Rx d 8 ${data.map((value) => value.toString(16).padStart(2, '0')).join(' ')}`;
+  })];
+  const file = path.join(root, 'short.asc'); fs.writeFileSync(file, lines.join('\n') + '\n');
+  const project = projectWith(P01);
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
+  try {
+    await settle(doc);
+    const timing = doc.frameTiming(undefined, 400, 1000).rows.find((item) => item.key === 's:672')!;
+    assert.equal(timing.e2e?.count, 1);
+    assert.deepEqual(timing.e2e?.issues.map((issue) => [Math.round(issue.time * 100), issue.kinds, issue.previous, issue.counter]), [[3, E2E_JUMP, 1, 4]]);
+    const failed = doc.query({ offset: 0, limit: 100, filter: { e2eFailures: true } }, project, 1);
+    assert.equal(failed.total, 1);
+    assert.deepEqual(failed.rows.map((row) => [Math.round(row.time * 100), row.e2e?.kinds, row.e2e?.previous, row.e2e?.counter]), [[3, E2E_JUMP, 1, 4]]);
+    assert.equal((await doc.lastFrames(1)).find((item) => item.row.canIdValue === 0x2a0)?.e2eFailures, 1);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
