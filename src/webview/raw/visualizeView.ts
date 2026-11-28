@@ -184,6 +184,8 @@ export class VisualizeView {
     if (message.type === 'timelineRange') { if (message.requestId === this.boundsRequest) this.timeline.setBounds(message.range); return; }
     if (this.visible && (message.type === 'progress' || message.type === 'parseComplete' || message.type === 'analysisComplete')) this.requestBounds();
     if (message.type === 'definitionsChanged') { this.requestBounds(); this.requests.clear(); this.lastRequest = 0; this.lastValues = []; this.renderLastValues(); }
+    // The E2E counts of the Trace changed: asked again at the same time position.
+    if (message.type === 'e2eChanged' && this.timeline.position !== undefined) { this.lastRequest = ++this.nextRequest; this.post({ type: 'lastFramesRequest', requestId: this.lastRequest, timestamp: this.timeline.position }); }
     if (message.type === 'lastFrames') { if (message.requestId === this.lastRequest) { this.lastValues = message.values; this.renderLastValues(); } return; }
     if ('requestId' in message) {
       const route = this.requests.get(message.requestId); if (!route) return;

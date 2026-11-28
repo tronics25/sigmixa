@@ -45,6 +45,7 @@ export class FrameTimingView {
   private loaded = false;
   private drawScheduled = false;
   private gapCursor = -1;
+  private e2eCursor = -1;
   private legendLead?: HTMLElement;
   private readonly selection: TimeRangeSelection;
   private readonly canIds: CanIdList | undefined;
@@ -58,7 +59,7 @@ export class FrameTimingView {
     this.tip = document.createElement('div'); this.tip.className = 'frame-timing-tip'; this.tip.hidden = true; document.body.appendChild(this.tip);
     const signal = this.lifetime.signal;
     this.selection = new TimeRangeSelection(this.canvas, this.timeline, this.source, (clientX, clamp) => this.timeAtX(clientX, clamp), this.post, () => this.visible, signal);
-    this.canIds = optionsHost && new CanIdList(optionsHost, { chosen: (key) => !this.hidden.has(key), change: (keys, chosen) => { for (const key of keys) { if (chosen) this.hidden.delete(key); else this.hidden.add(key); } this.save({ frameTimingHiddenKeys: [...this.hidden] }); this.gapCursor = -1; this.renderLegend(); this.draw(); } });
+    this.canIds = optionsHost && new CanIdList(optionsHost, { chosen: (key) => !this.hidden.has(key), change: (keys, chosen) => { for (const key of keys) { if (chosen) this.hidden.delete(key); else this.hidden.add(key); } this.save({ frameTimingHiddenKeys: [...this.hidden] }); this.gapCursor = -1; this.e2eCursor = -1; this.renderLegend(); this.draw(); } });
     this.canvas.addEventListener('wheel', (event) => this.handleWheel(event), { passive: false, signal });
     this.canvas.addEventListener('pointermove', (event) => this.handlePointer(event), { signal });
     this.canvas.addEventListener('pointerleave', () => { this.timeline.set(undefined, this.source); this.tip.hidden = true; this.scheduleDraw(); }, { signal });
@@ -90,7 +91,7 @@ export class FrameTimingView {
       this.viewRange = clampRange(this.timeline.viewRange ?? this.viewRange, this.fullRange) ?? this.fullRange;
       this.renderLegend(); this.renderOptions(); this.draw();
       if (this.stale) this.request();
-    } else if (message.type === 'parseComplete' || message.type === 'analysisComplete') { if (this.visible) this.request(); }
+    } else if (message.type === 'parseComplete' || message.type === 'analysisComplete' || message.type === 'e2eChanged') { if (this.visible) this.request(); }
     // Requests are forgotten when definitions change, so the answer awaited will not come.
     else if (message.type === 'definitionsChanged') { this.pending = 0; if (this.visible) this.request(); }
   }
@@ -122,6 +123,20 @@ export class FrameTimingView {
     this.gapCursor = (this.gapCursor + 1) % gaps.length; const gap = gaps[this.gapCursor];
     this.timeline.setRange({ start: gap.start, end: gap.end }, this.source);
     const view = this.viewRange ?? this.fullRange; const target = viewShowing(view, this.fullRange, gap);
+    if (target) this.navigate(target);
+  }
+
+  /**
+   * Selects the next failed E2E frame as the time range, half a base cycle (5 ms for a CAN ID sent on events) to each side,
+   * moving the view as for a gap.
+   */
+  private showNextE2E(): void {
+    const failures = this.shownRows().flatMap((row) => (row.e2e?.issues ?? []).map((issue) => ({ time: issue.time, half: (row.periodMs ?? 10) / 2000 }))).sort((left, right) => left.time - right.time);
+    if (!failures.length || !this.fullRange) return;
+    this.e2eCursor = (this.e2eCursor + 1) % failures.length; const failure = failures[this.e2eCursor];
+    const range = { start: failure.time - failure.half, end: failure.time + failure.half };
+    this.timeline.setRange(range, this.source);
+    const view = this.viewRange ?? this.fullRange; const target = viewShowing(view, this.fullRange, range);
     if (target) this.navigate(target);
   }
 
@@ -167,6 +182,12 @@ export class FrameTimingView {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'frame-timing-gaps';
       button.textContent = t(`${gapCount.toLocaleString()} gap(s)`, `欠落の疑い ${gapCount.toLocaleString()}件`); button.title = t('Select the next gap as the time range', '次の欠落の範囲を選択');
       button.addEventListener('click', (event) => { event.stopPropagation(); this.showNextGap(); }); this.legend.append(button);
+    }
+    const e2eCount = rows.reduce((sum, row) => sum + (row.e2e?.count ?? 0), 0);
+    if (e2eCount) {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'frame-timing-gaps frame-timing-e2e';
+      button.textContent = t(`${e2eCount.toLocaleString()} E2E error(s)`, `E2Eエラー ${e2eCount.toLocaleString()}件`); button.title = t('Select the next E2E error as the time range', '次のE2Eエラーを時間範囲に選択');
+      button.addEventListener('click', (event) => { event.stopPropagation(); this.showNextE2E(); }); this.legend.append(button);
     }
     if (editing) { lead!.focus(); if (caret?.[0] !== null && caret?.[0] !== undefined) lead!.setSelectionRange(caret[0], caret[1]); }
     this.onCardState?.({ inlineTitle: !!lead, noData: false });

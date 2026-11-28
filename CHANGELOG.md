@@ -1,5 +1,13 @@
 # Change Log
 
+## Unreleased
+
+- Added an **E2E check** for Frames protected by AUTOSAR End-to-End protection. In the Frame editor, choose the profile (P01, P02, P05, P11, P22, or a plain alive counter) and the CRC and counter Signals; Signals named like a CRC or a counter are chosen for you. Every frame of the CAN ID is then checked on each channel: a CRC that does not match, a counter that repeats, a counter that skips values (with how many frames are missing), and a counter outside its range.
+- Frames that fail the E2E check are marked in red: with **E2E** beside their name in the RAW log, and with a red line on their row in **Frame timing**. Hover the mark or the line to see what failed, for example the CRC found and the CRC expected. The RAW log can show only these frames (**E2E errors** in the frame filter). In **Frame timing**, the **E2E errors** button counts them and selects the next one as the time range. The trace has an **E2E** column with the number of failed frames up to the time position.
+- HTML reports include the E2E errors in **Frame timing**.
+- Added `e2e-check/` to the sample workspace: three protected Frames with deliberate faults.
+- E2E settings are saved with the Frame definitions. DBC import and export do not carry them.
+
 ## 2.5.0 - 2026-11-23
 
 - Added a city drive to the sample workspace: a three-minute drive through city streets, onto a highway and into hard braking behind a car ahead, with prepared views and Clips.

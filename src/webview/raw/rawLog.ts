@@ -1,4 +1,5 @@
 import { diagnosticText } from '../../shared/diagnosticText';
+import { e2eIssueLines } from '../shared/e2eText';
 import { FRAME_TIMING_STYLES } from '../timing/frameTimingStyle';
 import { SIGNAL_LEGEND_STYLES } from '../shared/signalLegend';
 import { CHART_LANES_STYLES } from '../shared/chartLanes';
@@ -108,7 +109,7 @@ app.innerHTML = `
   .grid{position:relative;overflow:auto;flex:1;min-height:120px}.header{position:sticky;top:0;z-index:5;display:grid;background:var(--vscode-editor-background);border-bottom:1px solid var(--vscode-panel-border)}
   .head{position:relative;padding:var(--sm-space-md) var(--sm-space-md);font-size:var(--sm-font-caption);font-weight:var(--sm-weight-legacy-650);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.resize{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize}.sticky-col{position:sticky;z-index:4;background:var(--vscode-editor-background)}.sticky-edge{box-shadow:1px 0 var(--vscode-panel-border)}.row:hover .sticky-col,.row.selected .sticky-col{background:var(--vscode-editor-background)}
   .sizer{position:relative;overflow-y:clip}.window{position:absolute;left:0;top:0}.row{position:relative;z-index:0;display:grid;height:${ROW_HEIGHT}px;border-bottom:1px solid color-mix(in srgb,var(--vscode-panel-border) 45%,transparent);align-items:center;cursor:default;user-select:none;-webkit-user-select:none}.grid.drag-selecting,.grid.drag-selecting .row{cursor:ns-resize}.row:hover{background:transparent}.row:not(.selected):hover::before{content:"";position:absolute;inset:0;z-index:5;pointer-events:none;background:color-mix(in srgb,var(--vscode-list-hoverBackground) 42%,transparent)}.row:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}.row.selected{background:transparent}.row.selected::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;background:var(--table-active-wash);border-left:2px solid var(--vscode-focusBorder);box-shadow:inset 0 1px var(--table-active-edge),inset 0 -1px var(--table-active-edge)}.selection-status{padding:var(--sm-space-2xs) var(--sm-space-sm);border-radius:var(--sm-radius-legacy-9);background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}.raw-empty{position:sticky;left:0;display:flex;width:min(520px,100%);margin:var(--sm-space-4xl) auto 0;padding:var(--sm-space-xl);z-index:6;align-items:center;justify-content:center;gap:var(--sm-space-md);color:var(--vscode-descriptionForeground);background:var(--vscode-editor-background);text-align:center}.raw-empty[hidden]{display:none}
-  .cell{padding:0 var(--sm-space-md);font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.content-cell{padding:0}.content-line{display:block;min-width:0;padding:0 var(--sm-space-md);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dir-Tx{color:var(--vscode-charts-blue)}.dir-Rx{color:var(--vscode-charts-green)}
+  .e2e-mark{margin-left:var(--sm-space-sm);padding:0 var(--sm-space-xs);border:1px solid var(--vscode-errorForeground);border-radius:var(--sm-radius-control);color:var(--vscode-errorForeground);font-family:var(--vscode-font-family);font-size:var(--sm-font-small)}.trace-e2e-failed{color:var(--vscode-errorForeground)}.cell{padding:0 var(--sm-space-md);font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.content-cell{padding:0}.content-line{display:block;min-width:0;padding:0 var(--sm-space-md);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dir-Tx{color:var(--vscode-charts-blue)}.dir-Rx{color:var(--vscode-charts-green)}
   .tag{display:inline-block;padding:var(--sm-space-2xs) var(--sm-space-sm);margin-right:var(--sm-space-xs);border-radius:var(--sm-radius-legacy-9);background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);font-family:var(--vscode-font-family);font-size:var(--sm-font-caption)}.row-warning{box-shadow:inset 3px 0 var(--vscode-editorWarning-foreground)}
   .context-menu{position:fixed;z-index:20;padding:var(--sm-space-xs);background:var(--vscode-menu-background,var(--vscode-editor-background));border:1px solid var(--vscode-menu-border,var(--vscode-panel-border));box-shadow:0 4px 14px #0006}.context-menu button{display:block;width:100%;text-align:left;background:transparent;border:0}.context-menu button:hover{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}
   details{border-top:1px solid var(--vscode-panel-border);max-height:170px;overflow:auto;padding:var(--sm-space-xs) var(--sm-space-md)}summary{cursor:pointer}.diag{padding:var(--sm-space-xs) 0;font-size:var(--sm-font-small)}.diag-warning{color:var(--vscode-editorWarning-foreground)}.diag-error{color:var(--vscode-editorError-foreground)}
@@ -182,7 +183,7 @@ ${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_S
 <section id="raw-view" class="view"><div class="toolbar">
   <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Keyword', 'キーワード')}" aria-label="${t('Filter RAW Log by Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワードでRAWログを絞り込み')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button></div>
   <select id="direction" aria-label="${t('Filter by direction', '送受信方向で絞り込み')}"><option value="">${t('All directions', 'すべての方向')}</option><option value="Rx">${t('Rx only', 'Rxのみ')}</option><option value="Tx">${t('Tx only', 'Txのみ')}</option></select>
-  <select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option></select>
+  <select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option><option value="e2e">${t('E2E errors', 'E2Eエラー')}</option></select>
   <select id="channel" aria-label="${t('Filter by channel', 'チャンネルで絞り込み')}"><option value="">${t('All channels', 'すべてのCH')}</option></select>
   <input id="time-start" type="number" step="any" size="8" placeholder="${t('From (s)', '開始 (秒)')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">
   <input id="time-end" type="number" step="any" size="8" placeholder="${t('To (s)', '終了 (秒)')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}">
@@ -398,6 +399,7 @@ function draw(): void {
       const cell = document.createElement('div'); cell.className = `cell${columnIndex < 4 ? ' sticky-col' : ''}${columnIndex === 3 ? ' sticky-edge' : ''}${columnIndex === 1 && row ? ` dir-${row.direction}` : ''}`; cell.dataset.columnIndex = String(columnIndex); cell.classList.toggle('table-number', ['time', 'dlc', 'length'].includes(columns[columnIndex].id)); cell.classList.toggle('table-name', columns[columnIndex].id === 'name'); cell.classList.toggle('table-center', ['channel', 'direction'].includes(columns[columnIndex].id)); if (columnIndex < 4) cell.style.left = `${offsets[columnIndex]}px`; cell.title = columnIndex === 3 && row?.diagnostics.length ? `${value || 'Unnamed frame'} · ${row.diagnostics.map((item) => diagnosticText(item.message, document.documentElement.lang)).join(' · ')}` : value; cell.setAttribute('role', 'cell');
       if (columnIndex === 7 && row) appendContent(cell, row);
       else cell.textContent = columnIndex === 3 && row?.diagnostics.length ? `⚠ ${value || '—'}` : value;
+      if (columnIndex === 3 && row?.e2e) { const mark = document.createElement('span'); mark.className = 'e2e-mark'; mark.textContent = 'E2E'; mark.title = e2eIssueLines(row.e2e).join('\n'); mark.setAttribute('aria-label', `E2E: ${mark.title}`); cell.appendChild(mark); }
       rowEl.appendChild(cell);
     });
     if (row) {
@@ -496,7 +498,7 @@ function updateFilter(): void {
     const activeFilters: ActiveFilter[] = [];
     if (search && !invalidRegex) activeFilters.push({ label: regexEnabled ? `/${search}/` : `${t('Keyword', 'キーワード')}: ${search}`, clearIds: ['search'] });
     if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clearIds: ['direction'] });
-    if (decodedText) activeFilters.push({ label: decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clearIds: ['decoded'] });
+    if (decodedText) activeFilters.push({ label: decodedText === 'e2e' ? t('E2E errors', 'E2Eエラー') : decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clearIds: ['decoded'] });
     if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clearIds: ['channel'] });
     if (Number.isFinite(timeStart)) activeFilters.push({ label: `${t('From', '開始')} ${timeLabel(timeStart!)}`, clearIds: ['time-start'] });
     if (Number.isFinite(timeEnd)) activeFilters.push({ label: `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clearIds: ['time-end'] });
@@ -505,7 +507,7 @@ function updateFilter(): void {
     filter = {
       ...(search ? { search, searchRegex: regexEnabled, searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
       ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd } : {}),
-      ...(decodedText ? { decoded: decodedText === 'true' } : {}),
+      ...(decodedText === 'e2e' ? { e2eFailures: true } : decodedText ? { decoded: decodedText === 'true' } : {}),
     };
     selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); total = 0; pagePending = true; lastRequested = ''; grid.scrollTop = 0; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); draw();
   }, 180);
@@ -628,6 +630,8 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   }
   // A filter over a large log is read in the background: ask for the shown rows again as matches come in.
   else if (message.type === 'searchProgress') requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true);
+  // The E2E check found more failed frames: rows away from the shown ones are dropped, the shown ones asked again.
+  else if (message.type === 'e2eChanged') { const center = topRowIndex(); for (const index of rows.keys()) if (Math.abs(index - center) > PAGE_SIZE) rows.delete(index); requestRange(center, center + PAGE_SIZE, true); }
   else if (message.type === 'progress') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = true; cancelButton.hidden = false; const percent = message.totalBytes ? Math.floor(message.bytesRead / message.totalBytes * 100) : 0; statusEl.textContent = `${t('Parsing', '解析中')} ${percent}%`; updateResultStatus(); updateEmptyState(); requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
   else if (message.type === 'parseComplete') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = false; pagePending = true; cancelButton.hidden = true; parseCancelled = message.cancelled; showDiagnosticStatus(); showDiagnostics(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); requestAutomaticWidths(message.frames); }
   else if (message.type === 'analysisDiagnostics') {

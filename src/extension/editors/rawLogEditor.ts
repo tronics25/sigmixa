@@ -90,6 +90,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       else if (update.type === 'searchProgress') void send({ type: 'searchProgress', complete: update.complete });
       else if (update.type === 'analysisComplete') void send({ type: 'analysisComplete', processed: update.processed, cancelled: update.cancelled });
       else if (update.type === 'timeReference') void send({ type: 'timeReference', reference: update.reference });
+      else if (update.type === 'e2e') void send({ type: 'e2eChanged' });
       else {
         void send({ type: 'parseComplete', cancelled: update.summary.cancelled, frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues });
         void send({ type: 'definitionsChanged' });
@@ -308,6 +309,8 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     const series = reportSeries(document, [...included], clip ? clipRange(clip) : undefined);
     const catalog = reportCatalog(document.signalCatalog(), signalCatalogGroups(document.signalCatalog(), sourceProject(this.projectStore, document.uri), true), included);
     const clipSpan = clip ? clipRange(clip) : undefined;
+    // Every frame read so far is checked for E2E first, so the report shows all failed frames.
+    await document.e2eReady();
     const analysis = reportAnalysis(document, state, range, [...new Set(graphs.filter((graph) => graph.kind !== 'trajectory').flatMap((graph) => graph.signalIds))], notices, (ids) => reportCatalog(document.signalCatalog(), signalCatalogGroups(document.signalCatalog(), sourceProject(this.projectStore, document.uri), true), ids));
     const rangeLabel = clipSpan ? formatTimeRange(clipSpan.start, clipSpan.end, state.timeDisplay, document.timeReference) : t('Whole file', 'ファイル全体');
     await saveReport(this.extensionUri, {
