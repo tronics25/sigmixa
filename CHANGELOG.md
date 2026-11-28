@@ -9,6 +9,8 @@
   - They are no longer listed under **Diagnostics** as frames that were not imported.
   - New sample: `sample/bus-errors/`, a bus that goes into Bus Off and comes back.
 - Fixed the RAW log listing standard lines of Vector ASC files as unsupported rows. ASC files written by CANoe, CANalyzer or python-can begin and end with lines such as `Begin Triggerblock`, `Start of measurement` and `End TriggerBlock`, which hold no frame. They no longer appear under **Diagnostics**.
+- Fixed more rows that CANoe and CANalyzer write being listed as unsupported: bus statistics (`Statistic:`), system variables (`SV:`), trigger events (`TriggerEvent:`), J1939 transport protocol messages (`J1939TP`, put together from frames that are in the log as well) and transmit requests (`TxRq`). A remote frame written without its DLC is now read.
+- Error frames in ASC files written with Vector's details (`Flags = … CodeExt = … ID = … Position = …`) or with the controller's error code (`ECC: …`) now show the frame's CAN ID, the direction, the error and the bit where it was found.
 
 ## 2.5.0 - 2026-11-23
 
