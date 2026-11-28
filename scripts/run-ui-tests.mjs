@@ -6,6 +6,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
+import { ensurePlaywrightChromium } from './ensure-chromium.mjs';
+
+// Right after `npm ci` the browser is not downloaded yet: fetch it first, so the UI tests (and packaging) can run.
+await ensurePlaywrightChromium();
 
 const output = path.resolve('work/ui-test-build');
 await fs.rm(output, { recursive: true, force: true });

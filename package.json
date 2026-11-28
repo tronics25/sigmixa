@@ -642,7 +642,7 @@
     "sample:generate": "node scripts/generate-basic-log.mjs && node scripts/add-plugin-diagnostic.mjs && node scripts/generate-basic-decoded.mjs && node scripts/add-trajectory-data.mjs && node scripts/add-2.0-coverage.mjs && node scripts/generate-basic-blf.mjs && node scripts/generate-basic-mf4.mjs && node scripts/generate-basic-mdf.mjs && node scripts/generate-sample-project.mjs && node scripts/generate-parking-sample.mjs && node scripts/generate-group-samples.mjs && node scripts/generate-drive-sample.mjs",
     "vscode:prepublish": "npm run compile",
     "compile": "node esbuild.js",
-    "package:vsix": "npm run verify && npx --offline @vscode/vsce package --no-dependencies --out outputs/sigmixa-${npm_package_version}.vsix",
+    "package:vsix": "npm run verify && node -e \"require('node:fs').mkdirSync('outputs', { recursive: true })\" && npx --offline @vscode/vsce package --no-dependencies --out outputs/sigmixa-${npm_package_version}.vsix",
     "watch": "node esbuild.js --watch",
     "check-types": "tsc --noEmit -p ./",
     "check-boundaries": "node scripts/check-boundaries.mjs",
