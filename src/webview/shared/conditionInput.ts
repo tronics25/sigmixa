@@ -104,11 +104,13 @@ export class ConditionInput {
     const choices = this.choices; const item = choices?.items[index]; if (!choices || !item) return;
     const text = this.input.value; const before = text.slice(0, choices.from); const after = text.slice(choices.to);
     const lead = before && !/[\s([]$/.test(before) ? ' ' : '';
-    this.input.value = `${before}${lead}${item.insert} ${after.replace(/^\s+/, '')}`;
-    const caret = before.length + lead.length + item.insert.length + 1;
-    this.input.setSelectionRange(caret, caret); this.close(); this.refresh(); this.changed();
-    // A Signal is followed by its comparison, as a form would ask for it next.
-    if (choices.kind === 'signal') this.offer(false);
+    const tail = after.replace(/^\s+/, ''); const gap = /^[)\]]/.test(tail) ? '' : ' ';
+    this.input.value = `${before}${lead}${item.insert}${gap}${tail}`;
+    const caret = before.length + lead.length + item.insert.length + gap.length;
+    this.input.setSelectionRange(caret, caret); this.close();
+    // As if typed: the box colours and checks itself, the screen filters, and what comes next is offered (after a
+    // Signal its comparisons, as a form would ask for them next).
+    this.input.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   private key(event: KeyboardEvent): void {

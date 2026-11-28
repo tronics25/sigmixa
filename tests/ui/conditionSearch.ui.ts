@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { start } from './check';
 import { host } from './vscodeHost';
 
-const SPEED = '[Vehicle Powertrain Status].[Vehicle Speed]';
+const SPEED = '[Vehicle Speed]';
 /** Waits until `check` is true (it may look at the page). */
 async function until(check: () => Promise<boolean>, what: string): Promise<void> {
   for (const started = Date.now(); Date.now() - started < 20_000; await new Promise((resolve) => setTimeout(resolve, 100))) if (await check()) return;
@@ -22,7 +22,20 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
     const all = await page.locator('#result-status').innerText();
     await page.locator('#search-condition').click();
     assert.equal(await page.locator('#search-condition').getAttribute('aria-pressed'), 'true');
-    // Typing a name offers the Signals; Enter puts the whole name in, and the comparisons are offered next.
+    // A name typed with its spaces and no brackets: Tab puts the whole name in, alone as no other frame has it, and
+    // the comparisons are offered next; the condition filters as soon as it is whole.
+    await page.locator('#search').click(); await page.keyboard.type('Vehicle Sp');
+    await until(async () => await page.locator('.condition-choice').count() > 0, 'Signal choices');
+    assert.match(await page.locator('.condition-choice').first().innerText(), /^Vehicle Speed/);
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator('#search').inputValue(), `${SPEED} `);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'search', 'Tab stays in the box');
+    assert.ok((await page.locator('.condition-choice').allInnerTexts()).some((text) => text.startsWith('>')), 'comparisons offered after a Signal');
+    await page.keyboard.press('Tab'); await page.keyboard.type('50'); await harness.settle(800);
+    assert.equal(await page.locator('#search').inputValue(), `${SPEED} > 50`);
+    assert.match(await page.locator('#active-filters').innerText(), /Condition: \[Vehicle Speed\] > 50/);
+    await page.locator('#search').fill(''); await harness.settle(300);
+    // Typing a frame offers its Signals; picking one puts the whole name in.
     await page.locator('#search').click(); await page.keyboard.type('[Vehicle Pow');
     await until(async () => await page.locator('.condition-choice').count() > 0, 'Signal choices');
     assert.ok((await page.locator('.condition-choice').allInnerTexts()).some((text) => text.includes('Vehicle Speed')));
@@ -32,7 +45,7 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
     await page.keyboard.press('Escape'); await page.keyboard.type('> 50');
     await harness.settle(800);
     const filtered = await page.locator('#result-status').innerText();
-    assert.notEqual(filtered, all, 'fewer rows'); assert.match(await page.locator('#active-filters').innerText(), /Condition: \[Vehicle Powertrain Status\]/);
+    assert.notEqual(filtered, all, 'fewer rows'); assert.match(await page.locator('#active-filters').innerText(), /Condition: \[Vehicle Speed\] > 50/);
     assert.ok(await page.locator('#grid .row').count() > 0, 'matching rows are shown');
     assert.ok((await page.locator('#grid .row .cell').allInnerTexts()).some((text) => /Vehicle Powertrain Status/.test(text)));
     // A name the log does not have: red, and why.

@@ -25,7 +25,10 @@ export function conditionChoices(text: string, caret: number, names: readonly Co
   const at = tokens.find((token) => caret > token.start && caret <= token.end) ?? (picked ? tokens.find((token) => caret === token.start) : undefined);
   const before = tokens.filter((token) => token.end <= (at ? at.start : caret));
   const previous = before[before.length - 1];
-  if (at && (at.kind === 'signal' || at.kind === 'unknown' && at.text.startsWith('['))) return signalChoices(at, picked ? at.end : caret, names, picked);
+  if (at && (at.kind === 'signal' || at.kind === 'unknown' && at.text.startsWith('['))) {
+    const from = bareStart(text, before, at); const end = bareEnd(text, tokens, at);
+    return signalChoices(text, from, picked ? end : caret, end, names, picked);
+  }
   if (at && at.kind === 'operator' && at.text !== '&') return { from: at.start, to: at.end, items: CONDITION_OPERATORS, kind: 'operator' };
   if (at && at.kind === 'keyword' && /^(changes)$/i.test(at.text)) return { from: at.start, to: at.end, items: CONDITION_OPERATORS, kind: 'operator' };
   if (at && at.kind === 'keyword' && /^(and|or|for|&&|\|\|)$/i.test(at.text)) return { from: at.start, to: at.end, items: JOINERS, kind: 'joiner' };
@@ -33,28 +36,61 @@ export function conditionChoices(text: string, caret: number, names: readonly Co
   // Between parts: what may come next.
   if (!previous || previous.kind === 'operator' || previous.kind === 'keyword' && !/^changes$/i.test(previous.text) && !/^for$/i.test(previous.text) || previous.kind === 'paren' && previous.text === '(') {
     if (previous?.kind === 'operator' && previous.text !== '&') return undefined; // a value is typed after a comparison
-    return signalChoices(undefined, caret, names, false);
+    return signalChoices(text, caret, caret, caret, names, false);
   }
   const beforePrevious = before[before.length - 2];
+  // `Vehicle |`: a name with spaces is still being typed while the words so far are no Signal's whole name.
+  if (previous.kind === 'signal' && !previous.text.startsWith('[')) {
+    const from = bareStart(text, before.slice(0, -1), previous); const words = text.slice(from, previous.end).toLowerCase();
+    if (!names.some((name) => name.name.toLowerCase() === words)) return signalChoices(text, from, caret, caret, names, false);
+  }
   if (previous.kind === 'signal' || previous.kind === 'field') return { from: caret, to: caret, items: CONDITION_OPERATORS, kind: 'operator' };
   if ((previous.kind === 'number' || previous.kind === 'string' || /^changes$/i.test(previous.text) || previous.kind === 'paren') && beforePrevious) return { from: caret, to: caret, items: JOINERS, kind: 'joiner' };
   return undefined;
 }
 
-function signalChoices(token: ConditionToken | undefined, caret: number, names: readonly ConditionSignalName[], picked: boolean): ConditionChoices {
-  const typed = token ? token.text.slice(0, caret - token.start) : '';
+/** Where a name typed without brackets starts: bare words separated only by spaces are one name (`Vehicle Speed`). */
+function bareStart(text: string, before: readonly ConditionToken[], token: ConditionToken): number {
+  if (token.kind !== 'signal' || token.text.startsWith('[')) return token.start;
+  let from = token.start;
+  for (let index = before.length - 1; index >= 0; index--) {
+    const word = before[index];
+    if (word.kind !== 'signal' || word.text.startsWith('[') || text.slice(word.end, from).trim()) break;
+    from = word.start;
+  }
+  return from;
+}
+
+/** Where such a name ends: the bare words that follow it with only spaces between. */
+function bareEnd(text: string, tokens: readonly ConditionToken[], token: ConditionToken): number {
+  if (token.kind !== 'signal' || token.text.startsWith('[')) return token.end;
+  let end = token.end;
+  for (let index = tokens.indexOf(token) + 1; index < tokens.length; index++) {
+    const word = tokens[index];
+    if (word.kind !== 'signal' || word.text.startsWith('[') || text.slice(end, word.start).trim()) break;
+    end = word.end;
+  }
+  return end;
+}
+
+function signalChoices(text: string, from: number, caret: number, to: number, names: readonly ConditionSignalName[], picked: boolean): ConditionChoices {
+  const typed = text.slice(from, caret);
   // `[Frame].[Sig` → frame "Frame", name "Sig"; `[Sig` → either; bare words alike.
   const match = /^\[?([^\]]*?)(?:\]\.\[?([^\]]*))?$/.exec(typed) ?? /^([^.]*)(?:\.(.*))?$/.exec(typed);
-  const first = (match?.[1] ?? '').toLowerCase(); const second = match?.[2]?.toLowerCase();
+  const first = (match?.[1] ?? '').toLowerCase().trim(); const second = match?.[2]?.toLowerCase();
   const query = picked ? '' : first;
+  // A name no other Signal has is written alone (`[Speed]`); a shared one with its frame.
+  const ids = new Map<string, Set<string>>();
+  for (const name of names) { const key = name.name.toLowerCase(); const set = ids.get(key) ?? new Set<string>(); set.add(name.id); ids.set(key, set); }
   const items: ConditionChoice[] = [];
   for (const name of names) {
     if (name.alias) continue;
     const frame = (name.frame ?? '').toLowerCase(); const own = name.name.toLowerCase();
     const fits = second !== undefined && !picked ? frame === first && own.includes(second) : !query || own.includes(query) || frame.includes(query);
     if (!fits) continue;
-    items.push({ label: name.name, detail: [name.frame, name.unit].filter(Boolean).join(' · '), insert: signalReference(name) });
+    const unique = (ids.get(own)?.size ?? 0) <= 1;
+    items.push({ label: name.name, detail: [name.frame, name.unit].filter(Boolean).join(' · '), insert: signalReference(unique ? { name: name.name } : name) });
     if (items.length >= MAX_CHOICES) break;
   }
-  return { from: token ? token.start : caret, to: token ? (picked ? token.end : Math.max(caret, token.end)) : caret, items, kind: 'signal' };
+  return { from, to: Math.max(caret, to), items, kind: 'signal' };
 }

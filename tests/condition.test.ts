@@ -104,7 +104,7 @@ test('a long log is searched in steps, in time linear in its samples', () => {
 test('the condition box offers Signals while a name is typed, comparisons after a Signal, and joiners after a comparison', async () => {
   const { conditionChoices } = await import('../src/webview/shared/conditionCompletion');
   const typed = conditionChoices('[Veh', 4, names)!;
-  assert.equal(typed.kind, 'signal'); assert.deepEqual(typed.items.map((item) => item.insert), ['[Vehicle].[Speed]', '[Vehicle].[Accel]', '[Vehicle].[Gear]'], 'by frame or name');
+  assert.equal(typed.kind, 'signal'); assert.deepEqual(typed.items.map((item) => item.insert), ['[Speed]', '[Vehicle].[Accel]', '[Gear]'], 'by frame or name; a name only one frame has is written alone');
   assert.deepEqual([typed.from, typed.to], [0, 4]);
   assert.deepEqual(conditionChoices('[Pedal].[Ac', 11, names)!.items.map((item) => item.insert), ['[Pedal].[Accel]'], 'a frame narrows to its Signals');
   assert.equal(conditionChoices('[Vehicle].[Speed] ', 18, names)?.kind, 'operator');
@@ -114,5 +114,13 @@ test('the condition box offers Signals while a name is typed, comparisons after 
   assert.equal(clicked.kind, 'operator'); assert.deepEqual([clicked.from, clicked.to], [18, 19], 'a clicked comparison is replaced whole');
   const name = conditionChoices('[Vehicle].[Speed] > 3', 3, names, true)!;
   assert.equal(name.items.length, 4, 'a clicked Signal offers every Signal'); assert.deepEqual([name.from, name.to], [0, 17]);
-  assert.ok(conditionChoices('', 0, [...names, { id: 'speed', frame: '0x2A0', name: 'Speed', alias: true }])!.items.every((item) => !item.insert.startsWith('[0x')), 'CAN ID aliases are not offered');
+  const aliased = [...names, { id: 'speed', frame: '0x2A0', name: 'Speed', alias: true }];
+  assert.ok(conditionChoices('', 0, aliased)!.items.every((item) => !item.insert.startsWith('[0x')), 'CAN ID aliases are not offered');
+  assert.equal(conditionChoices('[Spe', 4, aliased)!.items[0].insert, '[Speed]', 'its CAN ID alias does not make a name shared');
+  // A name with spaces typed without brackets is one name, and is replaced whole.
+  const spaced = [...names, { id: 'vs', frame: 'Powertrain', name: 'Vehicle Speed' }, { id: 'ws', frame: 'Wheels', name: 'Wheel Speed' }];
+  const words = conditionChoices('Vehicle Sp', 10, spaced)!;
+  assert.deepEqual(words.items.map((item) => item.insert), ['[Vehicle Speed]']); assert.deepEqual([words.from, words.to], [0, 10]);
+  const word = conditionChoices('[Gear] > 1 and Vehicle ', 23, spaced)!;
+  assert.equal(word.kind, 'signal'); assert.ok(word.items.some((item) => item.insert === '[Vehicle Speed]')); assert.equal(word.from, 15);
 });
