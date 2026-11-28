@@ -49,3 +49,20 @@ test('still warns about rows that only begin like a standard line', () => {
     assert.equal(result.type, 'diagnostic', line);
   }
 });
+
+test('warns about a standard-looking line with words a writer does not put there (whole line must match)', () => {
+  for (const line of [
+    'Begin Triggerblock extra words here', 'Begin Triggerblock Sat Nov 28 04:59:46.401 2026 trailing', 'Begin TriggerBlockX',
+    'internal events logged and more', 'no internal events', 'internal events', 'timestamps absolute later', 'timestamps sometimes',
+    'base hex timestamps absolute extra', 'base octal',
+  ]) assert.equal(parseAscLine(line, context).type, 'diagnostic', line);
+});
+
+test('the standard base and date lines are still read silently', () => {
+  for (const [line, base] of [['base hex  timestamps absolute', 'hex'], ['base dec timestamps relative', 'dec'], ['Base Hex', 'hex'], ['timestamps relative', undefined]] as const) {
+    const result = parseAscLine(line, context);
+    assert.deepEqual(result, base ? { type: 'base', base } : { type: 'ignored' }, line);
+  }
+  assert.equal(parseAscLine('date Sat Nov 28 04:59:46.390 2026', context).type, 'date');
+  assert.equal(parseAscLine('date Sat Nov 28 04:59:46.390 pm 2026', context).type, 'date');
+});

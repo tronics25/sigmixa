@@ -24,11 +24,16 @@ export type AscLineResult =
 
 /**
  * Header, footer and other non-frame lines that Vector ASC writers (CANoe, CANalyzer, python-can) put in every file:
- * comments (`// version 9.0.0`), `internal events logged` / `no internal events logged`, a `timestamps …` line,
- * `Begin Triggerblock <date>`, `<time> Start of measurement` and `End TriggerBlock`. They carry no frame and are read
- * without a warning.
+ * comments (`// version 9.0.0`), `internal events logged` / `no internal events logged`, `timestamps absolute|relative`,
+ * `Begin Triggerblock` (with the measurement date or without), `<time> Start of measurement` and `End TriggerBlock`.
+ * They carry no frame and are read without a warning. Each is matched as the whole line: a line that only begins like
+ * one (`Begin Triggerblock` followed by other words) is not one of them, and is reported as an unsupported row.
  */
-const META_RE = /^(?:\/\/|(?:no\s+)?internal\s+events\b|timestamps\b|begin\s+triggerblock\b|end\s+triggerblock\s*$|(?:[+\-]?\d+(?:\.\d+)?\s+)?start\s+of\s+measurement\s*$)/i;
+const META_RE = /^(?:\/\/.*|(?:no\s+)?internal\s+events\s+logged|timestamps\s+(?:absolute|relative)|begin\s+triggerblock|end\s+triggerblock|(?:[+\-]?\d+(?:\.\d+)?\s+)?start\s+of\s+measurement)$/i;
+/** `Begin Triggerblock <date>`: the date written as on the `date` line. */
+const TRIGGERBLOCK_DATE_RE = /^begin\s+triggerblock\s+(.+)$/i;
+/** The `base` line, as a whole: `base hex|dec`, usually followed by `timestamps absolute|relative`. */
+const BASE_RE = /^base\s+(hex|dec)(?:\s+timestamps\s+(?:absolute|relative))?$/i;
 const CLASSIC_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+(\d+)\s+([0-9A-Fa-f]+x?)\s+(Rx|Tx)\s+([dr])\s+(\d+)\s*(.*)$/;
 const FD_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+CANFD\s+(.+)$/i;
 
@@ -44,6 +49,10 @@ function diagnostic(context: AscParseContext, code: string, message: string): As
       location: { sourceId: context.sourceId, line: context.line },
     }),
   };
+}
+
+function unsupportedRow(context: AscParseContext): AscLineResult {
+  return diagnostic(context, 'ASC_UNSUPPORTED_ROW', 'Unsupported ASC row was not imported.');
 }
 
 function frameId(context: AscParseContext): string {
@@ -96,13 +105,16 @@ function parseFd(timestampText: string, rest: string, context: AscParseContext):
 export function parseAscLine(line: string, context: AscParseContext): AscLineResult {
   const trimmed = line.trim();
   if (!trimmed) return { type: 'ignored' };
-  if (/^base\s+/i.test(trimmed)) return { type: 'base', base: /\bdec\b/i.test(trimmed) ? 'dec' : 'hex' };
+  const base = BASE_RE.exec(trimmed);
+  if (base) return { type: 'base', base: base[1].toLowerCase() === 'dec' ? 'dec' : 'hex' };
   if (/^date\s/i.test(trimmed)) { const start = parseAscDate(trimmed); return start === undefined ? { type: 'ignored' } : { type: 'date', start }; }
   if (META_RE.test(trimmed)) return { type: 'ignored' };
+  const triggerblock = TRIGGERBLOCK_DATE_RE.exec(trimmed);
+  if (triggerblock && parseAscDate(`date ${triggerblock[1]}`) !== undefined) return { type: 'ignored' };
   const fd = FD_RE.exec(line);
   if (fd) return parseFd(fd[1], fd[2], context);
   const classic = CLASSIC_RE.exec(line);
-  if (!classic) return diagnostic(context, 'ASC_UNSUPPORTED_ROW', 'Unsupported ASC row was not imported.');
+  if (!classic) return unsupportedRow(context);
   const [, timestampText, channelText, idText, direction, frameType, dlcText, payloadText] = classic;
   const id = parseId(idText, context.base);
   const channel = Number.parseInt(channelText, 10);
