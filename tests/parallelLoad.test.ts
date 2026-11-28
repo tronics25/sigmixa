@@ -312,22 +312,27 @@ test('definitions changed after a log is read are decoded again on workers with 
 });
 
 test('a load cancelled while a piece is read again for a changed number base hands over no frames after the cancel', async () => {
-  // The base changes to decimal in the first piece, so every later piece is read again with it.
+  // The base changes to decimal in the second piece, so every later piece is read again with it.
   const lines = ['date Sun Aug 30 12:00:00.000 2026', 'base hex  timestamps absolute'];
   for (let index = 0; index < 200; index++) lines.push(`   ${(index * 0.01).toFixed(6)} 1  100             Rx   d 2 ${(index & 0xff).toString(16).padStart(2, '0')} 00`);
   lines.push('base dec  timestamps absolute');
   for (let index = 200; index < 2000; index++) lines.push(`   ${(index * 0.01).toFixed(6)} 1  256             Rx   d 2 ${index & 0xff} 0`);
   const file = write('rebase.asc', `${lines.join('\n')}\n`);
-  const controller = new AbortController(); let afterCancel = 0; let chunks = 0;
-  small();
+  const controller = new AbortController(); let afterCancel = 0; let chunks = 0; let cancelledInReload = false;
+  // Few enough pieces that all of them are handed to the workers at the start: a piece asked for after the first one is
+  // merged can only be one read again. The cancel comes right then, while that read is awaited.
+  small(); Object.assign(parallelLoadSettings, { ascRangeBytes: 30000 });
   try {
     const summary = await loadAscInParallel(file, {
-      sourceId: 'file:///log', signal: controller.signal, decodeSpec: () => ({ owner: settings, spec: { definitions: [], signalIds: [], pluginKeys: [] } }),
-      onChunk: () => { if (controller.signal.aborted) afterCancel++; chunks++; if (chunks === 1) controller.abort(); },
+      sourceId: 'file:///log', signal: controller.signal,
+      decodeSpec: () => { if (chunks > 0 && !controller.signal.aborted) { cancelledInReload = true; controller.abort(); } return { owner: settings, spec: { definitions: [], signalIds: [], pluginKeys: [] } }; },
+      onChunk: () => { if (controller.signal.aborted) afterCancel++; chunks++; },
       onDiagnostics: () => undefined,
     });
+    assert.ok(cancelledInReload, 'the cancel came while a piece was read again');
     assert.equal(summary.cancelled, true);
     assert.equal(afterCancel, 0, 'frames handed over after the cancel');
+    assert.ok(summary.framesParsed < 2000);
   } finally { restore(); }
 });
 
