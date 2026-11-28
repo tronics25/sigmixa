@@ -48,6 +48,10 @@ test('error states: thresholds, and a channel reports only changes', () => {
   list.add({ timestamp: 3, channel: 1, kind: 'errorPassive', tec: 140, rec: 0 });
   list.add({ timestamp: 2.5, channel: 2, kind: 'errorFrame' });
   assert.deepEqual(list.all().map((event) => [event.timestamp, event.kind]), [[2, 'errorPassive'], [2.5, 'errorFrame']]);
+  // Ids stay with their events when an earlier one arrives later.
+  const ids = new BusEventList(); ids.add({ timestamp: 2, channel: 1, kind: 'errorFrame' }); ids.add({ timestamp: 3, channel: 1, kind: 'overloadFrame' });
+  const overload = ids.idAt(1); ids.add({ timestamp: 1, channel: 1, kind: 'errorFrame' });
+  assert.equal(ids.all()[ids.positionOf(overload)!].kind, 'overloadFrame'); assert.equal(ids.positionOf(99), undefined);
   const capped = new BusEventList(2); for (let index = 0; index < 5; index++) capped.add({ timestamp: index, channel: 1, kind: 'errorFrame' });
   assert.equal(capped.length, 2); assert.equal(capped.dropped, 3);
 });
@@ -91,6 +95,16 @@ test('the sample ASC log: bus events are listed, placed among the frames, filter
       assert.equal(document.query({ offset: row, limit: 1, filter }, project, 1).rows[0].name, 'Bus Off', JSON.stringify(filter));
     }
     assert.equal(document.busEventRow(busOff.index, { direction: 'Rx' }, project, 1), undefined);
+    // An event read later but earlier in time (as while the log is still being read) does not make the list's rows point
+    // at other events.
+    const rowsBefore = document.busEventList().rows;
+    (document as unknown as { busEvents: BusEventList }).busEvents.add({ timestamp: 0.001, channel: 1, kind: 'errorFrame' });
+    for (const listed of rowsBefore) {
+      const row = document.busEventRow(listed.index, undefined, project, 1)!;
+      const shown = document.query({ offset: row, limit: 1 }, project, 1).rows[0];
+      assert.deepEqual([shown.time, shown.name], [listed.time, listed.label], `event ${listed.index}`);
+    }
+    assert.equal(document.busEventList().rows.find((row) => row.kind === 'busOff')!.index, busOff.index);
     // Copying a bus event row leaves DLC and LENGTH empty.
     const busOffRow = document.busEventRow(busOff.index, undefined, project, 1)!;
     const copied = document.selectedRowsText([{ start: busOffRow, end: busOffRow }], undefined, project, 1, 'decoded', false).text.replace(/\r\n$/, '').split('\t');

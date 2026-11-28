@@ -329,9 +329,10 @@ export class RawLogDocument implements vscode.CustomDocument {
     this.busEventRanks = { key, indexes, ranks }; return this.busEventRanks;
   }
 
-  /** The RAW log row of bus event `index` under `filter`; undefined when the filter hides it. */
-  busEventRow(index: number, filter: FrameFilter | undefined, project: SigMixaProject, revision: number): number | undefined {
+  /** The RAW log row of the bus event with id `eventId` (as the list gives it) under `filter`; undefined when the filter hides it. */
+  busEventRow(eventId: number, filter: FrameFilter | undefined, project: SigMixaProject, revision: number): number | undefined {
     this.setProject(project, revision);
+    const index = this.busEvents.positionOf(eventId); if (index === undefined) return undefined;
     const scoped = this.scopedFilter(filter) as BusEventFilter | undefined; const frames = this.frameFilter(scoped);
     if (scoped?.busEvents) { const listed = this.listedBusEvents(scoped).indexOf(index); return listed < 0 ? undefined : listed; }
     // Every frame up to the event's time is matched first, so its place is exact.
@@ -358,7 +359,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       total++; if (rows.length >= BUS_EVENT_LIST_LIMIT) continue;
       const before = neighbour(this.store.frameNearTime(event.timestamp, event.channel, -1), event.timestamp);
       const after = neighbour(this.store.frameNearTime(event.timestamp, event.channel, 1), event.timestamp);
-      rows.push({ index, time: event.timestamp, channel: event.channel, kind: event.kind, label: BUS_EVENT_LABELS[event.kind], canId: event.canId === undefined ? '' : formatCanId(event.canId, event.extended ?? false), detail: busEventDetail(event), ...(event.direction ? { direction: event.direction } : {}), ...(event.tec === undefined ? {} : { tec: event.tec }), ...(event.rec === undefined ? {} : { rec: event.rec }), ...(before ? { before } : {}), ...(after ? { after } : {}) });
+      rows.push({ index: this.busEvents.idAt(index), time: event.timestamp, channel: event.channel, kind: event.kind, label: BUS_EVENT_LABELS[event.kind], canId: event.canId === undefined ? '' : formatCanId(event.canId, event.extended ?? false), detail: busEventDetail(event), ...(event.direction ? { direction: event.direction } : {}), ...(event.tec === undefined ? {} : { tec: event.tec }), ...(event.rec === undefined ? {} : { rec: event.rec }), ...(before ? { before } : {}), ...(after ? { after } : {}) });
     }
     return { rows, total };
   }
@@ -371,7 +372,8 @@ export class RawLogDocument implements vscode.CustomDocument {
     this.updates.fire({ type: 'busEvents', total: this.busEvents.length });
   }
 
-  private toEventRow(event: BusEvent, index: number): RawRowDto {
+  private toEventRow(event: BusEvent, position: number): RawRowDto {
+    const index = this.busEvents.idAt(position);
     const detail = busEventDetail(event);
     const content = [detail, event.tec === undefined ? '' : `TEC ${event.tec}`, event.rec === undefined ? '' : `REC ${event.rec}`].filter(Boolean).join(' · ');
     return {

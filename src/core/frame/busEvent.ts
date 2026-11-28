@@ -99,6 +99,10 @@ export const BUS_EVENT_LIMIT = 100_000;
 
 export class BusEventList {
   private readonly items: BusEvent[] = [];
+  private readonly ids: number[] = [];
+  private nextId = 0;
+  private readonly positions = new Map<number, number>();
+  private positionsVersion = -1;
   private readonly states = new Map<number, BusEventKind>();
   private sorted = true;
   private version = 0;
@@ -117,12 +121,27 @@ export class BusEventList {
     if (this.items.length >= this.limit) { this.dropped++; return; }
     const last = this.items[this.items.length - 1];
     if (last && last.timestamp > event.timestamp) this.sorted = false;
-    this.items.push(event); this.version++;
+    this.items.push(event); this.ids.push(this.nextId++); this.version++;
   }
   /** Every event, in time order (events at the same time stay in the order they were read). */
   all(): readonly BusEvent[] {
-    if (!this.sorted) { const order = this.items.map((event, index) => ({ event, index })).sort((a, b) => a.event.timestamp - b.event.timestamp || a.index - b.index); for (let index = 0; index < order.length; index++) this.items[index] = order[index].event; this.sorted = true; }
+    if (!this.sorted) {
+      const order = this.items.map((event, index) => ({ event, id: this.ids[index] })).sort((a, b) => a.event.timestamp - b.event.timestamp || a.id - b.id);
+      for (let index = 0; index < order.length; index++) { this.items[index] = order[index].event; this.ids[index] = order[index].id; }
+      this.sorted = true;
+    }
     return this.items;
   }
-  clear(): void { this.items.length = 0; this.states.clear(); this.sorted = true; this.dropped = 0; this.version++; }
+  /**
+   * The id of the event at `position` in `all()`. An event keeps its id while the log is read, also when an earlier event
+   * read later moves it in `all()`, so the screens name events by id.
+   */
+  idAt(position: number): number { this.all(); return this.ids[position]; }
+  /** Where the event with this id is in `all()`; undefined when there is none. */
+  positionOf(id: number): number | undefined {
+    this.all();
+    if (this.positionsVersion !== this.version) { this.positions.clear(); this.ids.forEach((value, index) => this.positions.set(value, index)); this.positionsVersion = this.version; }
+    return this.positions.get(id);
+  }
+  clear(): void { this.items.length = 0; this.ids.length = 0; this.states.clear(); this.sorted = true; this.dropped = 0; this.version++; }
 }

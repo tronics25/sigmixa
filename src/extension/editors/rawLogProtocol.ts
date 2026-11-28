@@ -191,7 +191,7 @@ export interface MeasuredSignalDto { readonly signalId: string; readonly sample:
 
 /** A bus event in the list under the RAW log, with the frames just before and after it on its channel. */
 export interface BusEventRowDto {
-  /** Its place among all the log's bus events, to find its RAW log row by. */
+  /** The event's id, to find its RAW log row by. It stays the same while the log is read, also when an earlier event arrives later. */
   readonly index: number;
   readonly time: number;
   readonly channel: number;
