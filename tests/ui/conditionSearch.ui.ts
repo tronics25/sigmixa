@@ -19,8 +19,9 @@ async function misalignment(page: import('playwright').Page, selector: string): 
   return page.evaluate((selector) => {
     const input = document.querySelector(selector) as HTMLInputElement; const mirror = input.parentElement!.querySelector('.condition-mirror') as HTMLElement;
     const style = getComputedStyle(input); const context = document.createElement('canvas').getContext('2d')!; context.font = style.font;
-    const first = mirror.firstElementChild!.getBoundingClientRect(); const last = mirror.lastElementChild!.getBoundingClientRect();
-    const textStart = input.getBoundingClientRect().left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+    const pieces = mirror.querySelector('.condition-mirror-text')!;
+    const first = pieces.firstElementChild!.getBoundingClientRect(); const last = pieces.lastElementChild!.getBoundingClientRect();
+    const textStart = input.getBoundingClientRect().left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth) - input.scrollLeft;
     return [Math.abs(first.left - textStart), Math.abs(last.right - first.left - context.measureText(input.value).width)];
   }, selector);
 }
@@ -62,6 +63,12 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
     // A name the log does not have: red, and why.
     // The coloured text lies on the input's own text, so the caret falls between the letters seen.
     for (const gap of await misalignment(page, '#search')) assert.ok(gap < 1, `coloured text off by ${gap}px`);
+    // Also when a long condition scrolls inside the box, to its end.
+    const long = `${SPEED} > 50 and ${SPEED} < 120 and ${SPEED} != 77 and ${SPEED} != 78 and ${SPEED} != 79`;
+    await page.locator('#search').fill(long); await page.keyboard.press('End'); await harness.settle(300);
+    assert.ok(await page.locator('#search').evaluate((input) => input.scrollLeft > 0), 'the long condition scrolls');
+    for (const gap of await misalignment(page, '#search')) assert.ok(gap < 1, `scrolled coloured text off by ${gap}px`);
+    await page.locator('#search').fill(`${SPEED} > 50`); await harness.settle(300);
     await page.locator('#search').fill('[Body].[Door] == 1'); await harness.settle(600);
     assert.equal(await page.locator('#filter-error').innerText(), '[Body].[Door]: not in this log');
     assert.equal(await page.locator('#search').getAttribute('aria-invalid'), 'true');
