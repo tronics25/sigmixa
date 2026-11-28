@@ -14,6 +14,17 @@ async function until(check: () => Promise<boolean>, what: string): Promise<void>
   throw new Error(`Timed out waiting for ${what}`);
 }
 
+/** How far the coloured text is off the input's own text, where the caret goes: [start, width] in px. */
+async function misalignment(page: import('playwright').Page, selector: string): Promise<[number, number]> {
+  return page.evaluate((selector) => {
+    const input = document.querySelector(selector) as HTMLInputElement; const mirror = input.parentElement!.querySelector('.condition-mirror') as HTMLElement;
+    const style = getComputedStyle(input); const context = document.createElement('canvas').getContext('2d')!; context.font = style.font;
+    const first = mirror.firstElementChild!.getBoundingClientRect(); const last = mirror.lastElementChild!.getBoundingClientRect();
+    const textStart = input.getBoundingClientRect().left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+    return [Math.abs(first.left - textStart), Math.abs(last.right - first.left - context.measureText(input.value).width)];
+  }, selector);
+}
+
 test('the RAW Log filters rows by a condition, offers names while typing and says why a condition cannot be used', async () => {
   const harness = await start();
   try {
@@ -49,6 +60,8 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
     assert.ok(await page.locator('#grid .row').count() > 0, 'matching rows are shown');
     assert.ok((await page.locator('#grid .row .cell').allInnerTexts()).some((text) => /Vehicle Powertrain Status/.test(text)));
     // A name the log does not have: red, and why.
+    // The coloured text lies on the input's own text, so the caret falls between the letters seen.
+    for (const gap of await misalignment(page, '#search')) assert.ok(gap < 1, `coloured text off by ${gap}px`);
     await page.locator('#search').fill('[Body].[Door] == 1'); await harness.settle(600);
     assert.equal(await page.locator('#filter-error').innerText(), '[Body].[Door]: not in this log');
     assert.equal(await page.locator('#search').getAttribute('aria-invalid'), 'true');
@@ -69,6 +82,7 @@ test('the Table shows only the rows a condition matches, with the count of all r
     await page.locator('.table-condition-input').fill(`${SPEED} > 50`); await harness.settle(800);
     const after = await page.locator('.table-status').innerText();
     assert.match(after, /^[\d,]+ \/ [\d,]+ event rows$/, after); assert.notEqual(after, before);
+    for (const gap of await misalignment(page, '.table-condition-input')) assert.ok(gap < 1, `coloured text off by ${gap}px`);
     await page.locator('.table-condition-input').fill('id == 1'); await harness.settle(600);
     assert.match(await page.locator('.table-condition .condition-error').innerText(), /frame fields are for RAW Log rows/);
     assert.deepEqual(screen.errors, []);
@@ -84,7 +98,8 @@ test('Visualize finds intervals by a start and an end condition, marks them, and
     assert.equal(await page.locator('#visualize-condition').isVisible(), true); assert.equal(await page.locator('#visualize-options').isVisible(), false, 'one side panel at a time');
     assert.equal(await page.locator('.condition-run').isDisabled(), true, 'nothing to search yet');
     await page.locator('#condition-start').fill(`${SPEED} > 10`); await page.locator('#condition-end').fill(`${SPEED} > 40`); await page.locator('.condition-within').fill('60');
-    await harness.settle(300); await page.locator('.condition-run').click();
+    await harness.settle(300); for (const gap of await misalignment(page, '#condition-start')) assert.ok(gap < 1, `coloured text off by ${gap}px`);
+    await page.locator('.condition-run').click();
     await until(async () => await page.locator('.condition-results tbody tr').count() > 0, 'results');
     assert.match(await page.locator('.condition-status').innerText(), /^\d+ results \(/);
     await page.locator('.condition-results tbody tr').first().click(); await harness.settle(300);

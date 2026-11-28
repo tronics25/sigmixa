@@ -5,7 +5,7 @@ import { t } from './i18n';
 /** Styles of the condition box (coloured parts, the choice list); added once per page. */
 export const CONDITION_INPUT_STYLES = `.condition-field{position:relative;display:flex;flex:1;min-width:0;align-items:center}.condition-field>input{position:relative;z-index:1;flex:1;min-width:0;font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small)}
 .condition-field.coloured>input{color:transparent;caret-color:var(--vscode-input-foreground)}.condition-field.coloured>input::selection{color:transparent;background:var(--vscode-editor-selectionBackground)}
-.condition-mirror{position:absolute;inset:0;z-index:0;display:none;overflow:hidden;white-space:pre;pointer-events:none;font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small);color:var(--vscode-input-foreground)}.condition-field.coloured>.condition-mirror{display:block}
+.condition-mirror{position:absolute;inset:0;z-index:0;display:none;align-items:center;box-sizing:border-box;overflow:hidden;white-space:pre;pointer-events:none;font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small);color:var(--vscode-input-foreground)}.condition-field.coloured>.condition-mirror{display:flex}
 .condition-mirror .c-signal{color:var(--vscode-symbolIcon-variableForeground,#9cdcfe)}.condition-mirror .c-operator,.condition-mirror .c-keyword{color:var(--vscode-symbolIcon-keywordForeground,#c586c0)}.condition-mirror .c-number,.condition-mirror .c-duration{color:var(--vscode-symbolIcon-numberForeground,#b5cea8)}.condition-mirror .c-string{color:var(--vscode-symbolIcon-stringForeground,#ce9178)}.condition-mirror .c-field{color:var(--vscode-symbolIcon-fieldForeground,#4ec9b0)}.condition-mirror .c-error{text-decoration:wavy underline var(--vscode-editorError-foreground,#f14c4c)}
 .condition-choices{position:fixed;z-index:40;max-height:260px;min-width:220px;max-width:420px;overflow:auto;padding:var(--sm-space-2xs) 0;border:1px solid var(--vscode-editorSuggestWidget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-menu);background:var(--vscode-editorSuggestWidget-background,var(--vscode-editor-background));box-shadow:0 3px 12px #0006;font-size:var(--sm-font-small)}
 .condition-choice{display:flex;gap:var(--sm-space-md);align-items:baseline;padding:var(--sm-space-2xs) var(--sm-space-md);cursor:pointer;white-space:nowrap}.condition-choice.active{background:var(--vscode-editorSuggestWidget-selectedBackground,var(--vscode-list-activeSelectionBackground));color:var(--vscode-editorSuggestWidget-selectedForeground,var(--vscode-list-activeSelectionForeground))}.condition-choice small{color:var(--vscode-descriptionForeground);overflow:hidden;text-overflow:ellipsis}
@@ -63,6 +63,7 @@ export class ConditionInput {
     this.problem = this.enabled && text.trim() ? conditionProblem(text, this.names(), this.options) : undefined;
     this.input.setAttribute('aria-invalid', String(Boolean(this.problem)));
     if (!this.enabled) { this.mirror.textContent = ''; return; }
+    this.align();
     const parsed = parseCondition(text); const fragment = document.createDocumentFragment(); let at = 0;
     const piece = (from: number, to: number, kind?: string) => {
       if (to <= from) return;
@@ -73,6 +74,18 @@ export class ConditionInput {
     for (const token of parsed.tokens) { piece(at, token.start); piece(token.start, token.end, token.kind); at = token.end; }
     piece(at, text.length);
     this.mirror.replaceChildren(fragment); this.mirror.scrollLeft = this.input.scrollLeft;
+  }
+
+  /**
+   * The coloured text lies exactly over the input's own (transparent) text, so the caret falls between the letters
+   * seen: the same font and the same space before the text as the input has, whatever styles the screen gives it.
+   */
+  private align(): void {
+    const style = getComputedStyle(this.input); const mirror = this.mirror.style;
+    mirror.font = style.font; mirror.letterSpacing = style.letterSpacing; mirror.wordSpacing = style.wordSpacing; mirror.fontKerning = style.fontKerning;
+    mirror.paddingLeft = `${parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)}px`;
+    mirror.paddingRight = `${parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)}px`;
+    mirror.paddingTop = '0'; mirror.paddingBottom = '0';
   }
 
   private offer(picked: boolean): void {
