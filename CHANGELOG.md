@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added a list of bus events. Error frames, overload frames and changes of the error state (Error Warning, Error Passive, Bus Off, and back to Error Active) that an ASC, BLF or MF4 log records are no longer dropped:
+  - **Bus events** under the RAW log lists them with the frame each error hit, the error (stuff, form, CRC…), the error counters (TEC, REC) and the frames just before and after on the same channel, as far as the log records them. Click one to see its row in the RAW log.
+  - The RAW log shows them among the frames at their time, errors in red, and **Bus events** in the frame filter lists them alone.
+  - **Visualize** marks each one with a line across the graphs. Point at a line to see what it is; click it to move the Trace there.
+  - They are no longer listed under **Diagnostics** as frames that were not imported.
+  - New sample: `sample/bus-errors/`, a bus that goes into Bus Off and comes back.
 - Fixed the RAW log listing standard lines of Vector ASC files as unsupported rows. ASC files written by CANoe, CANalyzer or python-can begin and end with lines such as `Begin Triggerblock`, `Start of measurement` and `End TriggerBlock`, which hold no frame. They no longer appear under **Diagnostics**.
 
 ## 2.5.0 - 2026-11-23

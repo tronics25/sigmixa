@@ -9,7 +9,7 @@ import { DATA_TABLE_ROW_HEIGHT, DATA_TABLE_STYLES, FRAME_TABLE_LABELS, measureTa
 import { ICON_BUTTON_STYLES, iconButton as styleIconButton } from '../shared/iconButton';
 import type { FrameFilter } from '../../core/frame/frameStore';
 import type { DiagnosticGroup } from '../../core/diagnostics/diagnosticTally';
-import type { LogViewState, RawRowDto, ToExtensionMessage, ToWebviewMessage } from '../../extension/editors/rawLogProtocol';
+import type { BusEventRowDto, LogViewState, RawRowDto, ToExtensionMessage, ToWebviewMessage } from '../../extension/editors/rawLogProtocol';
 import { autoFitColumns, fitColumnsToView, type SizingColumn } from '../shared/columnSizing';
 import { SignalTableView } from '../table/signalTableView';
 import { VisualizeView } from './visualizeView';
@@ -58,6 +58,11 @@ let contentMode: ContentMode = saved.contentMode === 'raw' ? 'raw' : 'decoded';
 let widths: Record<string, number> = { time: 112, direction: 68, canId: 96, name: 130, channel: 52, dlc: 54, length: 74, content: 360 };
 let rows = new Map<number, RawRowDto>();
 let total = 0;
+/** How many of the `total` rows are bus events. */
+let eventRows = 0;
+let busEventRows: readonly BusEventRowDto[] = [];
+let busEventTotal = 0;
+let busEventRowRequest: { readonly id: number; readonly index: number; readonly retried: boolean } | undefined;
 let requestId = 0;
 let latestPageRequestId = 0;
 let lastRequested = '';
@@ -112,6 +117,8 @@ app.innerHTML = `
   .tag{display:inline-block;padding:var(--sm-space-2xs) var(--sm-space-sm);margin-right:var(--sm-space-xs);border-radius:var(--sm-radius-legacy-9);background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);font-family:var(--vscode-font-family);font-size:var(--sm-font-caption)}.row-warning{box-shadow:inset 3px 0 var(--vscode-editorWarning-foreground)}
   .context-menu{position:fixed;z-index:20;padding:var(--sm-space-xs);background:var(--vscode-menu-background,var(--vscode-editor-background));border:1px solid var(--vscode-menu-border,var(--vscode-panel-border));box-shadow:0 4px 14px #0006}.context-menu button{display:block;width:100%;text-align:left;background:transparent;border:0}.context-menu button:hover{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}
   details{border-top:1px solid var(--vscode-panel-border);max-height:170px;overflow:auto;padding:var(--sm-space-xs) var(--sm-space-md)}summary{cursor:pointer}.diag{padding:var(--sm-space-xs) 0;font-size:var(--sm-font-small)}.diag-warning{color:var(--vscode-editorWarning-foreground)}.diag-error{color:var(--vscode-editorError-foreground)}
+  .row.bus-error .cell{color:var(--vscode-errorForeground)}.row.bus-error{background:color-mix(in srgb,var(--vscode-errorForeground) 10%,transparent)}.row.bus-warning .cell{color:var(--vscode-editorWarning-foreground)}
+  #bus-events[hidden]{display:none}.bus-event-table{border-collapse:collapse;width:100%;font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small)}.bus-event-table th{text-align:left;font-family:var(--vscode-font-family);font-size:var(--sm-font-caption);font-weight:var(--sm-weight-semibold);padding:var(--sm-space-xs) var(--sm-space-md);white-space:nowrap;position:sticky;top:0;background:var(--vscode-editor-background)}.bus-event-table td{padding:var(--sm-space-2xs) var(--sm-space-md);white-space:nowrap}.bus-event-table .table-number{text-align:right}.bus-event-table tbody tr{cursor:pointer}.bus-event-table tbody tr:hover{background:var(--vscode-list-hoverBackground)}.bus-event-table tbody tr:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}.bus-event-table .bus-error{color:var(--vscode-errorForeground)}.bus-event-table .bus-warning{color:var(--vscode-editorWarning-foreground)}
   .signal-layout,.chart-layout{display:flex;flex:1;min-height:0;min-width:0}.signal-pane{width:250px;min-width:0;overflow:auto;border-right:1px solid var(--vscode-panel-border);background:var(--vscode-sideBar-background,var(--vscode-editor-background))}.signal-main{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}.view-toolbar{display:flex;align-items:center;gap:var(--sm-toolbar-gap);min-height:38px;padding:var(--sm-toolbar-padding);border-bottom:1px solid var(--vscode-panel-border);flex-wrap:wrap}.spacer{flex:1}.muted{color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}
   .toolbar-secondary{display:flex;align-items:center;gap:var(--sm-space-2xs);padding-left:var(--sm-space-sm);border-left:1px solid var(--vscode-panel-border)}.chart-navigation button.icon-button{margin-left:auto}
   .signal-selector{padding:var(--sm-space-md);overflow-anchor:none}.signal-selector>input{width:100%}.selector-group{margin-top:var(--sm-space-xs)}.selector-group-head{display:grid;grid-template-columns:24px 20px minmax(0,1fr);align-items:center;min-height:28px;font-weight:var(--sm-weight-semibold)}.selector-group-head>span,.selector-signal>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selector-expand{padding:1px;background:transparent;border:0}.remove-source{display:flex;width:22px;height:22px;padding:var(--sm-space-xs);align-items:center;justify-content:center;color:var(--vscode-descriptionForeground);background:transparent;border:0}.remove-source:hover{color:var(--vscode-errorForeground);background:var(--vscode-toolbar-hoverBackground)}.remove-source svg{width:16px;height:16px;fill:currentColor}.selector-signal{position:relative;display:grid;grid-template-columns:20px minmax(0,1fr) 22px 22px;align-items:center;min-height:27px;padding-left:var(--sm-space-2xl);font-size:var(--sm-font-small)}.color-button{width:18px;height:18px;padding:0;border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-legacy-3);cursor:pointer;box-shadow:inset 0 0 0 1px #0002}.color-button:hover{filter:brightness(1.12)}
@@ -182,7 +189,7 @@ ${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_S
 <section id="raw-view" class="view"><div class="toolbar">
   <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Keyword', 'キーワード')}" aria-label="${t('Filter RAW Log by Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワードでRAWログを絞り込み')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button></div>
   <select id="direction" aria-label="${t('Filter by direction', '送受信方向で絞り込み')}"><option value="">${t('All directions', 'すべての方向')}</option><option value="Rx">${t('Rx only', 'Rxのみ')}</option><option value="Tx">${t('Tx only', 'Txのみ')}</option></select>
-  <select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option></select>
+  <select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option><option value="bus">${t('Bus events', 'バスイベント')}</option></select>
   <select id="channel" aria-label="${t('Filter by channel', 'チャンネルで絞り込み')}"><option value="">${t('All channels', 'すべてのCH')}</option></select>
   <input id="time-start" type="number" step="any" size="8" placeholder="${t('From (s)', '開始 (秒)')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">
   <input id="time-end" type="number" step="any" size="8" placeholder="${t('To (s)', '終了 (秒)')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}">
@@ -192,7 +199,7 @@ ${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_S
 </div>
 <div id="active-filters" class="active-filters" hidden aria-live="polite"></div>
 <div id="grid" class="grid" data-scrollbar="editor" role="table" aria-rowcount="0" aria-colcount="8" aria-multiselectable="true" tabindex="0"><div id="header" class="header" role="row"></div><div id="sizer" class="sizer"><div id="window" class="window"></div></div><div id="raw-empty" class="raw-empty" hidden><span id="raw-empty-text"></span><button id="raw-empty-clear" type="button">${t('Clear filters', 'フィルターを解除')}</button></div></div>
-<details id="diagnostics"><summary>${t('Diagnostics', '診断')} (0)</summary><div id="diag-list"></div></details></section>
+<details id="bus-events" open hidden><summary>${t('Bus events', 'バスイベント')} (0)</summary><table class="bus-event-table"><thead><tr><th class="table-number">TIME(S)</th><th class="table-number">CH</th><th>EVENT</th><th>CAN ID</th><th>DETAIL</th><th class="table-number">TEC</th><th class="table-number">REC</th><th>BEFORE</th><th>AFTER</th></tr></thead><tbody id="bus-event-list"></tbody></table></details><details id="diagnostics"><summary>${t('Diagnostics', '診断')} (0)</summary><div id="diag-list"></div></details></section>
 <section id="table-view" class="view" hidden></section><section id="visualize-view" class="view" hidden></section><div id="context-menu" class="context-menu" hidden></div>`;
 
 const grid = document.getElementById('grid')!;
@@ -245,8 +252,10 @@ function buildHeader(): void {
 }
 
 function displayValues(row: RawRowDto): readonly string[] {
-  return [timeCellText(row.time), row.direction, row.canId, row.name || '—', String(row.channel), String(row.dlc), String(row.length), contentValue(row)];
+  return [timeCellText(row.time), row.direction, row.canId, row.name || '—', String(row.channel), row.busEvent ? '' : String(row.dlc), row.busEvent ? '' : String(row.length), contentValue(row)];
 }
+/** How a bus event is marked: errors red, the warning level yellow, the return to Error Active as a frame is. */
+function busEventTone(kind: string): string { return kind === 'errorActive' ? '' : kind === 'errorWarning' ? 'bus-warning' : 'bus-error'; }
 
 function appendContent(cell: HTMLElement, row: RawRowDto): void {
   cell.classList.add('content-cell'); const line = document.createElement('span'); line.className = 'content-line';
@@ -358,7 +367,7 @@ function selectedInOrder(): readonly RawRowDto[] | undefined {
 }
 function tsvCell(value: string | number): string { return String(value).replace(/[\t\r\n]+/g, ' '); }
 const copyHeaders = () => [timeColumnHeading(), 'TX/RX', 'CAN ID', 'NAME', 'CH', 'DLC', 'LENGTH', 'CONTENT'];
-function rowValues(row: RawRowDto): readonly (string | number)[] { return [timeCopyText(row.time), row.direction, row.canId, row.name, row.channel, row.dlc, row.length, contentValue(row)]; }
+function rowValues(row: RawRowDto): readonly (string | number)[] { return [timeCopyText(row.time), row.direction, row.canId, row.name, row.channel, row.busEvent ? '' : row.dlc, row.busEvent ? '' : row.length, contentValue(row)]; }
 function selectedRowsAsText(selected: readonly RawRowDto[], includeHeader: boolean): string {
   const lines: string[] = includeHeader ? [copyHeaders().join('\t')] : [];
   for (const row of selected) lines.push(rowValues(row).map(tsvCell).join('\t'));
@@ -392,7 +401,7 @@ function draw(): void {
   const range = computeScaledVirtualRange(total, grid.scrollTop, viewportHeight(), ROW_HEIGHT); sizer.style.height = `${range.scrollHeight}px`;
   const gridTemplate = template(); const offsets = stickyOffsets(); windowEl.style.transform = `translateY(${range.windowTop}px)`; windowEl.replaceChildren();
   for (let index = range.start; index < range.end; index++) {
-    const row = rows.get(index); const selected = selectionContains(selectionRanges, index); const rowEl = document.createElement('div'); rowEl.className = `row${selected ? ' selected' : ''}${row?.diagnostics.length ? ' row-warning' : ''}`; rowEl.style.gridTemplateColumns = gridTemplate; rowEl.setAttribute('role', 'row'); rowEl.setAttribute('aria-selected', String(selected)); rowEl.dataset.rowIndex = String(index); rowEl.tabIndex = focusedIndex === index ? 0 : -1;
+    const row = rows.get(index); const selected = selectionContains(selectionRanges, index); const rowEl = document.createElement('div'); rowEl.className = `row${selected ? ' selected' : ''}${row?.diagnostics.length ? ' row-warning' : ''}${row?.busEvent && busEventTone(row.busEvent.kind) ? ` ${busEventTone(row.busEvent.kind)}` : ''}`; rowEl.style.gridTemplateColumns = gridTemplate; rowEl.setAttribute('role', 'row'); rowEl.setAttribute('aria-selected', String(selected)); rowEl.dataset.rowIndex = String(index); rowEl.tabIndex = focusedIndex === index ? 0 : -1;
     const values = row ? displayValues(row) : ['', '', t('Loading…', '読み込み中…'), '', '', '', '', ''];
     values.forEach((value, columnIndex) => {
       const cell = document.createElement('div'); cell.className = `cell${columnIndex < 4 ? ' sticky-col' : ''}${columnIndex === 3 ? ' sticky-edge' : ''}${columnIndex === 1 && row ? ` dir-${row.direction}` : ''}`; cell.dataset.columnIndex = String(columnIndex); cell.classList.toggle('table-number', ['time', 'dlc', 'length'].includes(columns[columnIndex].id)); cell.classList.toggle('table-name', columns[columnIndex].id === 'name'); cell.classList.toggle('table-center', ['channel', 'direction'].includes(columns[columnIndex].id)); if (columnIndex < 4) cell.style.left = `${offsets[columnIndex]}px`; cell.title = columnIndex === 3 && row?.diagnostics.length ? `${value || 'Unnamed frame'} · ${row.diagnostics.map((item) => diagnosticText(item.message, document.documentElement.lang)).join(' · ')}` : value; cell.setAttribute('role', 'cell');
@@ -403,7 +412,7 @@ function draw(): void {
     if (row) {
       rowEl.addEventListener('mousedown', (event) => beginRowDrag(index, event));
       rowEl.addEventListener('click', (event) => { if (ignoreRowClick) { event.preventDefault(); return; } selectRow(index, row, event); rowEl.focus({ preventScroll: true }); });
-      rowEl.addEventListener('dblclick', () => openOrRegister(row));
+      rowEl.addEventListener('dblclick', () => { if (!row.busEvent) openOrRegister(row); });
       rowEl.addEventListener('contextmenu', (event) => { event.preventDefault(); if (!selectionContains(selectionRanges, index)) { selectionRanges = [{ start: index, end: index }]; selectionAnchor = index; focusedIndex = index; refreshSelectionStyles(); } showContextMenu(row, event.clientX, event.clientY); });
     }
     if (row) rowEl.dataset.loaded = 'true';
@@ -446,14 +455,17 @@ let searching = false;
 function updateResultStatus(): void {
   const source = unfilteredFrameCount ?? sourceFrameCount;
   if (!filterValid) { resultStatusEl.textContent = `— ${t('frames', 'フレーム')}`; return; }
+  const frames = total - eventRows;
+  // Listing bus events only, the count is of those.
+  if (filter.busEvents) { resultStatusEl.textContent = `${pagePending ? '…' : total.toLocaleString()} / ${busEventTotal.toLocaleString()} ${t('bus events', '件のバスイベント')}`; return; }
   resultStatusEl.textContent = activeFilterCount
-    ? `${pagePending ? '…' : `${total.toLocaleString()}${searching ? '…' : ''}`} / ${source.toLocaleString()} ${t('frames', 'フレーム')}`
-    : `${(pagePending ? source : total).toLocaleString()} ${t('frames', 'フレーム')}`;
+    ? `${pagePending ? '…' : `${frames.toLocaleString()}${searching ? '…' : ''}`} / ${source.toLocaleString()} ${t('frames', 'フレーム')}`
+    : `${(pagePending ? source : frames).toLocaleString()} ${t('frames', 'フレーム')}`;
 }
 function updateEmptyState(): void {
   const empty = document.getElementById('raw-empty')!; const clear = document.getElementById('raw-empty-clear') as HTMLButtonElement;
   const show = !pagePending && !parsing && !searching && filterValid && total === 0; empty.hidden = !show; if (!show) return;
-  document.getElementById('raw-empty-text')!.textContent = activeFilterCount ? t('No frames match the active filters.', '有効なフィルターに一致するフレームがありません。') : t('No CAN frames were found in this file.', 'このファイルにCANフレームがありません。');
+  document.getElementById('raw-empty-text')!.textContent = filter.busEvents ? t('No bus events match the active filters.', '有効なフィルターに一致するバスイベントがありません。') : activeFilterCount ? t('No frames match the active filters.', '有効なフィルターに一致するフレームがありません。') : t('No CAN frames were found in this file.', 'このファイルにCANフレームがありません。');
   clear.hidden = activeFilterCount === 0;
 }
 function renderActiveFilters(filters: readonly ActiveFilter[]): void {
@@ -496,7 +508,7 @@ function updateFilter(): void {
     const activeFilters: ActiveFilter[] = [];
     if (search && !invalidRegex) activeFilters.push({ label: regexEnabled ? `/${search}/` : `${t('Keyword', 'キーワード')}: ${search}`, clearIds: ['search'] });
     if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clearIds: ['direction'] });
-    if (decodedText) activeFilters.push({ label: decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clearIds: ['decoded'] });
+    if (decodedText) activeFilters.push({ label: decodedText === 'bus' ? t('Bus events', 'バスイベント') : decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clearIds: ['decoded'] });
     if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clearIds: ['channel'] });
     if (Number.isFinite(timeStart)) activeFilters.push({ label: `${t('From', '開始')} ${timeLabel(timeStart!)}`, clearIds: ['time-start'] });
     if (Number.isFinite(timeEnd)) activeFilters.push({ label: `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clearIds: ['time-end'] });
@@ -505,7 +517,7 @@ function updateFilter(): void {
     filter = {
       ...(search ? { search, searchRegex: regexEnabled, searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
       ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd } : {}),
-      ...(decodedText ? { decoded: decodedText === 'true' } : {}),
+      ...(decodedText === 'bus' ? { busEvents: true } : decodedText ? { decoded: decodedText === 'true' } : {}),
     };
     selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); total = 0; pagePending = true; lastRequested = ''; grid.scrollTop = 0; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); draw();
   }, 180);
@@ -546,7 +558,34 @@ function diagnosticSpan(group: DiagnosticGroup): string {
 function diagnosticTotal(): number { return sourceDiagnosticGroups.length + analysisDiagnosticGroups.length; }
 function showDiagnosticStatus(): void {
   if (parsing) return;
-  statusEl.textContent = `${parseCancelled ? `${t('Cancelled', '中止')} · ` : ''}${diagnosticTotal().toLocaleString()} ${t('diagnostics', '件の診断')}`;
+  statusEl.textContent = `${parseCancelled ? `${t('Cancelled', '中止')} · ` : ''}${busEventTotal ? `${busEventTotal.toLocaleString()} ${t(busEventTotal === 1 ? 'bus event' : 'bus events', '件のバスイベント')} · ` : ''}${diagnosticTotal().toLocaleString()} ${t('diagnostics', '件の診断')}`;
+}
+
+/** A time difference to a neighbouring frame, in ms with its sign. */
+function deltaText(ms: number): string { const digits = Math.abs(ms) >= 100 ? 0 : Math.abs(ms) >= 10 ? 1 : 2; const text = Math.abs(ms).toFixed(digits); return `${Number(text) === 0 ? '' : ms < 0 ? '−' : '+'}${text} ms`; }
+function showBusEvents(): void {
+  const panel = document.getElementById('bus-events') as HTMLDetailsElement; panel.hidden = busEventTotal === 0;
+  panel.querySelector('summary')!.textContent = `${t('Bus events', 'バスイベント')} (${busEventTotal.toLocaleString()})`;
+  const body = document.getElementById('bus-event-list')!; body.replaceChildren();
+  for (const item of busEventRows) {
+    const tr = document.createElement('tr'); tr.tabIndex = 0; tr.dataset.busEventIndex = String(item.index);
+    const neighbour = (value: BusEventRowDto['before']) => value ? `${value.canId} (${deltaText(value.deltaMs)})` : '—';
+    const cells: [string, string?, string?][] = [
+      [timeCellText(item.time), 'table-number'], [String(item.channel), 'table-number'], [item.label, busEventTone(item.kind)], [item.canId], [item.detail],
+      [item.tec === undefined ? '' : String(item.tec), 'table-number'], [item.rec === undefined ? '' : String(item.rec), 'table-number'],
+      [neighbour(item.before), '', item.before?.name], [neighbour(item.after), '', item.after?.name],
+    ];
+    for (const [text, className, title] of cells) { const td = document.createElement('td'); td.textContent = text; if (className) td.className = className; td.title = title ? `${text} · ${title}` : text; tr.appendChild(td); }
+    const go = () => showBusEventRow(item.index, false);
+    tr.addEventListener('click', go); tr.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); go(); } });
+    body.appendChild(tr);
+  }
+}
+/** Shows a bus event's RAW log row; when the filter hides it, the filters are cleared and it is looked for again. */
+function showBusEventRow(index: number, retried: boolean): void {
+  activateView('raw-view');
+  busEventRowRequest = { id: ++requestId, index, retried };
+  vscode.postMessage({ type: 'busEventRowRequest', requestId: busEventRowRequest.id, index, filter });
 }
 function showDiagnostics(): void {
   document.querySelector('#diagnostics summary')!.textContent = `${t('Diagnostics', '診断')} (${diagnosticTotal().toLocaleString()})`;
@@ -573,7 +612,7 @@ function showContextMenu(row: RawRowDto, x: number, y: number): void {
   showActionMenu([
     { label: count === 1 ? t('Copy Row', '行をコピー') : t(`Copy ${count} Rows`, `${count}行をコピー`), icon: 'copy', run: copySelectedRows },
     { label: count === 1 ? t('Open Row in Text Editor', '行をテキストエディタで開く') : t(`Open ${count} Rows in Text Editor`, `${count}行をテキストエディタで開く`), icon: 'go-to-file', run: openSelectedRows },
-    row.definitionId ? { label: t('Open Frame Definition', 'フレーム定義を開く'), icon: 'layers', run: () => openOrRegister(row) } : { label: t('Register CAN Frame', 'CANフレームを登録'), icon: 'add', run: () => openOrRegister(row) },
+    ...(row.busEvent ? [] : [row.definitionId ? { label: t('Open Frame Definition', 'フレーム定義を開く'), icon: 'layers', run: () => openOrRegister(row) } : { label: t('Register CAN Frame', 'CANフレームを登録'), icon: 'add', run: () => openOrRegister(row) }]),
   ], t('RAW Log row actions', 'RAWログの行の操作'), x, y, rowElement, { scroller: grid });
 }
 
@@ -614,7 +653,7 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   if (message.type === 'init') { const scope = document.getElementById('view-settings-scope') as HTMLSelectElement; scope.parentElement!.hidden = false; shownScope = message.viewSettingsScope ?? 'file'; scope.value = shownScope; syncChoiceSelect(scope); document.getElementById('source-breadcrumb')!.textContent = [message.place, message.fileName, message.clip?.name].filter(Boolean).join(' › '); setTimeReference(message.timeReference); setTimeDisplayMode(isShownTimeMode(message.viewState?.timeDisplay) ? message.viewState.timeDisplay : undefined); syncTimeFilterTitles(); initializeSignalViews(message.viewState); updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = message.parsing; pagePending = true; cancelButton.hidden = !parsing; openedClip = message.clip ? { fileName: message.fileName, ...message.clip } : undefined; renderClipScope(); parseCancelled = false; if (parsing) statusEl.textContent = `${message.fileName} · ${t('parsing', '解析中')}`; else showDiagnosticStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); if (!message.parsing) requestAutomaticWidths(message.frames); }
   else if (message.type === 'page') {
     if (message.requestId !== latestPageRequestId) return;
-    total = message.total; pagePending = false; searching = message.complete === false; if (!activeFilterCount) unfilteredFrameCount = message.total;
+    total = message.total; eventRows = message.events ?? 0; pagePending = false; searching = message.complete === false; if (!activeFilterCount) unfilteredFrameCount = message.total - (message.events ?? 0);
     for (let i = 0; i < message.rows.length; i++) {
       const row = message.rows[i]; rows.set(message.offset + i, row);
     }
@@ -633,6 +672,12 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   else if (message.type === 'analysisDiagnostics') {
     analysisDiagnosticGroups = message.groups;
     showDiagnostics(); showDiagnosticStatus();
+  }
+  else if (message.type === 'busEvents') { busEventRows = message.rows; busEventTotal = message.total; showBusEvents(); showDiagnosticStatus(); updateResultStatus(); if (!parsing || filter.busEvents) requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
+  else if (message.type === 'busEventRow') {
+    const pending = busEventRowRequest; if (!pending || pending.id !== message.requestId) return; busEventRowRequest = undefined;
+    if (message.row === undefined) { if (!pending.retried) { for (const id of ['search', 'direction', 'decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = ''; document.querySelectorAll<HTMLSelectElement>('#raw-view select').forEach((select) => syncChoiceSelect(select)); updateFilter(); window.setTimeout(() => showBusEventRow(pending.index, true), 250); } return; }
+    moveRowFocus(message.row, false); refreshSelectionStyles();
   }
   else if (message.type === 'sourceDiagnostics') {
     sourceDiagnosticGroups = message.groups;

@@ -1,5 +1,7 @@
 import type { TimeRange } from '../../core/timeline/timeline';
 export type TimelineSource = string;
+/** A bus event as graphs mark it: `tone` error (red), warning (yellow) or plain (the return to Error Active). */
+export interface TimelineBusEvent { readonly time: number; readonly text: string; readonly tone: 'error' | 'warning' | 'plain' }
 type TimeListener = (timestamp: number | undefined, source: TimelineSource) => void;
 export const SEEK_STEPS = 1_000_000;
 /** Exact endpoints avoid floating point rounding just short of the final sample. */
@@ -68,6 +70,12 @@ export class TimelineController {
   get clipRanges(): readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] { return this.clipRangesValue; }
   setClipRanges(clips: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[]): void { this.clipRangesValue = clips.filter((clip) => Number.isFinite(clip.start) && Number.isFinite(clip.end) && clip.end > clip.start); for (const listener of this.clipRangeListeners) listener(); }
   subscribeClipRanges(listener: () => void): () => void { this.clipRangeListeners.add(listener); return () => this.clipRangeListeners.delete(listener); }
+  private busEventsValue: readonly TimelineBusEvent[] = [];
+  private readonly busEventListeners = new Set<() => void>();
+  /** The log's bus events: every time-series graph marks them on its time axis. */
+  get busEvents(): readonly TimelineBusEvent[] { return this.busEventsValue; }
+  setBusEvents(events: readonly TimelineBusEvent[]): void { this.busEventsValue = events.filter((event) => Number.isFinite(event.time)); for (const listener of this.busEventListeners) listener(); }
+  subscribeBusEvents(listener: () => void): () => void { this.busEventListeners.add(listener); return () => this.busEventListeners.delete(listener); }
   get timestamp(): number | undefined { return this.timestampValue; }
   set(timestamp: number | undefined, source: TimelineSource): void {
     if (timestamp !== undefined && !Number.isFinite(timestamp)) return;

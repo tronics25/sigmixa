@@ -4,6 +4,7 @@ import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { createDiagnostic } from '../../core/diagnostics/diagnostic';
 import { parseCanId } from '../../core/frame/canId';
 import { parseAscDate } from '../../core/time/timeFormat';
+import { busEventDiagnostic, stateFromCounters, type BusEvent, type BusEventKind } from '../../core/frame/busEvent';
 
 export type AscNumericBase = 'hex' | 'dec';
 
@@ -29,6 +30,10 @@ export type AscLineResult =
  * without a warning.
  */
 const META_RE = /^(?:\/\/|(?:no\s+)?internal\s+events\b|timestamps\b|begin\s+triggerblock\b|end\s+triggerblock\s*$|(?:[+\-]?\d+(?:\.\d+)?\s+)?start\s+of\s+measurement\s*$)/i;
+/** `<time> <channel> ErrorFrame [details]`, as CANoe, CANalyzer and python-can write an error frame. */
+const ERROR_FRAME_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+(\d+)\s+ErrorFrame\b\s*(.*)$/i;
+/** `<time> CAN <channel> Status:chip status error passive - TxErr: 128 RxErr: 0`: a controller's error state. */
+const STATUS_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+CAN\s+(\d+)\s+Status:\s*(.*)$/i;
 const CLASSIC_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+(\d+)\s+([0-9A-Fa-f]+x?)\s+(Rx|Tx)\s+([dr])\s+(\d+)\s*(.*)$/;
 const FD_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+CANFD\s+(.+)$/i;
 
@@ -44,6 +49,25 @@ function diagnostic(context: AscParseContext, code: string, message: string): As
       location: { sourceId: context.sourceId, line: context.line },
     }),
   };
+}
+
+/** Text the log writes beside an event, kept to a length a table cell can show. */
+function detailText(text: string): string | undefined {
+  const trimmed = text.trim().replace(/\s+/g, ' ');
+  return trimmed ? (trimmed.length > 120 ? `${trimmed.slice(0, 120)}…` : trimmed) : undefined;
+}
+
+function busEvent(context: AscParseContext, event: BusEvent): AscLineResult {
+  return { type: 'diagnostic', diagnostic: busEventDiagnostic(event, context.sourceId, context.line) };
+}
+
+function parseStatus(timestampText: string, channelText: string, text: string, context: AscParseContext): AscLineResult | undefined {
+  const tec = /\bTx\s*Err(?:or)?s?\s*[:=]\s*(\d+)/i.exec(text); const rec = /\bRx\s*Err(?:or)?s?\s*[:=]\s*(\d+)/i.exec(text);
+  const counters = tec && rec ? { tec: Number(tec[1]), rec: Number(rec[1]) } : {};
+  const kind: BusEventKind | undefined = /bus\s*-?\s*off/i.test(text) ? 'busOff' : /passive/i.test(text) ? 'errorPassive' : /warning/i.test(text) ? 'errorWarning' : /active/i.test(text) ? 'errorActive'
+    : tec && rec ? stateFromCounters(Number(tec[1]), Number(rec[1])) : undefined;
+  if (!kind) return undefined;
+  return busEvent(context, { timestamp: Number(timestampText), channel: Number.parseInt(channelText, 10), kind, ...counters });
 }
 
 function frameId(context: AscParseContext): string {
@@ -64,6 +88,12 @@ function parseFd(timestampText: string, rest: string, context: AscParseContext):
   const tokens = rest.trim().split(/\s+/);
   const channel = Number.parseInt(tokens[0] ?? '', 10);
   const direction = tokens[1];
+  // `<time> CANFD <channel> <dir> ErrorFrame [<error text>] <numbers…>`: the words before the numbers name the error.
+  if (/^errorframe$/i.test(tokens[2] ?? '') && Number.isInteger(channel) && (direction === 'Rx' || direction === 'Tx')) {
+    const words: string[] = []; for (const token of tokens.slice(3)) { if (!/^[A-Za-z][A-Za-z-]*$/.test(token)) break; words.push(token); }
+    const errorType = words.length ? words.join(' ').replace(/^(\w)(.*)$/, (_, first: string, others: string) => first.toUpperCase() + others.toLowerCase()) : undefined;
+    return busEvent(context, { timestamp: Number(timestampText), channel, kind: 'errorFrame', direction, ...(errorType ? { errorType } : {}) });
+  }
   const id = parseId(tokens[2] ?? '', context.base);
   if (!Number.isInteger(channel) || (direction !== 'Rx' && direction !== 'Tx') || !id) {
     return diagnostic(context, 'ASC_FD_HEADER', 'Unsupported or malformed CAN FD row.');
@@ -99,6 +129,10 @@ export function parseAscLine(line: string, context: AscParseContext): AscLineRes
   if (/^base\s+/i.test(trimmed)) return { type: 'base', base: /\bdec\b/i.test(trimmed) ? 'dec' : 'hex' };
   if (/^date\s/i.test(trimmed)) { const start = parseAscDate(trimmed); return start === undefined ? { type: 'ignored' } : { type: 'date', start }; }
   if (META_RE.test(trimmed)) return { type: 'ignored' };
+  const error = ERROR_FRAME_RE.exec(line);
+  if (error) { const text = detailText(error[3]); return busEvent(context, { timestamp: Number(error[1]), channel: Number.parseInt(error[2], 10), kind: 'errorFrame', ...(text ? { text } : {}) }); }
+  const status = STATUS_RE.exec(line);
+  if (status) { const result = parseStatus(status[1], status[2], status[3], context); if (result) return result; }
   const fd = FD_RE.exec(line);
   if (fd) return parseFd(fd[1], fd[2], context);
   const classic = CLASSIC_RE.exec(line);

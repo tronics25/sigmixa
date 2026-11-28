@@ -49,3 +49,22 @@ test('still warns about rows that only begin like a standard line', () => {
     assert.equal(result.type, 'diagnostic', line);
   }
 });
+
+test('ASC error frames and controller error states are read as bus events', async () => {
+  const { busEventOf } = await import('../src/core/frame/busEvent');
+  const context = { sourceId: 'bus.asc', line: 1, sequence: 0, base: 'hex' as const };
+  const event = (line: string) => { const result = parseAscLine(line, context); return result.type === 'diagnostic' ? busEventOf(result.diagnostic) : result.type; };
+  assert.deepEqual(event('   1.500000 1  ErrorFrame'), { timestamp: 1.5, channel: 1, kind: 'errorFrame' });
+  assert.deepEqual(event('   1.600000 2  ErrorFrame  ECC: 10100010'), { timestamp: 1.6, channel: 2, kind: 'errorFrame', text: 'ECC: 10100010' });
+  assert.deepEqual(event('   1.700000 CANFD   1 Rx ErrorFrame Stuff Error 0 0 0 Data 0 0 0 0 0'), { timestamp: 1.7, channel: 1, kind: 'errorFrame', direction: 'Rx', errorType: 'Stuff error' });
+  assert.deepEqual(event('   1.800000 CANFD   1 Tx ErrorFrame 0 0 0'), { timestamp: 1.8, channel: 1, kind: 'errorFrame', direction: 'Tx' });
+  assert.deepEqual(event('   2.000000 CAN 1 Status:chip status error passive - TxErr: 128 RxErr: 0'), { timestamp: 2, channel: 1, kind: 'errorPassive', tec: 128, rec: 0 });
+  assert.deepEqual(event('   2.100000 CAN 1 Status:chip status warning level - TxErr: 96 RxErr: 0'), { timestamp: 2.1, channel: 1, kind: 'errorWarning', tec: 96, rec: 0 });
+  assert.deepEqual(event('   2.200000 CAN 1 Status:chip status busoff'), { timestamp: 2.2, channel: 1, kind: 'busOff' });
+  assert.deepEqual(event('   2.300000 CAN 1 Status:chip status error active'), { timestamp: 2.3, channel: 1, kind: 'errorActive' });
+  // Counters alone give the state.
+  assert.deepEqual(event('   2.400000 CAN 3 Status:TxErr: 0 RxErr: 130'), { timestamp: 2.4, channel: 3, kind: 'errorPassive', tec: 0, rec: 130 });
+  // A status line that says nothing about the state stays an unsupported row.
+  const other = parseAscLine('   2.500000 CAN 1 Status:something else', context);
+  assert.equal(other.type === 'diagnostic' && other.diagnostic.code, 'ASC_UNSUPPORTED_ROW');
+});

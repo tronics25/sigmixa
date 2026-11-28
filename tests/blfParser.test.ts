@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { BusEventList, busEventOf } from '../src/core/frame/busEvent';
 import assert from 'node:assert/strict';
 import * as zlib from 'zlib';
 import { readFileSync } from 'fs';
@@ -151,23 +152,33 @@ function parseFixture(name: string): { readonly frames: CanFrame[]; readonly dia
   return { frames, diagnostics };
 }
 
-test('BLF error and overload frames and unknown bus objects are reported, not dropped silently; descriptive objects stay quiet', () => {
+test('BLF error, overload and driver error objects are read as bus events; unknown bus objects are reported; descriptive objects stay quiet', () => {
+  // CanErrorFrameExt on channel 2: CAN core code valid (flags 2) and position valid (4); flagsExt = stuff error (2 << 6), direction Rx (0x20).
+  const ext = Buffer.alloc(32); ext.writeUInt16LE(2, 0); ext.writeUInt32LE(0x6, 4); ext.writeUInt8(23, 9); ext.writeUInt32LE((0x80000000 | 0x18ff50e5) >>> 0, 16); ext.writeUInt16LE((2 << 6) | 0x20, 20);
+  // CanDriverError: channel 1, TX errors 130, RX errors 8 (Error Passive), then the same counters again (no new event), then 0/0 (back to Error Active).
+  const driver = (tec: number, rec: number) => { const payload = Buffer.alloc(8); payload.writeUInt16LE(1, 0); payload.writeUInt8(tec, 2); payload.writeUInt8(rec, 3); return payload; };
   const inner = Buffer.concat([
     object(1, classic(1, 0, 0x100, [1]), 1_000_000_000n),
-    object(2, Buffer.alloc(8), 2_000_000_000n),
-    object(73, Buffer.alloc(32), 3_000_000_000n),
-    object(3, Buffer.alloc(8), 4_000_000_000n),
+    object(2, Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]), 2_000_000_000n),
+    object(73, ext, 3_000_000_000n),
+    object(3, Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]), 4_000_000_000n),
+    object(31, driver(130, 8), 4_500_000_000n),
+    object(31, driver(131, 8), 4_600_000_000n),
+    object(31, driver(0, 0), 4_700_000_000n),
     object(65, Buffer.alloc(16), 5_000_000_000n),
     object(17, Buffer.alloc(16), 6_000_000_000n),
   ]);
   const frames: CanFrame[] = []; const diagnostics: Diagnostic[] = [];
   parseBlfBuffer(blf(inner, true), { sourceId: 'events.blf', onFrames: (items) => frames.push(...items), onDiagnostics: (items) => diagnostics.push(...items) });
   assert.equal(frames.length, 1);
-  assert.deepEqual(diagnostics.map((item) => [item.code, item.message]), [
-    ['BLF_ERROR_FRAME', 'CAN error frame was not imported.'],
-    ['BLF_ERROR_FRAME', 'CAN error frame was not imported.'],
-    ['BLF_OVERLOAD_FRAME', 'CAN overload frame was not imported.'],
-    ['BLF_OBJECT_UNSUPPORTED', 'BLF object type 17 was not imported.'],
+  assert.deepEqual(diagnostics.filter((item) => !busEventOf(item)).map((item) => [item.code, item.message]), [['BLF_OBJECT_UNSUPPORTED', 'BLF object type 17 was not imported.']]);
+  const list = new BusEventList(); for (const item of diagnostics) { const event = busEventOf(item); if (event) list.add(event); }
+  assert.deepEqual(list.all(), [
+    { timestamp: 2, channel: 1, kind: 'errorFrame' },
+    { timestamp: 3, channel: 2, kind: 'errorFrame', canId: 0x18ff50e5, extended: true, direction: 'Rx', errorType: 'Stuff error', position: 23 },
+    { timestamp: 4, channel: 1, kind: 'overloadFrame' },
+    { timestamp: 4.5, channel: 1, kind: 'errorPassive', tec: 130, rec: 8 },
+    { timestamp: 4.7, channel: 1, kind: 'errorActive', tec: 0, rec: 0 },
   ]);
 });
 
@@ -183,7 +194,7 @@ test('CAN objects outside any LogContainer are imported too', () => {
   const frames: CanFrame[] = []; const diagnostics: Diagnostic[] = [];
   parseBlfBuffer(Buffer.concat([fileHeader, object(1, classic(2, 1, 0x55, [1, 2]), 1_500_000_000n), object(2, Buffer.alloc(8), 2_000_000_000n)]), { sourceId: 'flat.blf', onFrames: (items) => frames.push(...items), onDiagnostics: (items) => diagnostics.push(...items) });
   assert.deepEqual(frames.map((frame) => [frame.timestamp, frame.canId, frame.direction, frame.dataLength]), [[1.5, 0x55, 'Tx', 2]]);
-  assert.deepEqual(diagnostics.map((item) => item.code), ['BLF_ERROR_FRAME']);
+  assert.deepEqual(diagnostics.map((item) => [item.code, busEventOf(item)?.kind]), [['BUS_EVENT', 'errorFrame']]);
 });
 
 test('a worker range given the rest of a too-large object to skip reads the frames after it', async () => {

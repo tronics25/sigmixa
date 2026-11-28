@@ -179,6 +179,7 @@ export class VisualizeView {
   hide(): void { this.finishSeek?.(); this.pausePlayback(); closeActionMenu(); this.visible = false; for (const entry of this.entries) entry.view.hide(); }
   handle(message: ToWebviewMessage): void {
     if (message.type === 'clipRanges') { this.timeline.setClipRanges(message.clips); return; }
+    if (message.type === 'busEvents') { this.timeline.setBusEvents(message.rows.map((row) => ({ time: row.time, tone: row.kind === 'errorActive' ? 'plain' : row.kind === 'errorWarning' ? 'warning' : 'error', text: [`CH${row.channel}`, row.label, row.canId, row.detail, row.tec === undefined ? '' : `TEC ${row.tec}`, row.rec === undefined ? '' : `REC ${row.rec}`].filter(Boolean).join(' · ') }))); return; }
     if (message.type === 'timeRangeAdjusted' && message.requestId === this.rangeRequest) { this.rangeRequest = 0; this.timeline.setRange({ start: message.startTimestamp, end: message.endTimestamp }, 'visualize'); return; }
     if (message.type === 'clipCreated' && this.noGraphs()) this.timeline.setRange(undefined, 'visualize');
     if (message.type === 'timelineRange') { if (message.requestId === this.boundsRequest) this.timeline.setBounds(message.range); return; }

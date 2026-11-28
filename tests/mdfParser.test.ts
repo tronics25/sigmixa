@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { busEventOf } from '../src/core/frame/busEvent';
 import assert from 'node:assert/strict';
 import * as zlib from 'zlib';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
@@ -241,7 +242,9 @@ test('sorted data groups are merged by time; SD payloads, DZ blocks and data lis
   for (let i = 0; i + 1 < groups.length; i++) mdf.link(groups[i], 0, groups[i + 1]);
   mdf.link(header, 0, groups[0]);
   const { frames, diagnostics, reference } = await parse(mdf.build());
-  assert.deepEqual(codes(diagnostics), ['MDF_ERROR_FRAME:warning', 'MDF_GROUP_UNSUPPORTED:info']);
+  assert.deepEqual(codes(diagnostics), ['BUS_EVENT:info', 'MDF_GROUP_UNSUPPORTED:info']);
+  // The error frame is read as a bus event, its ErrorType (1) named.
+  assert.deepEqual(busEventOf(diagnostics[0]), { timestamp: 0.25, channel: 1, kind: 'errorFrame', errorType: 'Bit error' });
   assert.match(diagnostics[1].message, /LIN1/);
   assert.deepEqual(frames.map(row), [
     [0.1, 1, 'Rx', 0x100, false, 2, 2, '1 1'],

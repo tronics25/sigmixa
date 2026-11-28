@@ -50,7 +50,7 @@ export class TimeSeriesView {
   get isConfigured(): boolean { return this.shown.length > 0; }
   /** The selected Signals the graph can show (those shown checked). */
   private get shown(): string[] { return this.selector.shownSelection(); }
-  dispose(): void { this.hide(); this.lifetime.abort(); this.resizeObserver?.disconnect(); this.unsubscribeTimeline?.(); this.unsubscribeTimeDisplay?.(); this.unsubscribePosition?.(); this.unsubscribeVisibility?.(); this.unsubscribeRange?.(); this.unsubscribeViewRange?.(); this.unsubscribeClipRanges?.(); }
+  dispose(): void { this.hide(); this.lifetime.abort(); this.resizeObserver?.disconnect(); this.unsubscribeTimeline?.(); this.unsubscribeTimeDisplay?.(); this.unsubscribePosition?.(); this.unsubscribeVisibility?.(); this.unsubscribeRange?.(); this.unsubscribeViewRange?.(); this.unsubscribeClipRanges?.(); this.unsubscribeBusEvents?.(); }
   private listenWindow<K extends keyof WindowEventMap>(type: K, listener: (event: WindowEventMap[K]) => void): void { window.addEventListener(type, listener, { signal: this.lifetime.signal }); }
   private readonly selected: Set<string>;
   private readonly colors: Map<string, string>;
@@ -106,6 +106,7 @@ export class TimeSeriesView {
   private rangePending = false;
   private unsubscribeViewRange?: () => void;
   private unsubscribeClipRanges?: () => void;
+  private unsubscribeBusEvents?: () => void;
   private unsubscribeTimeDisplay?: () => void;
   /** Where each Clip's span marker was last drawn, in canvas CSS pixels. */
   private clipMarkers: { id: string; name: string; left: number; right: number; top: number; bottom: number; start: number; end: number; startsHere: boolean; endsHere: boolean }[] = [];
@@ -146,6 +147,13 @@ export class TimeSeriesView {
     this.suppressNextClick = event.target === this.canvas;
     this.post({ type: 'updateClipRange', clipId: edit.id, startTimestamp: edit.range.start, endTimestamp: edit.range.end });
   }
+  /** Where the log's bus events were drawn, for pointing at them (CSS pixels). */
+  private busEventMarks: { x: number; top: number; bottom: number; time: number; text: string }[] = [];
+  /** The bus events drawn within 3 px of the pointer, nearest first (events close in time share a line). */
+  private busEventsAt(event: MouseEvent): TimeSeriesView['busEventMarks'] {
+    if (event.target !== this.canvas) return []; const rect = this.canvas.getBoundingClientRect(); const px = event.clientX - rect.left; const py = event.clientY - rect.top;
+    return this.busEventMarks.filter((mark) => py >= mark.top && py <= mark.bottom && Math.abs(mark.x - px) <= 3).sort((a, b) => Math.abs(a.x - px) - Math.abs(b.x - px) || a.time - b.time);
+  }
   private clipMarkerAt(event: MouseEvent): { id: string; name: string } | undefined {
     if (event.target !== this.canvas) return undefined; const rect = this.canvas.getBoundingClientRect(); const px = event.clientX - rect.left; const py = event.clientY - rect.top;
     return this.clipMarkers.find((marker) => px >= marker.left && px <= marker.right && py >= marker.top && py <= marker.bottom);
@@ -179,6 +187,7 @@ export class TimeSeriesView {
     this.elements = new ViewElements(host, optionsHost, actionsHost);
     this.selectedRange = this.timeline?.range;
     this.unsubscribeClipRanges = this.timeline?.subscribeClipRanges(() => { if (this.visible) this.draw(false); });
+    this.unsubscribeBusEvents = this.timeline?.subscribeBusEvents(() => { if (this.visible) this.draw(false); });
     this.unsubscribeTimeDisplay = onTimeDisplayChange(() => { const range = this.selectedRange; if (range) this.elements.querySelector('.clip-range')!.textContent = `${timeRangeLabel(range.start, range.end, formatSeconds)} · ${formatNumber(range.end - range.start)} s`; this.updateZoomControls(); if (this.visible) this.draw(false); });
     this.unsubscribeViewRange = this.timeline?.subscribeViewRange((range, source) => { if (source === this.timelineSource || !this.shown.length) return; if (this.fullRange && this.viewRange && this.series.length) this.showSpan(range ?? this.fullRange); else this.requestSeries(this.fullRange); });
     this.unsubscribeRange = this.timeline?.subscribeRange((range, source) => { if (source === this.timelineSource) return; if (!range) { this.latestRangeRequest = ++this.counter; this.rangePending = false; } this.selectedRange = range; this.updateRangeControls(); this.draw(false); });
@@ -224,11 +233,13 @@ export class TimeSeriesView {
       if (this.selectionAnchor !== undefined) { this.updateRangeSelection(event); return; }
       if (this.clipEdit) return;
       const edge = this.clipEdgeAt(event); const clip = edge?.marker ?? this.clipMarkerAt(event); this.canvas.style.cursor = edge ? 'ew-resize' : clip ? 'pointer' : '';
-      const tip = edge ? '' : clip ? t(`Open Clip “${clip.name}”`, `クリップ「${clip.name}」を開く`) : ''; if (this.canvas.title !== tip) this.canvas.title = tip;
+      const busEvents = edge || clip ? [] : this.busEventsAt(event); if (busEvents.length) this.canvas.style.cursor = 'pointer';
+      const busTip = [...busEvents].sort((a, b) => a.time - b.time).slice(0, 8).map((mark) => `${timeLabel(mark.time, formatSeconds)} · ${mark.text}`).join('\n') + (busEvents.length > 8 ? '\n…' : '');
+      const tip = edge ? '' : clip ? t(`Open Clip “${clip.name}”`, `クリップ「${clip.name}」を開く`) : busTip; if (this.canvas.title !== tip) this.canvas.title = tip;
       if (!clip) this.hover(event);
     });
     this.canvas.addEventListener('mouseup', (event) => this.endRangeSelection(event));
-    this.canvas.addEventListener('click', (event) => { if (this.suppressNextClick) { this.suppressNextClick = false; event.stopPropagation(); return; } const clip = this.clipMarkerAt(event); if (clip) { event.stopPropagation(); this.post({ type: 'openClip', clipId: clip.id }); return; } this.addMarker(event); });
+    this.canvas.addEventListener('click', (event) => { if (this.suppressNextClick) { this.suppressNextClick = false; event.stopPropagation(); return; } const clip = this.clipMarkerAt(event); if (clip) { event.stopPropagation(); this.post({ type: 'openClip', clipId: clip.id }); return; } const busEvent = this.busEventsAt(event)[0]; if (busEvent && this.timeline) { event.stopPropagation(); this.timeline.setPosition(busEvent.time, this.timelineSource); return; } this.addMarker(event); });
     this.canvas.addEventListener('mouseleave', () => { if (this.selectionAnchor !== undefined || this.clipEdit) return; this.cursorTimestamp = undefined; this.timeline?.set(undefined, this.timelineSource); this.hoverGraphIndex = undefined; this.draw(false); });
     this.listenWindow('mouseup', (event) => { if (this.selectionAnchor !== undefined && event.target !== this.canvas) this.endRangeSelection(event); });
     this.listenWindow('mousemove', (event) => this.updateClipEdit(event));
@@ -525,7 +536,7 @@ export class TimeSeriesView {
   }
 
   private paintChart(context: ChartContext, width: number, height: number, top: number, bottom: number, interactions: boolean, legendHeights: readonly number[], gutters = this.axisGutters ?? []): ChartGeometry | undefined {
-    if (interactions) this.clipMarkers = [];
+    if (interactions) { this.clipMarkers = []; this.busEventMarks = []; }
     if (!this.series.length || !this.viewRange) return undefined; const { left, right, plotWidth: plotW, axisWidth } = this.axisGeometry(width); const plotH = Math.max(1, height - top - bottom); const x = (timestamp: number) => left + (timestamp - this.viewRange!.start) / (this.viewRange!.end - this.viewRange!.start || 1) * plotW;
     const graphs = timeSeriesGraphs(this.series, this.mode, this.groupLayout); const graphSignalIds = timeSeriesGraphSignalIds(graphs); const rangeGraphIndex = findGraphIndexBySignals(graphSignalIds, this.rangeSignalIds); const graphCount = Math.max(1, graphs.length); let precedingHeight = 0; context.font = '11px sans-serif'; context.lineWidth = 1;
     const cursorTimestamp = this.cursorTimestamp;
@@ -582,6 +593,19 @@ export class TimeSeriesView {
       // The log's Clips: a faint band and a span marker |← name →| above the plot.
       const drawnClips = drawClipSpans(context, this.timeline?.clipRanges ?? [], this.viewRange, x, laneTop, laneHeight, css('--vscode-charts-green', '#89d185'));
       if (interactions) this.clipMarkers.push(...drawnClips);
+      // The log's bus events: a line across the plot at each one's time (errors red, the warning level yellow).
+      const busEvents = this.timeline?.busEvents ?? [];
+      if (busEvents.length) {
+        context.save(); context.lineWidth = 1; context.setLineDash([]); context.globalAlpha = .75;
+        for (const busEvent of busEvents) {
+          if (busEvent.time < this.viewRange.start || busEvent.time > this.viewRange.end) continue;
+          const px = Math.round(x(busEvent.time)) + .5;
+          context.strokeStyle = busEvent.tone === 'error' ? css('--vscode-errorForeground', '#f48771') : busEvent.tone === 'warning' ? css('--vscode-editorWarning-foreground', '#cca700') : css('--vscode-descriptionForeground', '#9d9d9d');
+          context.beginPath(); context.moveTo(px, laneTop); context.lineTo(px, laneTop + laneHeight); context.stroke();
+          if (interactions) this.busEventMarks.push({ x: px, top: laneTop, bottom: laneTop + laneHeight, time: busEvent.time, text: busEvent.text });
+        }
+        context.restore();
+      }
       // The selection is see-through: the lines under it stay visible, so its edges can be set against them.
       if (this.selectedRange) { const rangeStart = Math.max(this.viewRange.start, this.selectedRange.start); const rangeEnd = Math.min(this.viewRange.end, this.selectedRange.end); if (rangeEnd >= rangeStart) { const start = x(rangeStart); const end = x(rangeEnd); context.save(); context.fillStyle = css('--vscode-focusBorder', '#007acc'); context.globalAlpha = .16; context.fillRect(start, laneTop, end - start, laneHeight); context.globalAlpha = .8; context.strokeStyle = css('--vscode-focusBorder', '#007acc'); context.strokeRect(start, laneTop, end - start, laneHeight); context.restore(); } }
       const visibleMarkers = markers.filter((marker) => findGraphIndexBySignals(graphSignalIds, marker.signalIds) === graphIndex && marker.timestamp >= this.viewRange!.start && marker.timestamp <= this.viewRange!.end);

@@ -1,3 +1,4 @@
+import { BUS_EVENT_CODE, BUS_EVENT_LABELS, MDF_ERROR_TYPES, type BusEvent } from '../../core/frame/busEvent';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { CanFrame } from '../../core/frame/canFrame';
 import type { TimeReference } from '../../core/time/timeFormat';
@@ -801,7 +802,16 @@ function busFrame(reader: MdfReader, group: Group, bus: BusGroup, record: Buffer
     return undefined;
   }
   if (bus.kind === 'error' || bus.kind === 'overload') {
-    report(bus.kind === 'error' ? 'MDF_ERROR_FRAME' : 'MDF_OVERLOAD_FRAME', 'warning', `CAN ${bus.kind} frame was not imported.`, undefined, { channelGroup: bus.name, timestamp });
+    // Read as a bus event: the members the logger recorded (ASAM MDF bus logging) say where and what the error was.
+    const rawId = value(ID); const errorType = value(bus.members.get('ErrorType')); const position = value(bus.members.get('ErrorBitPosition') ?? bus.members.get('BitPosition'));
+    const event: BusEvent = {
+      timestamp, channel: Math.max(0, Math.trunc(value(BusChannel) ?? 1)), kind: bus.kind === 'error' ? 'errorFrame' : 'overloadFrame',
+      ...(rawId === undefined ? {} : { canId: rawId % 0x80000000, extended: (value(IDE) ?? 0) !== 0 || rawId >= 0x80000000 }),
+      ...(Dir && isValid(Dir, group, record) ? { direction: (value(Dir) ?? 0) !== 0 ? 'Tx' : 'Rx' } : {}),
+      ...(errorType !== undefined && MDF_ERROR_TYPES[errorType] ? { errorType: MDF_ERROR_TYPES[errorType] } : {}),
+      ...(position !== undefined && Number.isFinite(position) ? { position: Math.trunc(position) } : {}),
+    };
+    report(BUS_EVENT_CODE, 'info', BUS_EVENT_LABELS[event.kind], undefined, event as unknown as Record<string, string | number | boolean>);
     return undefined;
   }
   const rawId = value(ID);

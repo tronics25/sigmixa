@@ -13,6 +13,8 @@ export interface FrameFilter {
   readonly timeStart?: number;
   readonly timeEnd?: number;
   readonly decoded?: boolean;
+  /** The RAW log lists bus events only (see busEventRows); the frame store is never asked with it. */
+  readonly busEvents?: boolean;
 }
 
 export interface FrameQueryContext {
@@ -541,6 +543,36 @@ export class ChunkedFrameStore implements FrameStore {
     const chosen = new Map<string, CanFrame>();
     for (const frame of [first, last, ...perId.values(), ...fixed.values(), ...content.items()]) if (frame) chosen.set(frame.id, frame);
     return Array.from(chosen.values());
+  }
+
+  private timestampAt(ordinal: number): number { return this.chunks[Math.floor(ordinal / this.chunkSize)].timestamps[ordinal % this.chunkSize]; }
+
+  /**
+   * How many frames the last page query matched (every frame after an unfiltered one) up to and including `timestamp`,
+   * by halving (frames are stored in file order, which logs keep in time order, give or take a little). A filter still
+   * being applied counts the matches found so far.
+   */
+  rankAtTime(timestamp: number): number {
+    const filtered = this.cachedFilterKey !== undefined;
+    const count = filtered ? this.cachedMatches.length : this.count;
+    const at = (index: number) => this.timestampAt(filtered ? this.cachedMatches.at(index)! : index);
+    let low = 0; let high = count;
+    while (low < high) { const middle = (low + high) >>> 1; if (at(middle) <= timestamp) low = middle + 1; else high = middle; }
+    return low;
+  }
+
+  /**
+   * The frame on `channel` closest to `timestamp` on one side (at or before it for -1, after it for 1), looked for among
+   * at most `maxScan` frames from where the time falls; undefined when there is none so near.
+   */
+  frameNearTime(timestamp: number, channel: number, side: -1 | 1, maxScan = 512): CanFrame | undefined {
+    let low = 0; let high = this.count;
+    while (low < high) { const middle = (low + high) >>> 1; if (this.timestampAt(middle) <= timestamp) low = middle + 1; else high = middle; }
+    for (let ordinal = side < 0 ? low - 1 : low, scanned = 0; ordinal >= 0 && ordinal < this.count && scanned < maxScan; ordinal += side, scanned++) {
+      const chunk = this.chunks[Math.floor(ordinal / this.chunkSize)]; const at = ordinal % this.chunkSize;
+      if (chunk.channels[at] === channel && (side < 0 ? chunk.timestamps[at] <= timestamp : chunk.timestamps[at] > timestamp)) return this.frameAt(ordinal);
+    }
+    return undefined;
   }
 
   adjacentTimestamp(timestamp: number, direction: -1 | 1, range?: { readonly start: number; readonly end: number }): number | undefined {

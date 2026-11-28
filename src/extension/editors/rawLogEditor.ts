@@ -90,6 +90,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       else if (update.type === 'searchProgress') void send({ type: 'searchProgress', complete: update.complete });
       else if (update.type === 'analysisComplete') void send({ type: 'analysisComplete', processed: update.processed, cancelled: update.cancelled });
       else if (update.type === 'timeReference') void send({ type: 'timeReference', reference: update.reference });
+      else if (update.type === 'busEvents') void send({ type: 'busEvents', ...document.busEventList() });
       else {
         void send({ type: 'parseComplete', cancelled: update.summary.cancelled, frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues });
         void send({ type: 'definitionsChanged' });
@@ -160,6 +161,12 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
         void send({ type: 'clipRanges', clips: clipRanges() });
         void send({ type: 'sourceDiagnostics', groups: document.sourceDiagnosticGroups, total: document.diagnosticCount });
         void send({ type: 'analysisDiagnostics', groups: document.analysisDiagnosticGroups, total: document.analysisDiagnosticCount });
+        void send({ type: 'busEvents', ...document.busEventList() });
+      } else if (message.type === 'busEventsRequest') {
+        void send({ type: 'busEvents', ...document.busEventList() });
+      } else if (message.type === 'busEventRowRequest') {
+        const row = document.busEventRow(message.index, message.filter, sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision);
+        void send({ type: 'busEventRow', requestId: message.requestId, ...(row === undefined ? {} : { row }) });
       } else if (message.type === 'setViewSettingsScope') {
         // The workspace root is a group too (`currentGroup()` is undefined there): its logs can share settings as well.
         const group = currentGroup();
