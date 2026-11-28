@@ -73,8 +73,15 @@ export class ConditionRunner {
     for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found)); }
   }
 
-  /** The earliest sample time not yet read (Infinity once all are read). */
-  nextTime(): number { let next = Infinity; for (const value of this.held.values()) next = Math.min(next, value.nextTime()); return next; }
+  /**
+   * The next time the condition may change: the earliest sample time not yet read, or the moment a `for` that is
+   * holding is met, which may fall between samples (Infinity once all are read and nothing is waiting).
+   */
+  nextTime(): number {
+    let next = Infinity; for (const value of this.held.values()) next = Math.min(next, value.nextTime());
+    for (const [node, since] of this.holdSince) if (node.kind === 'hold') { const met = holdMet(since, node.seconds); if (met > this.lastTime) next = Math.min(next, met); }
+    return next;
+  }
 
   evaluate(time: number, frame?: ConditionFrame): boolean {
     if (time < this.lastTime) this.holdSince.clear();
@@ -100,7 +107,8 @@ export class ConditionRunner {
         const inner = this.test(node.item, time, frame);
         if (!inner) { this.holdSince.delete(node); return false; }
         let since = this.holdSince.get(node); if (since === undefined) { since = time; this.holdSince.set(node, since); }
-        return time - since >= node.seconds - 1e-12;
+        const met = holdMet(since, node.seconds);
+        return time >= met - 4 * Number.EPSILON * Math.max(1, Math.abs(met));
       }
       case 'compare': return compare(this.value(node.left, frame), node.operator, this.value(node.right, frame));
     }
@@ -132,6 +140,9 @@ export class ConditionRunner {
     }
   }
 }
+
+/** When a `for` that began holding at `since` is met; `nextTime` offers exactly this time, so the test meets it there. */
+function holdMet(since: number, seconds: number): number { return since + seconds; }
 
 function bitAnd(a: number, b: number): number {
   if (a < 0 || b < 0) return a & b;

@@ -84,6 +84,17 @@ test('an interval starts when the start condition turns true and ends at the fir
   const capped = search('[Speed] > 100', undefined, data, { limit: 2 }); assert.equal(capped.intervals.length, 2); assert.equal(capped.truncated, true);
 });
 
+test('"for" is met when its time runs out, also between sparse samples', () => {
+  // True at 0, false at 10: it has held 3 s at 3, though no sample comes then.
+  const data = { speed: series([[0, 150], [10, 50]]) };
+  assert.deepEqual(search('[Speed] > 100 for 3s', undefined, data).intervals, [{ start: 0, end: 10 }], 'a held start with no sample at 3 s');
+  assert.deepEqual(search('[Speed] > 100', '[Speed] > 100 for 3s', data).intervals, [{ start: 0, end: 3 }], 'a held end at the moment it is met');
+  assert.deepEqual(search('[Speed] > 100 for 30s', undefined, data).intervals, [], 'not held long enough');
+  // Times of a Unix-time log are large; the moment it is met is still found.
+  const unix = { speed: series([[1_700_000_000.1, 150], [1_700_000_010.1, 50]]) };
+  assert.equal(finishScan(findIntervals({ start: runner('[Speed] > 100', unix), end: runner('[Speed] > 100 for 3s', unix), margin: 0, limit: 10 })).intervals.length, 1);
+});
+
 test('with "within", an end pairs with the earliest start still inside it', () => {
   const data = { speed: series([[0, 150], [1, 50], [1.5, 150], [2, 50]]), accel: series([[0, 10], [3, 0]]) };
   assert.deepEqual(search('[Speed] > 100', '[Pedal].[Accel] == 0', data, { within: 2 }).intervals, [{ start: 1.5, end: 3 }]);

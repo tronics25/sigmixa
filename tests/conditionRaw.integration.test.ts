@@ -41,6 +41,12 @@ test('the RAW Log keeps the rows a condition matches, reading other frames\' Sig
     assert.equal(query('id == 0x200', { channel: 1 }).total, 0, 'with the other filters');
     assert.equal(query('[Brake].[Pressed] changes').total, 19, 'changes counts only the changes');
     assert.equal(query('[Nope] > 1').total, 0, 'an invalid condition shows nothing (the screen says why)');
+    // Paging through the rows of one condition reuses what it matched: its Signals are not read again.
+    const store = (doc as unknown as { signalStore: { conditionSeries: (id: string) => unknown } }).signalStore; const read = store.conditionSeries.bind(store); let reads = 0;
+    store.conditionSeries = (id) => { reads++; return read(id); };
+    const page = (offset: number) => doc.query({ offset, limit: 10, filter: { condition: '[Speed] > 100' } }, project, 1);
+    page(0); const first = reads; page(10); page(20);
+    assert.ok(first > 0); assert.equal(reads, first, 'the next pages read no Signal again');
     // The Table: rows of the chosen Signals where the condition holds, with every row's count beside.
     doc.setTableCondition('[Speed] > 190 and [Brake].[Pressed] == 1');
     const table = doc.signalTablePage(['speed', 'pressed'], 0, 2000) as { total: number; unfiltered?: number; rows: readonly { timestamp: number }[] };

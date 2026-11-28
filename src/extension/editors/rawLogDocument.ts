@@ -1039,14 +1039,15 @@ export class RawLogDocument implements vscode.CustomDocument {
     };
   }
 
-  private conditionCache?: { readonly key: string; readonly matcher?: ConditionFrameMatcher };
+  /** `source`: what it was made from, compared whole; `key`: its short form for the query cache key. */
+  private conditionCache?: { readonly source: string; readonly key: string; readonly matcher?: ConditionFrameMatcher };
   /**
    * The RAW rows a condition matches, made again when the definitions or the decoded values change. An invalid
    * condition matches no row (the screen shows why).
    */
   private conditionMatcher(text: string): { readonly key: string; readonly matcher?: ConditionFrameMatcher } {
-    const key = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation]);
-    if (this.conditionCache?.key === key) return this.conditionCache;
+    const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation]);
+    if (this.conditionCache?.source === source) return this.conditionCache;
     const runner = this.conditionRunner(text);
     let matcher: ConditionFrameMatcher | undefined;
     if (runner) {
@@ -1054,7 +1055,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       const candidates = runner.usesFrameFields ? undefined : conditionCandidates(series, this.store.size);
       matcher = new ConditionFrameMatcher(runner.runner, candidates, this.store.size, (ordinal) => this.store.frame(ordinal));
     }
-    this.conditionCache = { key: String(hashText(key)), matcher };
+    this.conditionCache = { source, key: String(hashText(source)), matcher };
     return this.conditionCache;
   }
 
