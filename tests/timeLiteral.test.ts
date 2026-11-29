@@ -89,3 +89,14 @@ test('C190: the box selects the same rows in every display format, and a clock t
     assert.deepEqual(shownAs(reference, 'relative', () => rawBoxFilter('time >= 10:00:15 and time >= 12', boxTimestamp)).timeStart, timestamp('15', reference));
   }
 });
+
+test('C194: a time with an extreme exponent or too many digits is read as a time or a normal error, never an exception', async () => {
+  const { timeLiteralTicks } = await import('../src/core/time/timeLiteral');
+  for (const text of ['1e-10000000000', '0e99999999999', '1.5e-400', '0.' + '0'.repeat(5000) + '1', '1e300', '-1e300']) for (const reference of [ASC, BLF, undefined]) {
+    let read: ReturnType<typeof timeLiteralTicks> | undefined;
+    assert.doesNotThrow(() => { read = timeLiteralTicks(text, reference); }, text);
+    assert.ok(read && ('error' in read ? read.error.message.length > 0 : Number.isFinite(read.ticks)), `${text}: ${JSON.stringify(read)}`);
+  }
+  assert.deepEqual(timeLiteralTicks('1e-10000000000', BLF), { ticks: 0 }, 'below a tick: the start');
+  assert.ok('error' in timeLiteralTicks('1e300', ASC), 'past any log: an error');
+});

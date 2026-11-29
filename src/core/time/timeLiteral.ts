@@ -87,10 +87,12 @@ export function timeLiteralTicks(text: string | number, reference: TimeReference
   if (!kind) return { error: { message: `Not a time: ${text}`, japanese: `時刻として読めません: ${text}` } };
   const written = typeof text === 'number' ? numberText(text) : text.trim();
   const perSecond = BigInt(timeTicksPerSecond(reference));
-  if (kind === 'relative') return { ticks: Number(decimalTicks(written, perSecond)) };
+  const seconds = kind === 'clock' ? 0n : decimalTicks(written, perSecond);
+  if (seconds === undefined) return { error: { message: `Out of range for a time: ${written}`, japanese: `時刻として範囲外です: ${written}` } };
+  if (kind === 'relative') return { ticks: Number(seconds) };
   if (!reference) return { error: { message: `${written}: this log has no measurement start time; write seconds from the start.`, japanese: `${written}: このログには計測開始の時刻がありません。開始からの秒で書いてください` } };
   const start = clockTicks(reference.start, perSecond);
-  if (kind === 'unix') return { ticks: Number(decimalTicks(written, perSecond) + BigInt(Math.round((reference.utcOffsetMinutes ?? 0) * 60)) * perSecond - start) };
+  if (kind === 'unix') return { ticks: Number(seconds + BigInt(Math.round((reference.utcOffsetMinutes ?? 0) * 60)) * perSecond - start) };
   const dated = DATED.exec(written);
   const day = TIME_OF_DAY.exec(dated ? dated[4] : written);
   if (!day) return { error: { message: `Not a time of day: ${written}`, japanese: `時刻として読めません: ${written}` } };
@@ -105,7 +107,7 @@ export function timeLiteralTicks(text: string | number, reference: TimeReference
     if (Number(monthText) < 1 || Number(monthText) > 12 || check.getUTCDate() !== Number(dateText)) return { error: { message: `Not a date and time: ${written}`, japanese: `日時として読めません: ${written}` } };
     daySeconds = milliseconds / 1000;
   }
-  const clock = BigInt(daySeconds + hour * 3600 + minute * 60 + second) * perSecond + decimalTicks(`0.${fractionText || '0'}`, perSecond);
+  const clock = BigInt(daySeconds + hour * 3600 + minute * 60 + second) * perSecond + (decimalTicks(`0.${fractionText || '0'}`, perSecond) ?? 0n);
   const ticks = clock - start;
   if (dated || ticks >= 0n || end === undefined || !Number.isFinite(end)) return { ticks: Number(ticks) };
   // Earlier in the day than the start, in a log that reaches that time the next day: the next day's (past midnight).
@@ -118,19 +120,28 @@ const DATED = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](.*)$/;
 /** A number as its decimal digits (the shortest that reads back as it). */
 const numberText = (value: number) => String(value);
 
+/** Longest digits and largest magnitude (seconds, 1e15 ≈ 30 million years) a written time may have. */
+const MAX_DIGITS = 400; const MAX_SECONDS_EXPONENT = 15;
+
 /**
  * Decimal seconds as written (`-1.5`, `1e-3`, `0x10`, `1790000000.123456789`) in ticks, rounded to the nearest tick
- * (halves away from zero), with no binary rounding of the digits.
+ * (halves away from zero), with no binary rounding of the digits. Undefined past `MAX_DIGITS` / `MAX_SECONDS_EXPONENT`;
+ * below half a tick it is 0, however small the exponent, so no huge power is ever built.
  */
-function decimalTicks(text: string, perSecond: bigint): bigint {
+function decimalTicks(text: string, perSecond: bigint): bigint | undefined {
   const negative = text.startsWith('-'); const body = negative || text.startsWith('+') ? text.slice(1) : text;
+  if (body.length > MAX_DIGITS) return undefined;
   if (/^0x/i.test(body)) { const ticks = BigInt(body) * perSecond; return negative ? -ticks : ticks; }
   const match = /^(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(body);
-  if (!match) return 0n;
+  if (!match) return undefined;
   const [, whole = '', fraction = '', exponentText = '0'] = match;
-  const digits = BigInt(`${whole}${fraction}` || '0');
-  // digits × 10^(exponent − fraction digits) seconds.
-  const power = Number(exponentText) - fraction.length;
+  const significant = `${whole}${fraction}`.replace(/^0+/, '');
+  if (!significant) return 0n;
+  const digits = BigInt(significant);
+  // digits × 10^(exponent − fraction digits) seconds, a number of about 10^(magnitude) seconds.
+  const power = Number(exponentText) - fraction.length; const magnitude = power + significant.length;
+  if (!Number.isFinite(magnitude) || magnitude > MAX_SECONDS_EXPONENT) return undefined;
+  if (magnitude < -String(perSecond).length) return 0n;
   let ticks: bigint;
   if (power >= 0) ticks = digits * 10n ** BigInt(power) * perSecond;
   else { const divisor = 10n ** BigInt(-power); const scaled = digits * perSecond; ticks = (scaled * 2n + divisor) / (2n * divisor); }
