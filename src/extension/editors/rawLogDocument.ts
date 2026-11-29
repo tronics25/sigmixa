@@ -273,6 +273,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   whenReady(): Promise<LogParseSummary> { return this.parseTask; }
   /** Where the log's timestamps sit on its recording clock; undefined while unknown or when the file does not say. */
   get timeReference(): TimeReference | undefined { return this.reference; }
+  /** The log's last timestamp (its frames and measured values, a Clip's whole file included), by which a condition's time of day past midnight is read. */
+  get timeEnd(): number | undefined { return this.wholeRange()?.end; }
   private exportTime(timestamp: number, mode: TimeDisplayMode | undefined, seconds: (value: number) => string): string { return formatExportTime(timestamp, mode ?? 'datetime', this.reference, seconds); }
   /**
    * CSV seconds. Measured on a recording clock (around 1.7e9) they hold about 0.2 µs, so they are written to the µs,
@@ -334,7 +336,8 @@ export class RawLogDocument implements vscode.CustomDocument {
     const all = this.busEvents.all(); const listed: number[] = [];
     // The condition's Signals are resolved as for the frames, so a Signal named Rx or Tx is not read as a direction.
     const names = filter?.condition?.trim() ? this.conditionNames() : undefined;
-    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter, names, this.reference)) listed.push(index);
+    const end = this.wholeRange()?.end;
+    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter, names, this.reference, end)) listed.push(index);
     return listed;
   }
 
@@ -1228,7 +1231,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    * condition matches no row (the screen shows why).
    */
   private conditionMatcher(text: string): { readonly key: string; readonly matcher?: ConditionFrameMatcher } {
-    const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null]);
+    const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null, this.wholeRange()?.end ?? null]);
     if (this.conditionCache?.source === source) return this.conditionCache;
     const runner = this.conditionRunner(text);
     let matcher: ConditionFrameMatcher | undefined;
@@ -1248,8 +1251,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   conditionRunner(text: string): { readonly runner: ConditionRunner; readonly signalIds: readonly string[]; readonly usesFrameFields: boolean } | undefined {
     const parsed = parseCondition(text); if (!parsed.node) return undefined;
     const resolved = resolveConditionSignals(parsed.node, this.conditionNames()); if ('error' in resolved) return undefined;
-    if (conditionTimeError(parsed.node, this.reference)) return undefined;
-    return { runner: new ConditionRunner(parsed.node, resolved.ids, (id) => this.signalStore.conditionSeries(id), { timeReference: this.reference }), signalIds: [...new Set(resolved.ids.values())], usesFrameFields: conditionUsesFrameFields(parsed.node) };
+    const timeEnd = this.wholeRange()?.end; if (conditionTimeError(parsed.node, this.reference, timeEnd)) return undefined;
+    return { runner: new ConditionRunner(parsed.node, resolved.ids, (id) => this.signalStore.conditionSeries(id), { timeReference: this.reference, timeEnd }), signalIds: [...new Set(resolved.ids.values())], usesFrameFields: conditionUsesFrameFields(parsed.node) };
   }
 
   /**

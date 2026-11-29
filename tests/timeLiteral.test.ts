@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { timeLiteralKind, timeLiteralText, timestampOfTimeLiteral } from '../src/core/time/timeLiteral';
 import { rawBoxFilter } from '../src/webview/raw/rawFormParts';
-import { boxTimeText, boxTimestamp, setTimeDisplayMode, setTimeReference } from '../src/webview/shared/timeDisplay';
+import { boxTimeText, boxTimestamp, setTimeDisplayMode, setTimeReference, setTimeSpanEnd } from '../src/webview/shared/timeDisplay';
 import type { TimeDisplayMode, TimeReference } from '../src/core/time/timeFormat';
 
 /** 2026-08-30 10:00:00 on the log's clock. */
@@ -30,11 +30,24 @@ test('C190: a time\'s meaning is decided by how it is written: clock with ":", U
   }
 });
 
-test('C190: a time of day is the first such moment at or after the measurement start, also past midnight', () => {
+test('C190: a time of day is on the start\'s date; the next day\'s only in a log past midnight that reaches it', () => {
   const late: TimeReference = { start: Date.UTC(2026, 7, 30, 23, 59, 58) / 1000, offset: Date.UTC(2026, 7, 30, 23, 59, 58) / 1000 };
-  assert.equal(timestamp('23:59:59', late), 1);
-  assert.equal(timestamp('00:00:01', late), 3, 'the next day: the log crossed midnight');
-  assert.equal(timestamp('23:59:58', late), 0, 'the start itself');
+  const read = (text: string, end?: number) => { const result = timestampOfTimeLiteral(text, late, end); assert.ok('timestamp' in result); return result.timestamp; };
+  assert.equal(read('23:59:59', 10), 1);
+  assert.equal(read('23:59:58', 10), 0, 'the start itself');
+  assert.equal(read('00:00:01', 10), 3, 'the next day: the log runs past midnight to 10 s');
+  assert.equal(read('00:00:01', 1), 3 - 86_400, 'a log ending before midnight: the start\'s date');
+  assert.equal(read('00:00:20', 10), 22 - 86_400, 'past the log\'s end the next day: the start\'s date');
+  assert.equal(read('00:00:01'), 3 - 86_400, 'the end not known: the start\'s date');
+  // `time >= 09:00` in a log from 10:00: before the start, so every row.
+  assert.equal(timestamp('09:00', ASC), -3600);
+  // The box reads with the log's end as the screen knows it.
+  setTimeReference(late); setTimeDisplayMode('datetime');
+  try {
+    assert.equal(rawBoxFilter('time >= 00:00:01', boxTimestamp).timeStart, 3 - 86_400, 'end not known yet');
+    setTimeSpanEnd(10); assert.equal(rawBoxFilter('time >= 00:00:01', boxTimestamp).timeStart, 3);
+    assert.equal(boxTimeText('3'), '00:00:01.000000', 'shown as the time of day it reads back as');
+  } finally { setTimeSpanEnd(undefined); setTimeReference(undefined); setTimeDisplayMode(undefined); }
 });
 
 test('C190: a clock time or Unix seconds needs the log\'s measurement start: without one it is an error', () => {

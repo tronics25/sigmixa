@@ -159,3 +159,44 @@ test('C190: in a log without a measurement start, a clock time or Unix seconds i
     assert.equal(conditionProblem('time >= 7', [], { timeReference: undefined }), undefined);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+/** A RAW Log of an ASC file with one frame every `step` seconds from 0 to `seconds`, started at `start` on the clock. */
+async function clockLog(name: string, start: number, seconds: number, step: number, run: (total: (condition: string) => number) => void): Promise<void> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `sigmixa-condition-${name}-`));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+  const file = path.join(root, 'run.asc');
+  const lines = ['base hex timestamps absolute'];
+  for (let time = 0; time <= seconds; time += step) lines.push(`${time.toFixed(6)} 1 100 Rx d 1 00`);
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    (doc as unknown as { reference: unknown }).reference = { start, offset: start };
+    run((condition) => doc.query({ offset: 0, limit: 100_000, filter: { condition } }, emptyProject(), 1).total);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+}
+
+test('C190: a clock time earlier than the start is on the start\'s date: `time >= 09:00` in a log from 10:00 keeps every row', async () => {
+  await clockLog('morning', Date.UTC(2026, 7, 30, 10, 0, 0) / 1000, 600, 10, (total) => {
+    assert.equal(total('time >= 09:00'), 61, 'every row');
+    assert.equal(total('time >= 09:00 or id == 0x7FF'), 61, 'with or');
+    assert.equal(total('time <= 09:00'), 0, 'no row');
+    assert.equal(total('time >= 10:05'), 31, 'a time within the log');
+  });
+});
+
+test('C190: in a log past midnight a clock time earlier than the start is the next day\'s, when the log reaches it', async () => {
+  const eleven = Date.UTC(2026, 7, 30, 23, 0, 0) / 1000;
+  // 23:00 to 01:00: 00:30 is 90 minutes after the start.
+  await clockLog('midnight', eleven, 7200, 60, (total) => {
+    assert.equal(total('time >= 00:30'), 31, 'the rows from 00:30 the next day');
+    assert.equal(total('time >= 00:30 or id == 0x7FF'), 31, 'with or');
+    assert.equal(total('time >= 23:30 and time < 00:30'), 60, 'from 23:30 to 00:30');
+  });
+  // 23:00 to 23:50: the log does not reach 00:30, so it is the start's date: before the start.
+  await clockLog('before-midnight', eleven, 3000, 60, (total) => {
+    assert.equal(total('time >= 00:30'), 51, 'every row');
+    assert.equal(total('time <= 00:30'), 0, 'no row');
+  });
+});

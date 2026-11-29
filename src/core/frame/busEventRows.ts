@@ -33,24 +33,24 @@ function appliesToEvents(node: ConditionNode, ids: ReadonlyMap<SignalOperand, st
 }
 
 const NO_NAMES: readonly ConditionSignalName[] = [];
-let eventCondition: { readonly text: string; readonly names: readonly ConditionSignalName[]; readonly reference: TimeReference | undefined; readonly test?: (event: BusEvent) => boolean } | undefined;
+let eventCondition: { readonly text: string; readonly names: readonly ConditionSignalName[]; readonly reference: TimeReference | undefined; readonly end: number | undefined; readonly test?: (event: BusEvent) => boolean } | undefined;
 /**
  * How a condition decides bus events: by their time, channel and direction. A condition that reads anything of frames
  * only (a CAN ID, a byte, a Signal, including one named Rx or Tx), lasts (`for`) or is invalid lists no event. Signals
  * are resolved against `names` as on frames, so a name means the same on both.
  */
-function eventConditionOf(text: string, names: readonly ConditionSignalName[], reference: TimeReference | undefined): ((event: BusEvent) => boolean) | undefined {
-  if (eventCondition?.text === text && eventCondition.names === names && eventCondition.reference === reference) return eventCondition.test;
+function eventConditionOf(text: string, names: readonly ConditionSignalName[], reference: TimeReference | undefined, end: number | undefined): ((event: BusEvent) => boolean) | undefined {
+  if (eventCondition?.text === text && eventCondition.names === names && eventCondition.reference === reference && eventCondition.end === end) return eventCondition.test;
   const node = parseCondition(text).node;
   const resolved = node ? resolveConditionSignals(node, names) : undefined;
   let test: ((event: BusEvent) => boolean) | undefined;
   if (node && resolved && 'ids' in resolved && appliesToEvents(node, resolved.ids)) {
     test = (event) => {
       const frame = { canId: Number.NaN, channel: event.channel, direction: event.direction, dlcCode: Number.NaN, data: new Uint8Array(0), timestamp: event.timestamp } as unknown as ConditionFrame;
-      return new ConditionRunner(node, new Map(), () => undefined, { timeReference: reference }).evaluate(event.timestamp, frame);
+      return new ConditionRunner(node, new Map(), () => undefined, { timeReference: reference, timeEnd: end }).evaluate(event.timestamp, frame);
     };
   }
-  eventCondition = { text, names, reference, test };
+  eventCondition = { text, names, reference, end, test };
   return test;
 }
 
@@ -59,13 +59,14 @@ function eventConditionOf(text: string, names: readonly ConditionSignalName[], r
  * without a direction is left out when one is chosen), the CAN ID asked for, the keyword, and a condition it can be
  * decided by (see `eventConditionOf`; `names`: the log's Signals, as the frames' condition is resolved with); asking for
  * frames with or without decoded results, or for E2E errors, leaves events out. `reference`: the log's clock, by which a
- * condition reads `time` (seconds from the measurement start) and the times compared with it.
+ * condition reads `time` (seconds from the measurement start) and the times compared with it; `end`: the log's last
+ * timestamp, by which a time of day past midnight is read.
  */
-export function busEventMatches(event: BusEvent, filter: BusEventFilter | undefined, names: readonly ConditionSignalName[] = NO_NAMES, reference?: TimeReference): boolean {
+export function busEventMatches(event: BusEvent, filter: BusEventFilter | undefined, names: readonly ConditionSignalName[] = NO_NAMES, reference?: TimeReference, end?: number): boolean {
   if (!filter) return true;
   if (filter.decoded !== undefined || filter.e2eFailures) return false;
   const condition = filter.condition?.trim();
-  if (condition) { const test = eventConditionOf(condition, names, reference); if (!test?.(event)) return false; }
+  if (condition) { const test = eventConditionOf(condition, names, reference, end); if (!test?.(event)) return false; }
   if (filter.channel !== undefined && event.channel !== filter.channel) return false;
   if (filter.direction && event.direction !== filter.direction) return false;
   if (!withinTimeFilter(event.timestamp, filter)) return false;

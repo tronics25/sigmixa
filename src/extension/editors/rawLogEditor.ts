@@ -94,7 +94,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       else if (update.type === 'e2e') void send({ type: 'e2eChanged' });
       else if (update.type === 'busEvents') void send({ type: 'busEvents', ...document.busEventList() });
       else {
-        void send({ type: 'parseComplete', cancelled: update.summary.cancelled, frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues });
+        void send({ type: 'parseComplete', cancelled: update.summary.cancelled, frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues, timeEnd: document.timeEnd });
         void send({ type: 'definitionsChanged' });
       }
     });
@@ -161,7 +161,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
         staleSettings = false;
         const state = currentSettings();
         const viewState = state && typeof state === 'object' ? state as LogViewState : undefined;
-        void send({ type: 'init', viewSettingsScope: viewSettingsScope(this.projectStore.current, viewStateKey, currentGroup()), place: this.projectStore.placeLabel(this.projectStore.levelOfUri(document.uri)), groupName: sourceGroup(this.projectStore, document.uri)?.name, fileName: document.fileName, parsing: document.isParsing, frames: document.store.size, diagnostics: document.diagnosticCount, channels: document.channelValues, viewState, clip: clip ? { name: clip.name, startTimestamp: clip.startTimestamp, endTimestamp: clip.endTimestamp } : undefined, timeReference: document.timeReference });
+        void send({ type: 'init', viewSettingsScope: viewSettingsScope(this.projectStore.current, viewStateKey, currentGroup()), place: this.projectStore.placeLabel(this.projectStore.levelOfUri(document.uri)), groupName: sourceGroup(this.projectStore, document.uri)?.name, fileName: document.fileName, parsing: document.isParsing, frames: document.store.size, diagnostics: document.diagnosticCount, channels: document.channelValues, viewState, clip: clip ? { name: clip.name, startTimestamp: clip.startTimestamp, endTimestamp: clip.endTimestamp } : undefined, timeReference: document.timeReference, timeEnd: document.timeEnd });
         void send({ type: 'clipRanges', clips: clipRanges() });
         void send({ type: 'sourceDiagnostics', groups: document.sourceDiagnosticGroups, total: document.diagnosticCount });
         void send({ type: 'analysisDiagnostics', groups: document.analysisDiagnosticGroups, total: document.analysisDiagnosticCount });

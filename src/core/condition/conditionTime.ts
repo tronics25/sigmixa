@@ -20,9 +20,9 @@ function timeLiterals(node: ConditionNode): TimeLiteralOperand[] {
 const literalOf = (operand: TimeLiteralOperand) => operand.kind === 'time' ? operand.text : operand.text ?? operand.value;
 
 /** The first time compared with `time` that this log cannot read (a clock time or Unix seconds without a start). */
-export function conditionTimeError(node: ConditionNode, reference: TimeReference | undefined): ConditionError | undefined {
+export function conditionTimeError(node: ConditionNode, reference: TimeReference | undefined, end?: number): ConditionError | undefined {
   for (const operand of timeLiterals(node)) {
-    const read = timestampOfTimeLiteral(literalOf(operand), reference);
+    const read = timestampOfTimeLiteral(literalOf(operand), reference, end);
     if ('error' in read) return { ...read.error, start: operand.start ?? 0, end: operand.end ?? 0 };
   }
   return undefined;
@@ -30,12 +30,13 @@ export function conditionTimeError(node: ConditionNode, reference: TimeReference
 
 /**
  * What each value compared with `time` is in seconds from the measurement start, where `time` reads 0 (NaN when it
- * cannot be read: it then matches nothing; `conditionTimeError` says why).
+ * cannot be read: it then matches nothing; `conditionTimeError` says why). `end`: the log's last timestamp, by which a
+ * time of day earlier than the start is the next day's (see `timestampOfTimeLiteral`).
  */
-export function conditionTimeValues(node: ConditionNode, reference: TimeReference | undefined): Map<ConditionOperand, number> {
+export function conditionTimeValues(node: ConditionNode, reference: TimeReference | undefined, end?: number): Map<ConditionOperand, number> {
   const origin = conditionTimeOrigin(reference); const values = new Map<ConditionOperand, number>();
   for (const operand of timeLiterals(node)) {
-    const read = timestampOfTimeLiteral(literalOf(operand), reference);
+    const read = timestampOfTimeLiteral(literalOf(operand), reference, end);
     values.set(operand, 'timestamp' in read ? read.timestamp - origin : Number.NaN);
   }
   return values;

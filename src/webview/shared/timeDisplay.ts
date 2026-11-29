@@ -20,6 +20,10 @@ export function setTimeDisplayMode(next: TimeDisplayMode | undefined): void {
   if (next === chosen) return;
   chosen = next; listeners.forEach((listener) => listener());
 }
+/** The log's last timestamp, by which a time of day in a condition past midnight is read (see `timestampOfTimeLiteral`). */
+let spanEnd: number | undefined;
+/** Sets the log's last timestamp; true when it changed (times of day in the condition box may then be read again). */
+export function setTimeSpanEnd(next: number | undefined): boolean { if (next === spanEnd) return false; spanEnd = next; return true; }
 export function onTimeDisplayChange(listener: () => void): () => void { listeners.add(listener); return () => listeners.delete(listener); }
 
 export function timeReference(): TimeReference | undefined { return reference; }
@@ -49,7 +53,7 @@ export function shownSeconds(timestamp: number): number { return displaySeconds(
  * The timestamp of a time written in a condition box (`time >= 10`, `time >= 10:00:00.123`), read by how it is written,
  * whatever format times are shown in (`timestampOfTimeLiteral`); NaN when this log cannot read it.
  */
-export function boxTimestamp(literal: string): number { const read = timestampOfTimeLiteral(literal, reference); return 'timestamp' in read ? read.timestamp : Number.NaN; }
+export function boxTimestamp(literal: string): number { const read = timestampOfTimeLiteral(literal, reference, spanEnd); return 'timestamp' in read ? read.timestamp : Number.NaN; }
 /**
  * A time of the box as its form field shows it: in the format times are shown in (seconds from the start, Unix seconds,
  * or the time of day as the table has it). Written in that format already, it is shown as written.
@@ -58,7 +62,7 @@ export function boxTimeText(literal: string): string {
   const mode = timeMode(); const kind = timeLiteralKind(literal);
   if (kind === (mode === 'datetime' ? 'clock' : mode)) return literal.trim();
   const timestamp = boxTimestamp(literal);
-  return Number.isFinite(timestamp) ? timeLiteralText(timestamp, mode, reference) : literal.trim();
+  return Number.isFinite(timestamp) ? timeLiteralText(timestamp, mode, reference, spanEnd) : literal.trim();
 }
 /** What the time fields take: any way of writing a time; they show the format times are shown in. */
 export function boxTimeLabel(): string {

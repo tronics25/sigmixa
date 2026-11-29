@@ -76,10 +76,13 @@ export class ConditionRunner {
   /** The values compared with `time`, in seconds from the start, each read by how it is written (`conditionTimeValues`). */
   private readonly timeValues: ReadonlyMap<ConditionOperand, number>;
 
-  /** `timeReference`: the log's clock, by which `time` and the times compared with it are read (none: the log's seconds). */
-  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: { readonly timeReference?: TimeReference } = {}) {
+  /**
+   * `timeReference`: the log's clock, by which `time` and the times compared with it are read (none: the log's seconds);
+   * `timeEnd`: the log's last timestamp, by which a time of day past midnight is read (see `timestampOfTimeLiteral`).
+   */
+  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: { readonly timeReference?: TimeReference; readonly timeEnd?: number } = {}) {
     this.timeOrigin = conditionTimeOrigin(options.timeReference);
-    this.timeValues = conditionTimeValues(node, options.timeReference);
+    this.timeValues = conditionTimeValues(node, options.timeReference, options.timeEnd);
     for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found)); }
   }
 

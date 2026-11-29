@@ -37,11 +37,12 @@ export type TimeLiteralResult = { readonly timestamp: number } | { readonly erro
  * The log timestamp a written time stands for. The one reading of `time` for every place a condition is read: the RAW
  * Log's box and form, frames and bus events, alone or joined with `and` / `or`.
  *
- * A time of day is taken on the log's date: the first such moment at or after the measurement start (a log that runs
- * past midnight reaches the next day's). A wall-clock time or Unix seconds need the log's start: without one it is an
- * error, never a guess.
+ * A time of day is taken on the measurement start's date, also when that is before the start (`time >= 09:00` in a log
+ * from 10:00 keeps every row). Only in a log that runs past midnight is a time earlier than the start the next day's,
+ * when that moment is within the log (`end`: its last timestamp; unknown: the start's date). A wall-clock time or Unix
+ * seconds need the log's start: without one it is an error, never a guess.
  */
-export function timestampOfTimeLiteral(text: string | number, reference: TimeReference | undefined): TimeLiteralResult {
+export function timestampOfTimeLiteral(text: string | number, reference: TimeReference | undefined, end?: number): TimeLiteralResult {
   const kind = timeLiteralKind(text);
   if (!kind) return { error: { message: `Not a time: ${text}`, japanese: `時刻として読めません: ${text}` } };
   const written = String(text).trim();
@@ -59,24 +60,25 @@ export function timestampOfTimeLiteral(text: string | number, reference: TimeRef
   if (hour > 23 || minute > 59 || second > 59) return { error: { message: `Not a time of day: ${written}`, japanese: `時刻として読めません: ${written}` } };
   const ofDay = hour * 3600 + minute * 60 + second + (fractionText ? Number(`0.${fractionText}`) : 0);
   const startDay = Math.floor(reference.start / 86_400) * 86_400;
-  let clock = startDay + ofDay;
-  // At or after the start: a time earlier in the day than the start is the next day's (a log past midnight).
-  if (clock < reference.start - 1e-9) clock += 86_400;
+  const clock = startDay + ofDay;
+  // Earlier in the day than the start, in a log that reaches that time the next day: the next day's (past midnight).
+  const nextDay = clock + 86_400 - reference.offset;
+  if (clock < reference.start - 1e-9 && end !== undefined && Number.isFinite(end) && nextDay <= end + 1e-9) return { timestamp: nextDay };
   return { timestamp: clock - reference.offset };
 }
 
 /**
  * A timestamp written as a time in a format: seconds from the start, Unix seconds, or the wall-clock time as the RAW
  * Log's table shows it (`14:09:43.491113`). Reading it back with `timestampOfTimeLiteral` gives the same moment (within
- * a µs). Without a start only seconds can be written.
+ * a µs; `end`: the log's last timestamp, as it is read with). Without a start only seconds can be written.
  */
-export function timeLiteralText(timestamp: number, mode: TimeDisplayMode, reference: TimeReference | undefined): string {
+export function timeLiteralText(timestamp: number, mode: TimeDisplayMode, reference: TimeReference | undefined, end?: number): string {
   if (!Number.isFinite(timestamp)) return '';
   const effective = reference ? mode : 'relative';
   if (effective === 'datetime') {
     // The time of day as the table shows it; with its date when that would be read as another day (a log over 24 h).
     const clock = timestamp + reference!.offset; const time = formatClockTime(clock);
-    const back = timestampOfTimeLiteral(time, reference);
+    const back = timestampOfTimeLiteral(time, reference, end);
     return 'timestamp' in back && Math.abs(back.timestamp - timestamp) < 1e-5 ? time : formatClockDateTime(clock).replace(' ', 'T');
   }
   const seconds = Number(timestampToShown(timestamp, effective, reference).toFixed(6));
