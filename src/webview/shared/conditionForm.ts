@@ -122,8 +122,8 @@ function groupedSignalRows(text: string): { readonly rows: Row[]; readonly hold?
 
 /** Styles of the form under a condition box; added once per page. */
 export const CONDITION_FORM_STYLES = `.condition-form{position:fixed;z-index:35;box-sizing:border-box;padding:var(--sm-space-md) var(--sm-space-lg);border:1px solid var(--vscode-editorSuggestWidget-border,var(--vscode-panel-border));border-top:0;border-radius:0 0 var(--sm-radius-menu) var(--sm-radius-menu);background:var(--vscode-editorSuggestWidget-background,var(--vscode-editor-background,Canvas));box-shadow:0 6px 14px #0006;font-size:var(--sm-font-small)}
-.condition-form-grid{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--sm-space-sm) var(--sm-space-lg);align-items:center}.condition-form-grid>.condition-form-label{color:var(--vscode-descriptionForeground);white-space:nowrap}
-.condition-form-line{display:flex;flex-wrap:wrap;gap:var(--sm-space-sm);align-items:center;min-width:0}.condition-form-line select,.condition-form-line input{height:var(--sm-control-height,26px);font-size:var(--sm-font-small)}
+.condition-form-grid{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--sm-space-sm) var(--sm-space-lg);align-items:center}.condition-form-grid .condition-form-label{color:var(--vscode-descriptionForeground);white-space:nowrap}
+.condition-form-rows{display:contents}.condition-form-line{display:flex;flex-wrap:wrap;gap:var(--sm-space-sm);align-items:center;min-width:0}.condition-form-line select,.condition-form-line input{height:var(--sm-control-height,26px);font-size:var(--sm-font-small)}
 .condition-form-line .condition-form-signal{min-width:0;max-width:260px}.condition-form-line .condition-form-value{width:90px}.condition-form-line .condition-form-seconds{width:70px}
 .condition-form-other{font-family:var(--vscode-editor-font-family);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}.condition-form-joiner{color:var(--vscode-descriptionForeground)}
 .condition-form-remove{min-width:22px;padding:0 var(--sm-space-xs);border:0;background:transparent;color:var(--vscode-descriptionForeground)}.condition-form-notice{color:var(--vscode-descriptionForeground)}
@@ -136,10 +136,12 @@ export const CONDITION_FORM_STYLES = `.condition-form{position:fixed;z-index:35;
  */
 export class ConditionForm {
   readonly element: HTMLElement;
-  private readonly grid: HTMLElement;
+  private readonly rowGrid: HTMLElement;
+  private readonly seconds: HTMLInputElement;
   private readonly notice: HTMLElement;
   private rows: Row[] = [];
   private hold: ConditionHold | undefined;
+  private draftHold: ConditionHold | undefined;
   private uneditableOr = false;
   /** The screen's controls cannot show the text (`fits`): it is edited in the box, the form waits. */
   private locked = false;
@@ -147,15 +149,31 @@ export class ConditionForm {
   constructor(private readonly box: ConditionInput, private readonly names: () => readonly ConditionSignalName[], private readonly changed: () => void, private readonly options: { readonly owner?: ConditionFormOwner; readonly inline?: boolean } = {}) {
     const element = document.createElement('div'); element.className = 'condition-form'; element.hidden = true; element.setAttribute('role', 'group');
     element.setAttribute('aria-label', t('Condition form', '条件のフォーム'));
-    this.grid = document.createElement('div'); this.grid.className = 'condition-form-grid';
+    const grid = document.createElement('div'); grid.className = 'condition-form-grid';
+    this.rowGrid = document.createElement('div'); this.rowGrid.className = 'condition-form-rows';
+    // Signal rows may be rebuilt while the log loads. Keep the duration input mounted while it is being edited.
+    const label = document.createElement('span'); label.className = 'condition-form-label'; label.textContent = t('Minimum duration', '継続時間');
+    const duration = document.createElement('div'); duration.className = 'condition-form-line';
+    const seconds = this.seconds = document.createElement('input');
+    seconds.type = 'number'; seconds.min = '0'; seconds.step = 'any'; seconds.className = 'condition-form-seconds';
+    seconds.setAttribute('aria-label', t('Minimum duration (s)', '継続時間（s）'));
+    seconds.addEventListener('input', () => {
+      const value = seconds.value.trim(); const number = Number(value);
+      if (seconds.readOnly || !seconds.validity.valid || !Number.isFinite(number)) return;
+      const hold: ConditionHold | undefined = number > 0 ? { value, unit: 's' } : undefined;
+      if (!this.rows.length) { this.draftHold = hold; return; }
+      this.hold = hold; this.write(false);
+    });
+    duration.append(seconds, document.createTextNode('s'));
+    grid.append(...(options.owner?.before ?? []), this.rowGrid, label, duration, ...(options.owner?.after ?? []));
     this.notice = document.createElement('div'); this.notice.className = 'condition-form-notice'; this.notice.hidden = true; this.notice.textContent = t('Editing in the condition', '式で編集中');
-    element.append(this.notice, this.grid); this.element = element;
+    element.append(this.notice, grid); this.element = element;
     // Inline (a side panel): in the flow under the box, so it covers none of the panel's other controls.
     if (options.inline) { element.classList.add('inline'); const anchor = box.input.closest<HTMLElement>('.search-box') ?? box.input; anchor.after(element); } else document.body.appendChild(element);
     const input = box.input;
     input.addEventListener('focus', () => this.open());
     input.addEventListener('pointerdown', () => { if (document.activeElement === input) this.open(); });
-    input.addEventListener('input', () => this.read());
+    input.addEventListener('input', () => { this.draftHold = undefined; this.read(); });
     for (const target of [input, element]) {
       target.addEventListener('keydown', (event) => { if ((event as KeyboardEvent).key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); this.close(); if (target === element) input.focus(); } });
       target.addEventListener('focusout', () => window.setTimeout(() => { const active = document.activeElement; if (active !== input && !element.contains(active)) this.close(); }));
@@ -169,7 +187,7 @@ export class ConditionForm {
   get isOpen(): boolean { return !this.element.hidden; }
 
   open(): void { if (!this.element.hidden) return; this.read(); this.element.hidden = false; if (!this.options.inline) this.place(); }
-  close(): void { this.element.hidden = true; }
+  close(): void { this.element.hidden = true; this.draftHold = undefined; }
 
   /** The Signals changed: the form's choices again. */
   refresh(): void { this.render(); }
@@ -206,7 +224,7 @@ export class ConditionForm {
   clearConditions(): void {
     const owner = this.options.owner;
     if (this.locked && owner) { this.removeParts((part, only) => !owner.claim(part, only, false)); return; }
-    this.rows = []; this.hold = undefined; this.write();
+    this.rows = []; this.hold = undefined; this.draftHold = undefined; this.write();
     this.read();
   }
 
@@ -238,7 +256,7 @@ export class ConditionForm {
 
   private render(): void {
     const waits = this.uneditableOr || this.locked; this.element.classList.toggle('disabled', waits); this.notice.hidden = !waits;
-    const owner = this.options.owner; const grid = this.grid; grid.replaceChildren(...(owner?.before ?? []));
+    const grid = this.rowGrid; grid.replaceChildren();
     const names = this.names().filter((name) => !name.alias); const inserts = signalInserts(this.names());
     const label = (text: string) => { const span = document.createElement('span'); span.className = 'condition-form-label'; span.textContent = text; return span; };
     const line = () => { const div = document.createElement('div'); div.className = 'condition-form-line'; return div; };
@@ -280,22 +298,19 @@ export class ConditionForm {
     const nextJoiner = this.rows.length && canChooseJoiners ? this.joinerSelect() : undefined;
     if (nextJoiner) { nextJoiner.classList.add('condition-form-add-joiner'); add.appendChild(nextJoiner); }
     const pick = this.signalSelect(names, inserts, ''); pick.classList.add('condition-form-add');
-    pick.addEventListener('change', () => { if (!pick.value) return; this.rows.push({ kind: 'signal', signal: pick.value, operator: '>', value: '', joiner: nextJoiner?.value === 'or' ? 'or' : 'and' }); this.write(); Array.from(this.grid.querySelectorAll<HTMLInputElement>('.condition-form-value')).at(-1)?.focus(); });
-    add.appendChild(pick);
-    grid.appendChild(label(t('Minimum duration', '継続時間')));
-    const duration = line(); grid.appendChild(duration);
-    const seconds = document.createElement('input'); seconds.type = 'number'; seconds.min = '0'; seconds.step = 'any'; seconds.className = 'condition-form-seconds';
-    seconds.disabled = waits || !this.rows.length || Boolean(owner && !canChooseJoiners && !this.hold);
-    seconds.setAttribute('aria-label', t('Minimum duration (s)', '継続時間（s）'));
-    seconds.value = this.hold ? String(this.hold.unit === 'ms' ? Number(this.hold.value) / 1000 : Number(this.hold.value)) : '';
-    seconds.addEventListener('input', () => {
-      const value = seconds.value.trim(); const number = Number(value);
-      if (!seconds.validity.valid || !Number.isFinite(number)) return;
-      this.hold = number > 0 ? { value, unit: 's' } : undefined;
-      this.write(false);
+    pick.addEventListener('change', () => {
+      if (!pick.value) return;
+      this.rows.push({ kind: 'signal', signal: pick.value, operator: '>', value: '', joiner: nextJoiner?.value === 'or' ? 'or' : 'and' });
+      if (this.draftHold) { this.hold = this.draftHold; this.draftHold = undefined; }
+      this.write();
+      Array.from(grid.querySelectorAll<HTMLInputElement>('.condition-form-value')).at(-1)?.focus();
     });
-    duration.append(seconds, document.createTextNode('s'));
-    grid.append(...(owner?.after ?? []));
+    add.appendChild(pick);
+    this.seconds.readOnly = waits || Boolean(this.options.owner && !canChooseJoiners && !this.hold);
+    if (this.seconds !== document.activeElement) {
+      const hold = this.hold ?? this.draftHold;
+      this.seconds.value = hold ? String(hold.unit === 'ms' ? Number(hold.value) / 1000 : Number(hold.value)) : '';
+    }
   }
 
   private joinerSelect(current: ConditionJoiner = 'and'): HTMLSelectElement {

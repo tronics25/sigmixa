@@ -167,6 +167,37 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
   } finally { await harness.close(); }
 });
 
+test('clicking the duration field keeps the RAW form open during Signal updates', async () => {
+  const harness = await start();
+  try {
+    const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
+    const search = page.locator('#search');
+    await search.click();
+    const form = page.locator('#raw-condition-form');
+    const duration = form.locator('.condition-form-seconds');
+    await duration.click();
+    await page.keyboard.type('2');
+    assert.equal(await duration.inputValue(), '2');
+    assert.equal(await search.inputValue(), '', 'a duration alone does not make an expression');
+
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      const rows = document.querySelector('#raw-condition-form .condition-form-rows')!;
+      const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+      observer.observe(rows, { childList: true });
+      window.postMessage({ type: 'conditionNames', names: [{ id: 'speed', name: 'Vehicle Speed' }] }, '*');
+    }));
+    assert.equal(await duration.evaluate((input) => document.activeElement === input), true);
+    assert.equal(await form.isVisible(), true);
+    await page.keyboard.type('.5');
+    await form.locator('.condition-form-add').selectOption({ label: 'Vehicle Speed' });
+    await page.keyboard.type('50');
+    assert.equal(await search.inputValue(), '[Vehicle Speed] > 50 for 2.5s');
+    assert.equal(await duration.inputValue(), '2.5');
+    await until(async () => /for 2.5s/.test(await page.locator('#active-filters').innerText()), 'the held condition is applied');
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
+});
+
 test('the Table shows only the rows a condition matches, with the count of all rows beside', async () => {
   const harness = await start();
   try {
@@ -218,7 +249,11 @@ test('Visualize finds intervals by a start and an end condition, marks them, and
     assert.equal(await startForm.locator('.condition-form-value').inputValue(), '10');
     assert.equal(await startForm.locator('.condition-form-label').filter({ hasText: /Minimum duration/ }).count(), 1);
     assert.equal((await startForm.locator('.condition-form-seconds').locator('..').innerText()).trim(), 's');
-    await startForm.locator('.condition-form-seconds').fill('2'); assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10 for 2s`);
+    const duration = startForm.locator('.condition-form-seconds');
+    await duration.click();
+    await page.keyboard.type('2');
+    assert.equal(await duration.evaluate((input) => document.activeElement === input), true);
+    assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10 for 2s`);
     await startForm.locator('.condition-form-seconds').fill(''); assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10`);
     await page.locator('.condition-run').click();
     await until(async () => await page.locator('.condition-results tbody tr').count() > 0, 'results');
@@ -363,7 +398,12 @@ test('Signal forms combine conditions with OR in Table and Visualize', async () 
     const tableCondition = page.locator('.table-condition-input');
     await tableCondition.fill('[Speed] > 10');
     const tableForm = page.locator('.condition-form:visible');
-    assert.equal((await tableForm.locator('.condition-form-seconds').locator('..').innerText()).trim(), 's');
+    const duration = tableForm.locator('.condition-form-seconds');
+    assert.equal((await duration.locator('..').innerText()).trim(), 's');
+    await duration.click();
+    await page.keyboard.type('0.5');
+    assert.equal(await tableCondition.inputValue(), '[Speed] > 10 for 0.5s');
+    await duration.fill('');
     await tableForm.locator('.condition-form-add-joiner').selectOption('or');
     await tableForm.locator('.condition-form-add').selectOption('[Brake]');
     await tableForm.locator('.condition-form-operator').last().selectOption('==');
