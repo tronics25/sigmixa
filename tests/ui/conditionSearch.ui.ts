@@ -140,7 +140,7 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
     assert.equal(await page.locator('#direction-chips [data-direction="Tx"]').getAttribute('aria-pressed'), 'true');
     await until(async () => /Tx only/.test(await page.locator('#active-filters').innerText()), 'the RAW direction stays active');
     const duration = form.locator('.condition-form-seconds');
-    assert.match(await form.locator('.condition-form-hint').innerText(), /for 3s.*parentheses/);
+    assert.equal((await duration.locator('..').innerText()).trim(), 's');
     await duration.fill('0.5');
     const timed = 'dir == Tx and ([Vehicle Speed] > 50 or [Vehicle Speed] < 20 for 0.5s)';
     assert.equal(await search.inputValue(), timed);
@@ -217,7 +217,7 @@ test('Visualize finds intervals by a start and an end condition, marks them, and
     await page.locator('#condition-start').focus(); const startForm = page.locator('.condition-form:visible');
     assert.equal(await startForm.locator('.condition-form-value').inputValue(), '10');
     assert.equal(await startForm.locator('.condition-form-label').filter({ hasText: /Minimum duration/ }).count(), 1);
-    assert.match(await startForm.locator('.condition-form-hint').innerText(), /for 3s.*parentheses/);
+    assert.equal((await startForm.locator('.condition-form-seconds').locator('..').innerText()).trim(), 's');
     await startForm.locator('.condition-form-seconds').fill('2'); assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10 for 2s`);
     await startForm.locator('.condition-form-seconds').fill(''); assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10`);
     await page.locator('.condition-run').click();
@@ -363,7 +363,7 @@ test('Signal forms combine conditions with OR in Table and Visualize', async () 
     const tableCondition = page.locator('.table-condition-input');
     await tableCondition.fill('[Speed] > 10');
     const tableForm = page.locator('.condition-form:visible');
-    assert.match(await tableForm.locator('.condition-form-hint').innerText(), /whole expression/);
+    assert.equal((await tableForm.locator('.condition-form-seconds').locator('..').innerText()).trim(), 's');
     await tableForm.locator('.condition-form-add-joiner').selectOption('or');
     await tableForm.locator('.condition-form-add').selectOption('[Brake]');
     await tableForm.locator('.condition-form-operator').last().selectOption('==');

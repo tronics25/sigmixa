@@ -127,7 +127,6 @@ export const CONDITION_FORM_STYLES = `.condition-form{position:fixed;z-index:35;
 .condition-form-line .condition-form-signal{min-width:0;max-width:260px}.condition-form-line .condition-form-value{width:90px}.condition-form-line .condition-form-seconds{width:70px}
 .condition-form-other{font-family:var(--vscode-editor-font-family);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}.condition-form-joiner{color:var(--vscode-descriptionForeground)}
 .condition-form-remove{min-width:22px;padding:0 var(--sm-space-xs);border:0;background:transparent;color:var(--vscode-descriptionForeground)}.condition-form-notice{color:var(--vscode-descriptionForeground)}
-.condition-form-hint{grid-column:1/-1;color:var(--vscode-descriptionForeground);margin:0}
 .condition-form.disabled .condition-form-grid{opacity:.5;pointer-events:none}.condition-form.inline{position:static;border-top:1px solid var(--vscode-editorSuggestWidget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-menu);box-shadow:none;margin-top:var(--sm-space-2xs)}`;
 
 /**
@@ -287,8 +286,7 @@ export class ConditionForm {
     const duration = line(); grid.appendChild(duration);
     const seconds = document.createElement('input'); seconds.type = 'number'; seconds.min = '0'; seconds.step = 'any'; seconds.className = 'condition-form-seconds';
     seconds.disabled = waits || !this.rows.length || Boolean(owner && !canChooseJoiners && !this.hold);
-    seconds.setAttribute('aria-label', t('Minimum duration in seconds', '継続時間（秒）'));
-    seconds.placeholder = t('Optional', '任意');
+    seconds.setAttribute('aria-label', t('Minimum duration (s)', '継続時間（s）'));
     seconds.value = this.hold ? String(this.hold.unit === 'ms' ? Number(this.hold.value) / 1000 : Number(this.hold.value)) : '';
     seconds.addEventListener('input', () => {
       const value = seconds.value.trim(); const number = Number(value);
@@ -296,13 +294,7 @@ export class ConditionForm {
       this.hold = number > 0 ? { value, unit: 's' } : undefined;
       this.write(false);
     });
-    duration.append(seconds, document.createTextNode(t('seconds', '秒')));
-    const hint = document.createElement('p'); hint.className = 'condition-form-hint';
-    hint.textContent = owner
-      ? t('All Signal rows together must stay true for this long. For example, [Speed] > 50 for 3s. To time just one part, write its for inside parentheses.', 'シグナル行をつないだ条件全体が続く時間です。たとえば [速度] > 50 for 3s。個別の条件に指定する場合は、その条件を括弧で囲んで中に for を書きます。')
-      : t('The whole expression must stay true for this long. For example, [Speed] > 50 for 3s. To time just one part, write its for inside parentheses.', '式全体が続く時間です。たとえば [速度] > 50 for 3s。個別の条件に指定する場合は、その条件を括弧で囲んで中に for を書きます。');
-    seconds.setAttribute('aria-description', hint.textContent);
-    grid.appendChild(hint);
+    duration.append(seconds, document.createTextNode('s'));
     grid.append(...(owner?.after ?? []));
   }
 
