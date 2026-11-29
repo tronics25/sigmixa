@@ -206,7 +206,9 @@ ${FRAME_TIMING_STYLES}
 .range-edge{display:inline-flex;align-items:center;gap:var(--sm-space-2xs);white-space:nowrap}.range-controls{border-left:0;background:transparent;gap:var(--sm-space-sm)}.visualize-card-actions .range-controls{padding:0}.visualize-card-actions .range-controls>strong,.visualize-card-actions .range-controls>.clip-range{display:none}.range-actions,.range-edge>.segmented{gap:var(--sm-space-2xs)}.visualize-card{position:relative}.visualize-card-nodata{display:none;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}.visualize-card.view-no-data .visualize-card-nodata{display:inline}.visualize-card.view-no-data .visualize-card-body,.visualize-card.view-no-data .view-resizer{display:none}.visualize-card.view-no-data{height:auto!important;min-height:0}.visualize-card.view-no-data .visualize-card-header{border-bottom:0}.visualize-card.view-no-data .visualize-card-header input{flex:0 0 auto;width:var(--title-width,120px);max-width:60%}.visualize-card .visualize-card-actions{visibility:hidden}.visualize-card:hover .visualize-card-actions,.visualize-card-actions:has(:focus-visible){visibility:visible}/* Like a notebook cell's toolbar: the actions sit on the card's top edge, outside the legend, and show on hover. */.visualize-card.title-inline{overflow:visible}.visualize-card.title-inline>.visualize-card-body{overflow:hidden;border-radius:var(--sm-radius-card)}.visualize-card.title-inline .visualize-card-header{position:absolute;top:-17px;right:var(--sm-space-lg);z-index:7;padding:0;border:0;background:transparent;flex-wrap:nowrap;pointer-events:none}.visualize-list{padding-top:var(--sm-space-md)}.visualize-card.title-inline .visualize-card-actions{pointer-events:auto;flex-wrap:nowrap;padding:0 var(--sm-space-xs);border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-card);background:var(--vscode-editorWidget-background,var(--vscode-editor-background));box-shadow:0 2px 8px rgba(0,0,0,.28)}.chart-legend .visualize-card-title,.trajectory-legend .visualize-card-title,.frame-timing-legend .visualize-card-title{flex:0 0 auto;width:var(--title-width,120px);max-width:100%;margin:0 var(--sm-space-sm) 0 0;padding:var(--sm-space-2xs) var(--sm-space-xs);text-align:left;font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold);background:transparent;border:0;color:var(--vscode-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.visualize-view>.view-toolbar .icon-text-button,.view-toolbar .visualize-range .icon-text-button{margin:0}.visualize-range{padding:0;flex-wrap:nowrap}.visualize-range .clip-range{flex:0 0 auto}.visualize-range[hidden],.visualize-zoom-all[hidden],.range-zoom-own[hidden],.zoom-in[hidden],.zoom-out[hidden],.zoom-all-in[hidden],.zoom-all-out[hidden]{display:none}.visualize-range .clip-range{white-space:nowrap}.visualize-context-menu{max-height:calc(100vh - 8px);max-width:calc(100vw - 8px);min-width:210px;overflow:auto;border-radius:var(--sm-radius-menu)}.visualize-context-menu button{display:flex;align-items:center;gap:var(--sm-space-md);min-height:28px;padding:var(--sm-space-xs) var(--sm-space-md);font-size:var(--sm-font-small);border:0;border-radius:var(--sm-radius-legacy-3)}.visualize-context-menu button .codicon{flex:0 0 16px;font-size:var(--sm-font-heading)}.visualize-context-menu button:disabled{opacity:.4;background:transparent;cursor:default}.visualize-context-menu button:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px;background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}.visualize-context-menu [role=separator]{height:1px;background:var(--vscode-menu-separatorBackground,var(--vscode-panel-border));margin:var(--sm-space-xs) var(--sm-space-sm)}
 ${ICON_BUTTON_STYLES}
 ${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${COMPONENT_STYLES}${CONDITION_INPUT_STYLES}${CONDITION_FORM_STYLES}${CONDITION_SEARCH_STYLES}.search-box .condition-field>input{border:0;outline:0;background:transparent}.table-condition{display:flex;align-items:center;gap:var(--sm-space-md);padding:var(--sm-space-xs) var(--sm-space-md);border-bottom:1px solid var(--vscode-panel-border)}.table-condition .search-box{flex:1;min-width:200px}.table-condition .search-box button{cursor:default;opacity:1}.condition-form .content-mode button{padding:var(--sm-space-2xs) var(--sm-space-md)}.raw-keyword{width:260px}${FIND_BAR_STYLES}</style>
-<div id="source-breadcrumb" style="display:none"></div><nav class="tabs" aria-label="${t('Log views', 'ログ表示')}"><button class="tab active" data-view="raw-view">${t('Raw Log', 'RAWログ')}</button><button class="tab" data-view="table-view">${t('Table', 'テーブル')}</button><button class="tab" data-view="visualize-view">Visualize</button><span class="spacer"></span><label class="view-scope-control" hidden>${t('View settings', '表示設定')} <select id="view-settings-scope" aria-label="${t('Where view settings are saved', '表示設定の保存先')}"><option value="file">${t('This file', 'ファイル個別')}</option><option value="group">${t('Shared in group', 'グループ共通')}</option></select></label></nav><div id="clip-scope" class="toolbar muted" hidden></div>
+<div id="source-breadcrumb" style="display:none"></div>
+<div id="editor-find-region" class="editor-find-region"><div id="raw-find-host"></div><div id="table-find-host" hidden></div></div>
+<nav class="tabs" aria-label="${t('Log views', 'ログ表示')}"><button class="tab active" data-view="raw-view">${t('Raw Log', 'RAWログ')}</button><button class="tab" data-view="table-view">${t('Table', 'テーブル')}</button><button class="tab" data-view="visualize-view">Visualize</button><span class="spacer"></span><label class="view-scope-control" hidden>${t('View settings', '表示設定')} <select id="view-settings-scope" aria-label="${t('Where view settings are saved', '表示設定の保存先')}"><option value="file">${t('This file', 'ファイル個別')}</option><option value="group">${t('Shared in group', 'グループ共通')}</option></select></label></nav><div id="clip-scope" class="toolbar muted" hidden></div>
 <section id="raw-view" class="view"><div class="toolbar">
   <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Condition or keyword', '条件・キーワード')}" aria-label="${t('Filter RAW Log by a condition or a keyword', '条件またはキーワードでRAWログを絞り込み')}"></div>
   <div id="content-mode" class="content-mode" role="group" aria-label="${t('CONTENT display', 'CONTENT表示')}"><button type="button" data-content-mode="raw">RAW</button><button type="button" data-content-mode="decoded">Decoded</button></div>
@@ -215,7 +217,7 @@ ${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_S
   <button id="raw-find-open" type="button" class="find-open">${t('Find', '検索')}</button>
 </div>
 <div id="active-filters" class="active-filters" hidden aria-live="polite"></div>
-<div id="raw-find-host"><div id="grid" class="grid" data-scrollbar="editor" role="table" aria-rowcount="0" aria-colcount="8" aria-multiselectable="true" tabindex="0"><div id="header" class="header" role="row"></div><div id="sizer" class="sizer"><div id="window" class="window"></div></div><div id="raw-empty" class="raw-empty" hidden><span id="raw-empty-text"></span><button id="raw-empty-clear" type="button">${t('Clear filters', 'フィルターを解除')}</button></div></div></div>
+<div id="grid" class="grid" data-scrollbar="editor" role="table" aria-rowcount="0" aria-colcount="8" aria-multiselectable="true" tabindex="0"><div id="header" class="header" role="row"></div><div id="sizer" class="sizer"><div id="window" class="window"></div></div><div id="raw-empty" class="raw-empty" hidden><span id="raw-empty-text"></span><button id="raw-empty-clear" type="button">${t('Clear filters', 'フィルターを解除')}</button></div></div>
 <details id="bus-events" open hidden><summary>${t('Bus events', 'バスイベント')} (0)</summary><table class="bus-event-table"><thead><tr><th class="table-number">TIME(S)</th><th class="table-number">CH</th><th>EVENT</th><th>CAN ID</th><th>DETAIL</th><th class="table-number">TEC</th><th class="table-number">REC</th><th>BEFORE</th><th>AFTER</th></tr></thead><tbody id="bus-event-list"></tbody></table></details><details id="diagnostics"><summary>${t('Diagnostics', '診断')} (0)</summary><div id="diag-list"></div></details></section>
 <section id="table-view" class="view" hidden></section><section id="visualize-view" class="view" hidden></section><div id="context-menu" class="context-menu" hidden></div>`;
 
@@ -638,12 +640,13 @@ function initializeSignalViews(initial: LogViewState | undefined): void {
   if (tableView || visualizeView) return;
   logViewState = initial ?? {};
   const { rawWidths: _rawWidths, tableWidths: _tableWidths, ...withoutWidths } = logViewState; logViewState = withoutWidths;
-  tableView = new SignalTableView(document.getElementById('table-view')!, logViewState, postViewMessage, saveLogViewState);
+  tableView = new SignalTableView(document.getElementById('table-view')!, document.getElementById('table-find-host')!, logViewState, postViewMessage, saveLogViewState);
   visualizeView = new VisualizeView(document.getElementById('visualize-view')!, logViewState, postViewMessage, saveLogViewState);
   activateView(logViewState.activeTab ?? 'raw-view');
 }
 
 function activateView(id: string): void {
+  findBar.setViewVisible(id === 'raw-view');
   document.querySelectorAll<HTMLElement>('.view').forEach((view) => { view.hidden = view.id !== id; });
   document.querySelectorAll<HTMLElement>('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === id));
   if (id === 'table-view') { visualizeView?.hide(); tableView?.show(); }
@@ -820,7 +823,7 @@ const findBar: FindBar = new FindBar(document.getElementById('raw-find-host')!, 
   closed: () => closeFind(),
   regex: { active: () => findControls.regex, disabled: () => findControls.regexDisabled, toggle: () => findControls.toggleRegex() },
   visible: () => !(document.getElementById('raw-view') as HTMLElement).hidden,
-  form: { element: (): HTMLElement => findForm.element, reposition: () => findForm.reposition() },
+  form: { element: (): HTMLElement => findForm.element, reposition: () => findForm.reposition(), close: () => findForm.close() },
 });
 const findInput = new ConditionInput(findBar.input, () => conditionNames ?? [], () => { /* the bar's own listener searches again */ }, RAW_INPUT_OPTIONS);
 const findForm = new ConditionForm(findInput, () => conditionNames ?? [], () => scheduleFind(), { owner: findControls.owner }); findForm.element.id = 'raw-find-form'; findControls.bind(findForm);
@@ -889,12 +892,12 @@ function takeFindResult(result: Extract<ToWebviewMessage, { type: 'findResult' }
   findBar.setCount({ total: result.total, complete: result.complete, index });
 }
 
-/** The match gone to is the only row selected, scrolled to the middle when it is off screen or under the find bar. */
+/** The match gone to is the only row selected, scrolled to the middle when it is off screen. */
 function goToFindRow(row: number): void {
   findRow = row; selectionRanges = [{ start: row, end: row }]; selectionAnchor = row; focusedIndex = row; updateSelectionStatus();
   const map = scrollMap(); const height = viewportHeight(); const top = map.contentOffset(grid.scrollTop);
-  const covered = Math.max(0, findBar.coverHeight - header.offsetHeight); const rowTop = row * ROW_HEIGHT;
-  if (rowTop < top + covered || rowTop + ROW_HEIGHT > top + height) grid.scrollTop = Math.max(0, Math.round(map.scrollTopFor(Math.max(0, rowTop - (height - ROW_HEIGHT) / 2))));
+  const rowTop = row * ROW_HEIGHT;
+  if (rowTop < top || rowTop + ROW_HEIGHT > top + height) grid.scrollTop = Math.max(0, Math.round(map.scrollTopFor(Math.max(0, rowTop - (height - ROW_HEIGHT) / 2))));
   scheduleDraw();
 }
 

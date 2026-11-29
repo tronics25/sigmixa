@@ -1,4 +1,4 @@
-// The find bar as a user does it: the Find button (and ⌘F / Ctrl+F) opens it over the grid, a condition goes to its
+// The find bar as a user does it: the Find button (and ⌘F / Ctrl+F) opens it at the editor top, a condition goes to its
 // matches without hiding rows, Enter / Shift+Enter move and wrap, Esc closes it; in the RAW Log and in the Table.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,15 +17,19 @@ test('the find bar searches the RAW Log and the Table inside their filters, movi
     await page.locator('[data-view="raw-view"]').first().click(); await harness.settle(400);
     const rows = await page.locator('#result-status').innerText();
     await page.locator('#raw-find-open').click();
-    const bar = page.locator('#raw-view .find-bar');
+    const bar = page.locator('#raw-find-host .find-bar');
     assert.equal(await bar.isVisible(), true);
     assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('find-input')), true, 'the box has the focus');
-    assert.equal(await page.locator('#raw-find-form').isVisible(), true, 'the form opens under the box');
-    // Where VS Code puts its find widget: 4 px below the grid's top edge, 2 × 14 px (the scroll bar) from its right edge.
-    await harness.settle(300);
-    const [barBox, gridBox] = await Promise.all([bar.boundingBox(), page.locator('#grid').boundingBox()]);
-    assert.ok(barBox && gridBox && Math.abs(barBox.y - gridBox.y - 4) < 1 && Math.abs(gridBox.x + gridBox.width - 28 - (barBox.x + barBox.width)) < 1 && barBox.height === 34, JSON.stringify([barBox, gridBox]));
-    const formBox = await page.locator('#raw-find-form').boundingBox(); const boxBox = await bar.locator('.search-box').boundingBox();
+    const rawForm = page.locator('#raw-find-form');
+    await until(() => rawForm.isVisible(), 'the form opens after the bar settles');
+    const [barBox, editorBox, tabsBox] = await Promise.all([
+      bar.boundingBox(), page.locator('#app').boundingBox(), page.locator('#app > .tabs').boundingBox(),
+    ]);
+    assert.ok(barBox && editorBox && tabsBox);
+    assert.ok(Math.abs(barBox.y - editorBox.y - 4) < 1, 'the bar starts at the editor top');
+    assert.ok(Math.abs(editorBox.x + editorBox.width - (barBox.x + barBox.width) - 8) < 1, 'the bar is aligned to the editor right');
+    assert.ok(barBox.y + barBox.height <= tabsBox.y, 'the bar sits above SigMixa’s view tabs');
+    const formBox = await rawForm.boundingBox(); const boxBox = await bar.locator('.search-box').boundingBox();
     assert.ok(formBox && boxBox && Math.abs(formBox.y - (boxBox.y + boxBox.height)) < 1, 'the form opens right under the box');
     await page.keyboard.type(`${SPEED} > 50`);
     const count = bar.locator('.find-count');
@@ -45,27 +49,33 @@ test('the find bar searches the RAW Log and the Table inside their filters, movi
     await bar.locator('.find-next').click();
     await until(async () => (await count.innerText()) === `1 / ${total}`, 'wrapped to the first match');
     // An invalid condition turns the box red, as the filter's does.
-    await page.locator('.find-input').fill(`${SPEED} >`);
+    await bar.locator('.find-input').fill(`${SPEED} >`);
     await until(async () => (await bar.locator('.search-box').getAttribute('class'))!.includes('invalid'), 'the red box');
     assert.equal(await page.locator('#grid .find-match').count(), 0);
-    await page.locator('.find-input').fill(`${SPEED} > 50`); await until(async () => /\d+ \/ \d/.test(await count.innerText()), 'matches again');
+    await bar.locator('.find-input').fill(`${SPEED} > 50`); await until(async () => /\d+ \/ \d/.test(await count.innerText()), 'matches again');
     await closeChoices(); await page.keyboard.press('Escape');
-    assert.equal(await bar.isVisible(), false);
+    await until(() => bar.isHidden(), 'Esc closes the RAW bar');
     assert.equal(await page.locator('#grid .find-match').count(), 0, 'closing clears the marks');
     await page.locator('#grid').click(); await page.keyboard.press('ControlOrMeta+f');
     assert.equal(await bar.isVisible(), true, '⌘F / Ctrl+F opens it again');
-    await page.keyboard.press('Escape');
 
     await page.locator('[data-view="table-view"]').first().click();
+    assert.equal(await bar.isHidden(), true, 'the RAW bar is hidden when Table is active');
     await page.locator('.table-selector .selector-signal', { hasText: 'Vehicle Speed' }).locator('input').check(); await harness.settle(600);
     await page.locator('.table-find-open').click();
-    const tableBar = page.locator('#table-view .find-bar');
+    const tableBar = page.locator('#table-find-host .find-bar');
+    await until(() => page.locator('#table-find-form').isVisible(), 'the Table bar settles');
+    const tableBarBox = await tableBar.boundingBox();
+    assert.ok(tableBarBox);
+    assert.ok(Math.abs(tableBarBox.y - barBox.y) < 1, 'both bars have the same top edge');
+    assert.ok(Math.abs(tableBarBox.x + tableBarBox.width - (barBox.x + barBox.width)) < 1, 'both bars have the same right edge');
     await page.keyboard.type(`${SPEED} > 50`);
     await until(async () => /^1 \/ \d/.test(await tableBar.locator('.find-count').innerText()), 'the first Table match');
     assert.equal(await page.locator('.signal-grid-row.find-current.selected').count(), 1);
     assert.ok(await page.locator('.signal-grid-row.find-current .find-hit').count() > 0, 'its cell is marked');
     assert.equal(await tableBar.locator('.find-regex').isDisabled(), true, 'the Table has no keyword');
     await closeChoices(); await page.keyboard.press('Escape');
-    assert.equal(await tableBar.isVisible(), false);
+    await until(() => tableBar.isHidden(), 'Esc closes the Table bar');
+    assert.equal(await page.locator('#editor-find-region').evaluate((region) => region.getBoundingClientRect().height), 0);
   } finally { await harness.close(); }
 });

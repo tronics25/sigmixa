@@ -68,6 +68,7 @@ export class SignalTableView {
 
   constructor(
     private readonly host: HTMLElement,
+    findHost: HTMLElement,
     initial: LogViewState | undefined,
     private readonly post: (message: ToExtensionMessage) => void,
     private readonly save: (partial: Partial<LogViewState>) => void
@@ -78,17 +79,18 @@ export class SignalTableView {
     onTimeDisplayChange(() => { this.buildHeader(); this.draw(); });
     this.fittedWidths = new Set();
     this.paneWidth = Math.max(180, Math.min(440, initial?.tablePaneWidth ?? 250)); this.paneCollapsed = initial?.tablePaneCollapsed ?? false;
-    host.innerHTML = `<div class="signal-layout"><aside class="signal-pane table-pane"><div class="table-selector"></div></aside><div class="pane-separator table-pane-separator"></div><section class="signal-main"><div class="view-toolbar"><button class="table-pane-toggle">${t('Signals', 'シグナル')}</button><button class="table-clip" disabled>✂ ${t('Create Clip from selection', '選択範囲からクリップ作成')}</button><button class="table-export">${t('Export CSV…', 'CSVへ出力…')}</button><span class="spacer"></span><span class="table-selection-status status selection-status" hidden></span><span class="table-status muted">${t('Select Signals', 'シグナルを選択')}</span><button class="table-analysis-cancel" hidden>${t('Cancel analysis', '解析を中止')}</button></div><div class="table-condition"><div class="search-box table-condition-box"><input class="table-condition-input" type="search" placeholder="${t('Condition', '条件')}" aria-label="${t('Show rows matching a condition, e.g. [Frame].[Signal] > 10', '条件に合う行だけを表示（例 [Frame].[Signal] > 10）')}"></div><span class="condition-error" hidden></span><button class="table-find-open find-open" type="button">${t('Find', '検索')}</button></div><div class="table-find-host"><div class="signal-grid" data-scrollbar="editor" role="table" aria-multiselectable="true" tabindex="0"><div class="signal-grid-header" role="row"></div><div class="signal-grid-sizer"><div class="signal-grid-window"></div></div><div class="table-empty raw-empty" hidden><span></span></div></div></div></section></div><div class="context-menu table-context-menu" hidden></div>`;
+    host.innerHTML = `<div class="signal-layout"><aside class="signal-pane table-pane"><div class="table-selector"></div></aside><div class="pane-separator table-pane-separator"></div><section class="signal-main"><div class="view-toolbar"><button class="table-pane-toggle">${t('Signals', 'シグナル')}</button><button class="table-clip" disabled>✂ ${t('Create Clip from selection', '選択範囲からクリップ作成')}</button><button class="table-export">${t('Export CSV…', 'CSVへ出力…')}</button><span class="spacer"></span><span class="table-selection-status status selection-status" hidden></span><span class="table-status muted">${t('Select Signals', 'シグナルを選択')}</span><button class="table-analysis-cancel" hidden>${t('Cancel analysis', '解析を中止')}</button></div><div class="table-condition"><div class="search-box table-condition-box"><input class="table-condition-input" type="search" placeholder="${t('Condition', '条件')}" aria-label="${t('Show rows matching a condition, e.g. [Frame].[Signal] > 10', '条件に合う行だけを表示（例 [Frame].[Signal] > 10）')}"></div><span class="condition-error" hidden></span><button class="table-find-open find-open" type="button">${t('Find', '検索')}</button></div><div class="signal-grid" data-scrollbar="editor" role="table" aria-multiselectable="true" tabindex="0"><div class="signal-grid-header" role="row"></div><div class="signal-grid-sizer"><div class="signal-grid-window"></div></div><div class="table-empty raw-empty" hidden><span></span></div></div></section></div><div class="context-menu table-context-menu" hidden></div>`;
     this.grid = host.querySelector('.signal-grid')!; this.header = host.querySelector('.signal-grid-header')!; this.sizer = host.querySelector('.signal-grid-sizer')!; this.rowWindow = host.querySelector('.signal-grid-window')!;
     this.conditionInput = new ConditionInput(host.querySelector<HTMLInputElement>('.table-condition-input')!, () => this.conditionNames ?? [], () => this.conditionChanged(), { frameFields: 'direction', signalPresence: true });
     this.conditionForm = new ConditionForm(this.conditionInput, () => this.conditionNames ?? [], () => this.conditionChanged());
     // The find bar: the same condition box and form as the filter's, searching in the rows it shows.
-    this.findBar = new FindBar(host.querySelector('.table-find-host')!, {
+    this.findBar = new FindBar(findHost, {
       placeholder: t('Condition', '条件'), changed: () => this.scheduleFind(), go: (direction) => this.goFind(direction), closed: () => this.closeFind(), visible: () => this.visible,
-      form: { element: (): HTMLElement => this.findForm.element, reposition: () => this.findForm.reposition() },
+      form: { element: (): HTMLElement => this.findForm.element, reposition: () => this.findForm.reposition(), close: () => this.findForm.close() },
     });
     this.findInput = new ConditionInput(this.findBar.input, () => this.conditionNames ?? [], () => { /* the bar's own listener searches again */ }, { frameFields: 'direction', signalPresence: true });
     this.findForm = new ConditionForm(this.findInput, () => this.conditionNames ?? [], () => this.scheduleFind());
+    this.findForm.element.id = 'table-find-form';
     labeledIconButton(host.querySelector<HTMLButtonElement>('.table-find-open')!, 'search', t('Find', '検索')).addEventListener('click', () => this.openFind());
     this.exportButton = host.querySelector('.table-export')!; this.status = host.querySelector('.table-status')!; this.selectionStatus = host.querySelector('.table-selection-status')!; this.empty = host.querySelector('.table-empty')!; this.pane = host.querySelector('.table-pane')!; this.separator = host.querySelector('.table-pane-separator')!; this.contextMenu = host.querySelector('.table-context-menu')!; this.analysisCancel = host.querySelector('.table-analysis-cancel')!;
     this.selector = new SignalSelector({ host: host.querySelector('.table-selector')!, selected: this.selected, grouping: initial?.tableSignalGrouping, onGroupingChange: () => this.persist(), onSelectionChange: () => this.selectionChanged(), onHighlightChange: (id) => this.highlightColumn(id) });
@@ -114,8 +116,8 @@ export class SignalTableView {
     this.updateActions();
   }
 
-  show(): void { this.visible = true; if (!this.conditionNames) this.post({ type: 'conditionNamesRequest' }); if (!this.catalogRequested) { this.catalogRequested = true; this.latestCatalogRequest = ++this.counter; this.post({ type: 'signalCatalogRequest', requestId: this.latestCatalogRequest, view: 'table' }); } this.applyPane(); this.draw(); }
-  hide(): void { this.visible = false; this.contextMenu.hidden = true; closeActionMenu(); }
+  show(): void { this.visible = true; this.findBar.setViewVisible(true); if (!this.conditionNames) this.post({ type: 'conditionNamesRequest' }); if (!this.catalogRequested) { this.catalogRequested = true; this.latestCatalogRequest = ++this.counter; this.post({ type: 'signalCatalogRequest', requestId: this.latestCatalogRequest, view: 'table' }); } this.applyPane(); this.draw(); }
+  hide(): void { this.visible = false; this.findBar.setViewVisible(false); this.contextMenu.hidden = true; closeActionMenu(); }
 
   private readonly conditionInput: ConditionInput;
   private readonly conditionForm: ConditionForm;
@@ -244,12 +246,12 @@ export class SignalTableView {
     this.findBar.setCount({ total: result.total, complete: result.complete, index });
   }
 
-  /** The match gone to is the only row selected, scrolled to the middle when it is off screen or under the find bar. */
+  /** The match gone to is the only row selected, scrolled to the middle when it is off screen. */
   private goToFindRow(row: number): void {
     this.findRow = row; this.selectionRanges = [{ start: row, end: row }]; this.selectionAnchor = row; this.focusedIndex = row;
     const map = this.scrollMap(); const height = this.viewportHeight(); const top = map.contentOffset(this.grid.scrollTop);
-    const covered = Math.max(0, this.findBar.coverHeight - this.header.offsetHeight); const rowTop = row * ROW_HEIGHT;
-    if (rowTop < top + covered || rowTop + ROW_HEIGHT > top + height) this.grid.scrollTop = Math.max(0, Math.round(map.scrollTopFor(Math.max(0, rowTop - (height - ROW_HEIGHT) / 2))));
+    const rowTop = row * ROW_HEIGHT;
+    if (rowTop < top || rowTop + ROW_HEIGHT > top + height) this.grid.scrollTop = Math.max(0, Math.round(map.scrollTopFor(Math.max(0, rowTop - (height - ROW_HEIGHT) / 2))));
     this.draw();
   }
 

@@ -2,18 +2,15 @@ import { iconButton } from './iconButton';
 import { t } from './i18n';
 import { findCountText, findKeyAction, type FindCount } from './findBarState';
 
-/**
- * Styles of the find bar and of what it finds; added once per page. Placed as VS Code's editor find widget is (its
- * top-right overlay widget and findWidget.css): over the grid's top-right corner, 4 px below its top edge and twice the
- * vertical scroll bar's width (2 × 14 px) from its right edge, fixed while the rows scroll, 34 px high with its corners
- * rounded, the widget border and shadow, sliding down from above the edge when it opens (200 ms).
- */
-export const FIND_BAR_STYLES = `.find-host{position:relative;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden}.find-host>.grid,.find-host>.signal-grid{flex:1}
-.find-bar{position:absolute;top:0;right:28px;z-index:35;display:flex;align-items:center;gap:var(--sm-space-2xs);box-sizing:border-box;height:34px;margin-top:4px;max-width:calc(100% - 36px);padding:0 4px 0 9px;border:1px solid var(--vscode-widget-border,var(--vscode-editorWidget-border,transparent));border-radius:var(--vscode-cornerRadius-large,var(--sm-radius-menu));background:var(--vscode-editorWidget-background,var(--vscode-editor-background));color:var(--vscode-editorWidget-foreground,var(--vscode-foreground));box-shadow:var(--vscode-shadow-lg,0 0 8px 2px var(--vscode-widget-shadow,#0000005c));transform:translateY(calc(-100% - 10px));visibility:hidden;transition:transform 200ms linear,visibility 0s linear 200ms}
+/** The editor-level search area is shared by the RAW Log and Table. */
+export const FIND_BAR_STYLES = `.editor-find-region{position:relative;flex:0 0 auto;height:0;overflow:hidden;z-index:35}
+.editor-find-region:has(>.find-host:not([hidden])>.find-bar.visible){height:42px}
+.find-bar{position:absolute;top:0;right:8px;display:flex;align-items:center;gap:var(--sm-space-2xs);box-sizing:border-box;height:34px;margin-top:4px;max-width:calc(100% - 16px);padding:0 4px 0 9px;border:1px solid var(--vscode-widget-border,var(--vscode-editorWidget-border,transparent));border-radius:var(--vscode-cornerRadius-large,var(--sm-radius-menu));background:var(--vscode-editorWidget-background,var(--vscode-editor-background));color:var(--vscode-editorWidget-foreground,var(--vscode-foreground));box-shadow:var(--vscode-shadow-lg,0 0 8px 2px var(--vscode-widget-shadow,#0000005c));transform:translateY(calc(-100% - 10px));visibility:hidden;transition:transform 200ms linear,visibility 0s linear 200ms}
 .find-bar.visible{transform:translateY(0);visibility:visible;transition:transform 200ms linear}@media (prefers-reduced-motion:reduce){.find-bar,.find-bar.visible{transition:none}}
 .find-bar-label{flex:none;margin-right:var(--sm-space-xs);font-size:var(--sm-font-small);color:var(--vscode-descriptionForeground);white-space:nowrap}
 .find-bar .search-box{flex:0 1 220px;width:220px;min-width:100px;min-height:0;height:24px}.find-bar .search-box .condition-field>input{border:0;outline:0;background:transparent}
 .find-count{flex:none;min-width:64px;padding:0 var(--sm-space-xs);text-align:center;font-size:var(--sm-font-small);white-space:nowrap;color:var(--vscode-descriptionForeground)}
+@media (max-width:400px){.find-bar-label{display:none}.find-bar .search-box{min-width:0}.find-count{min-width:46px}}
 .find-bar button.icon-button{flex:none}.find-bar .find-regex.active{color:var(--vscode-inputOption-activeForeground);background:var(--vscode-inputOption-activeBackground);outline:1px solid var(--vscode-inputOption-activeBorder,transparent);outline-offset:-1px}
 .find-hit{background:var(--vscode-editor-findMatchHighlightBackground,#ea5c0055);border-radius:2px}.find-current .find-hit{background:var(--vscode-editor-findMatchBackground,#9e6a03);outline:1px solid var(--vscode-editor-findMatchBorder,transparent);outline-offset:-1px}
 mark.find-hit{color:inherit}.tag.find-hit{color:var(--vscode-editor-foreground,var(--vscode-foreground))}`;
@@ -32,11 +29,11 @@ export interface FindBarOptions {
   /** The view the bar is on is shown (F3 and ⌘G work there only). */
   readonly visible: () => boolean;
   /** The form under the box, kept out of sight while the bar slides into place and then put under the box. */
-  readonly form?: { element(): HTMLElement; reposition(): void };
+  readonly form?: { element(): HTMLElement; reposition(): void; close(): void };
 }
 
 /**
- * The find bar of a grid: label, a condition box (made a ConditionInput by the view), `.*`, "n / total", ↑, ↓ and ×. It
+ * The find bar of a log view: label, a condition box (made a ConditionInput by the view), `.*`, "n / total", ↑, ↓ and ×. It
  * searches without hiding rows: the view goes to each match and marks them.
  */
 export class FindBar {
@@ -46,9 +43,10 @@ export class FindBar {
   private readonly count: HTMLElement;
   private readonly regexButton: HTMLButtonElement;
 
-  /** `host`: the element around the grid (made `.find-host`); the bar lies over the grid's top edge. */
-  constructor(host: HTMLElement, private readonly options: FindBarOptions) {
+  /** `host`: the view's mount point in the shared search area at the top of the editor. */
+  constructor(private readonly host: HTMLElement, private readonly options: FindBarOptions) {
     host.classList.add('find-host');
+    host.hidden = !options.visible();
     const element = this.element = document.createElement('div'); element.className = 'find-bar'; element.setAttribute('aria-hidden', 'true');
     element.setAttribute('role', 'search'); element.setAttribute('aria-label', t('Find', '検索'));
     const label = document.createElement('span'); label.className = 'find-bar-label'; label.textContent = options.label ?? t('Find', '検索');
@@ -89,8 +87,11 @@ export class FindBar {
 
   get isOpen(): boolean { return this.element.classList.contains('visible'); }
   get text(): string { return this.input.value.trim(); }
-  /** How far down from the grid's top edge the bar covers the rows, in px (0 while closed). */
-  get coverHeight(): number { return this.isOpen ? this.element.offsetTop + this.element.offsetHeight : 0; }
+  /** Show only the active view's bar, preserving its open state and search text. */
+  setViewVisible(visible: boolean): void {
+    if (!visible && !this.host.hidden) this.options.form?.close();
+    this.host.hidden = !visible;
+  }
 
   /** Opens the bar (or keeps it open) with its box focused and its text selected, as ⌘F does. */
   open(): void {
@@ -109,6 +110,7 @@ export class FindBar {
     const hadFocus = this.element.contains(document.activeElement);
     this.element.classList.remove('visible'); this.element.setAttribute('aria-hidden', 'true'); this.setCount(undefined);
     if (hadFocus) this.input.blur();
+    this.options.form?.close();
     this.options.closed();
   }
 
