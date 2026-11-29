@@ -44,12 +44,13 @@ export function timeMode(): TimeDisplayMode { return effectiveTimeMode(chosen, r
 
 /** The number shown for a timestamp in the current mode (clock seconds for `datetime`). */
 export function shownSeconds(timestamp: number): number { return displaySeconds(timestamp, timeMode(), reference); }
-/** The timestamp of a number typed in the current mode; date-time mode takes seconds from the start. */
-export function timestampFromShownSeconds(value: number): number { const mode = timeMode(); return timestampFromDisplay(value, mode === 'datetime' ? 'relative' : mode, reference); }
-/** The number typed for a timestamp in the current mode: the inverse of `timestampFromShownSeconds`. */
-export function typedSecondsOf(timestamp: number): number { const mode = timeMode(); return displaySeconds(timestamp, mode === 'datetime' ? 'relative' : mode, reference); }
-/** What typed seconds mean: seconds from the start, or Unix seconds. */
-export function typedSecondsLabel(): string { return timeMode() === 'unix' ? t('Unix seconds', 'Unix秒') : reference ? t('Seconds from the measurement start', '計測開始からの秒') : t('Seconds', '秒'); }
+/**
+ * The timestamp of seconds written in a condition box (`time >= 10`): seconds from the measurement start, whatever format
+ * times are shown in, so switching the format never changes what a written condition means.
+ */
+export function timestampFromBoxSeconds(value: number): number { return timestampFromDisplay(value, 'relative', reference); }
+/** What seconds in a condition box mean: seconds from the start (or the log's seconds when it has no start). */
+export function boxSecondsLabel(): string { return reference ? t('Seconds from the measurement start', '計測開始からの秒') : t('Seconds', '秒'); }
 
 /** Table cells: `14:09:43.491113`, or seconds with six decimals. */
 export function timeCellText(timestamp: number): string {

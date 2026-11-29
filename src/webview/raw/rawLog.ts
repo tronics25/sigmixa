@@ -27,8 +27,7 @@ import { bindDecodedInspection, hideDecodedInspection } from './decodedInspectio
 import { addSelectionRange, removeSelectionIndex, selectionContains, selectionCount, type SelectionRange } from './selectionRanges';
 import { bindFindShortcut } from '../shared/findShortcut';
 import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
-import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeMode, timeRangeLabel, timeReference, timestampFromShownSeconds, typedSecondsLabel, typedSecondsOf, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
-import { timestampFromDisplay } from '../../core/time/timeFormat';
+import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeRangeLabel, timeReference, timestampFromBoxSeconds, boxSecondsLabel, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
 import { rawTimeBoundText } from './rawTimeBounds';
 import { plainKeyword, rawBoxFilter, rawBoxParts, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
 
@@ -498,7 +497,7 @@ function updateFilter(): void {
   filterTimer = window.setTimeout(() => {
     const searchInput = document.getElementById('search') as HTMLInputElement; const text = searchInput.value.trim();
     // The box's text is all the filter: made from it alone each time, so nothing of an earlier text is left (the form only shows it).
-    const box = rawBoxFilter(text, timestampFromShownSeconds);
+    const box = rawBoxFilter(text, timestampFromBoxSeconds);
     const { condition, keyword = '', direction, channel, timeStart, timeEnd } = box; const regex = Boolean(box.regex); const decodedText = box.decoded ?? '';
     // `time > 10` and `time < 10` leave out the row at exactly 10 s; the form's fields (>=, <=) keep it.
     const startExclusive = Boolean(box.timeStartExclusive); const endExclusive = Boolean(box.timeEndExclusive);
@@ -799,7 +798,7 @@ function rawProblem(text: string): ReturnType<typeof conditionProblem> {
 }
 const RAW_FIELDS = [
   { label: 'dir', detail: t('direction · Tx, Rx', '方向 · Tx, Rx'), insert: 'dir' }, { label: 'ch', detail: t('channel', 'チャネル'), insert: 'ch' },
-  { label: 'time', detail: t('time (s)', '時刻 (s)'), insert: 'time' }, { label: 'id', detail: 'CAN ID', insert: 'id' },
+  { label: 'time', detail: t('time · seconds from the start', '時刻 · 開始からの秒'), insert: 'time' }, { label: 'id', detail: 'CAN ID', insert: 'id' },
 ];
 const conditionInput = new ConditionInput(document.getElementById('search') as HTMLInputElement, () => conditionNames ?? [], () => { /* the search input's own listener updates the filter */ }, {
   problemOf: rawProblem,
@@ -854,21 +853,15 @@ document.addEventListener('keydown', (event) => {
 });
 document.querySelectorAll<HTMLElement>('.tab').forEach((tab) => tab.addEventListener('click', () => activateView(tab.dataset.view ?? 'raw-view')));
 
-/** Typed filter seconds are explained on the inputs: seconds from the start, or (without a start) the log's seconds. */
-function syncTimeFilterTitles(): void { for (const id of ['time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement).title = typedSecondsLabel(); }
-// The time filter keeps the same moments: its typed numbers (also ones not yet applied) are rewritten in the new base.
-let typedBase = { mode: timeMode(), reference: timeReference() };
+/** The time fields hold the box's seconds: from the measurement start, or (without a start) the log's seconds. */
+function syncTimeFilterTitles(): void { for (const id of ['time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement).title = boxSecondsLabel(); }
+// The box's times are seconds from the start in every format, so switching the format leaves the box as it is (C190);
+// a start learned later moves the timestamps those seconds stand for.
+let filterReference = JSON.stringify(timeReference());
 onTimeDisplayChange(() => {
   syncTimeFilterTitles(); buildHeader(); scheduleDraw(); renderClipScope();
-  const previous = typedBase; typedBase = { mode: timeMode(), reference: timeReference() };
-  let rewritten = false;
-  for (const id of ['time-start', 'time-end']) {
-    const input = document.getElementById(id) as HTMLInputElement; const typed = input.value ? Number(input.value) : Number.NaN;
-    if (!Number.isFinite(typed)) continue;
-    const timestamp = timestampFromDisplay(typed, previous.mode === 'datetime' ? 'relative' : previous.mode, previous.reference);
-    input.value = String(Number(typedSecondsOf(timestamp).toFixed(6))); rewritten = true;
-  }
-  if (rewritten) rawForm.write(false);
+  const reference = JSON.stringify(timeReference()); if (reference === filterReference) return;
+  filterReference = reference; if ((document.getElementById('search') as HTMLInputElement).value.trim()) updateFilter();
 });
 
 updateContentModeButtons(); buildHeader(); draw(); bindFindShortcut(); vscode.postMessage({ type: 'ready' });

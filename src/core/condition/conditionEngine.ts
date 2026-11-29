@@ -69,7 +69,11 @@ export class ConditionRunner {
   /** When the condition became true: the start of a `for` that holds, else the last evaluated time. */
   since = Number.NaN;
 
-  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined) {
+  /** `timeOrigin`: the timestamp at which `time` reads 0 (the measurement start), so `time` is seconds from the start. */
+  private readonly timeOrigin: number;
+
+  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: { readonly timeOrigin?: number } = {}) {
+    this.timeOrigin = Number.isFinite(options.timeOrigin) ? options.timeOrigin! : 0;
     for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found)); }
   }
 
@@ -136,7 +140,7 @@ export class ConditionRunner {
         return { number: held.value, text: held.label };
       }
       case 'field':
-        if (operand.field === 'time') return { number: frame ? frame.timestamp : this.lastTime };
+        if (operand.field === 'time') return { number: (frame ? frame.timestamp : this.lastTime) - this.timeOrigin };
         if (!frame) return undefined;
         return operand.field === 'id' ? { number: frame.canId } : operand.field === 'ch' ? { number: frame.channel } : operand.field === 'dlc' ? { number: frame.dlcCode } : { text: frame.direction };
       case 'data': return frame && operand.index < frame.data.length ? { number: frame.data[operand.index] } : undefined;

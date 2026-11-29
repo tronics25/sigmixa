@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rawBoxFilter, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange } from '../src/webview/raw/rawFormParts';
+import { setTimeDisplayMode, setTimeReference, timestampFromBoxSeconds } from '../src/webview/shared/timeDisplay';
+import type { TimeDisplayMode, TimeReference } from '../src/core/time/timeFormat';
 import { parseCondition } from '../src/core/condition/conditionExpression';
 import { ConditionRunner, type ConditionFrame } from '../src/core/condition/conditionEngine';
 
@@ -62,3 +64,13 @@ test('C189: the box is the only source of the RAW filter: an expression replaced
   assert.deepEqual(rawBoxFilter('dir == Rx and time > 10 and time >= 12 and /Lo+ck/', seconds), { condition: 'dir == Rx', timeStart: 12, keyword: 'Lo+ck', regex: true });
 });
 
+test('C190: time in the RAW box is seconds from the measurement start, whatever format the table shows times in', () => {
+  const at = (reference: TimeReference, mode: TimeDisplayMode) => { setTimeReference(reference); setTimeDisplayMode(mode); return rawBoxFilter('time > 10 and time <= 20', timestampFromBoxSeconds); };
+  try {
+    // An ASC log: timestamps are seconds from the start. A BLF log: clock seconds, the measurement started at `start`.
+    for (const [reference, start] of [[{ start: 1_700_000_000, offset: 1_700_000_000, utcOffsetMinutes: 540 }, 0], [{ start: 1_700_000_000, offset: 0, utcOffsetMinutes: 540 }, 1_700_000_000]] as const) {
+      const expected = { condition: '', timeStart: start + 10, timeStartExclusive: true, timeEnd: start + 20 };
+      for (const mode of ['relative', 'datetime', 'unix'] as const) assert.deepEqual(at(reference, mode), expected, `${JSON.stringify(reference)} shown as ${mode}`);
+    }
+  } finally { setTimeReference(undefined); setTimeDisplayMode(undefined); }
+});

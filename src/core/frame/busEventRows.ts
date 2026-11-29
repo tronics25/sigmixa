@@ -32,24 +32,24 @@ function appliesToEvents(node: ConditionNode, ids: ReadonlyMap<SignalOperand, st
 }
 
 const NO_NAMES: readonly ConditionSignalName[] = [];
-let eventCondition: { readonly text: string; readonly names: readonly ConditionSignalName[]; readonly test?: (event: BusEvent) => boolean } | undefined;
+let eventCondition: { readonly text: string; readonly names: readonly ConditionSignalName[]; readonly timeOrigin: number; readonly test?: (event: BusEvent) => boolean } | undefined;
 /**
  * How a condition decides bus events: by their time, channel and direction. A condition that reads anything of frames
  * only (a CAN ID, a byte, a Signal, including one named Rx or Tx), lasts (`for`) or is invalid lists no event. Signals
  * are resolved against `names` as on frames, so a name means the same on both.
  */
-function eventConditionOf(text: string, names: readonly ConditionSignalName[]): ((event: BusEvent) => boolean) | undefined {
-  if (eventCondition?.text === text && eventCondition.names === names) return eventCondition.test;
+function eventConditionOf(text: string, names: readonly ConditionSignalName[], timeOrigin: number): ((event: BusEvent) => boolean) | undefined {
+  if (eventCondition?.text === text && eventCondition.names === names && eventCondition.timeOrigin === timeOrigin) return eventCondition.test;
   const node = parseCondition(text).node;
   const resolved = node ? resolveConditionSignals(node, names) : undefined;
   let test: ((event: BusEvent) => boolean) | undefined;
   if (node && resolved && 'ids' in resolved && appliesToEvents(node, resolved.ids)) {
     test = (event) => {
       const frame = { canId: Number.NaN, channel: event.channel, direction: event.direction, dlcCode: Number.NaN, data: new Uint8Array(0), timestamp: event.timestamp } as unknown as ConditionFrame;
-      return new ConditionRunner(node, new Map(), () => undefined).evaluate(event.timestamp, frame);
+      return new ConditionRunner(node, new Map(), () => undefined, { timeOrigin }).evaluate(event.timestamp, frame);
     };
   }
-  eventCondition = { text, names, test };
+  eventCondition = { text, names, timeOrigin, test };
   return test;
 }
 
@@ -57,13 +57,14 @@ function eventConditionOf(text: string, names: readonly ConditionSignalName[]): 
  * Whether a bus event is listed under the RAW log's filter: it has the channel, time and direction asked for (an event
  * without a direction is left out when one is chosen), the CAN ID asked for, the keyword, and a condition it can be
  * decided by (see `eventConditionOf`; `names`: the log's Signals, as the frames' condition is resolved with); asking for
- * frames with or without decoded results, or for E2E errors, leaves events out.
+ * frames with or without decoded results, or for E2E errors, leaves events out. `timeOrigin`: the measurement start, where
+ * a condition's `time` reads 0.
  */
-export function busEventMatches(event: BusEvent, filter: BusEventFilter | undefined, names: readonly ConditionSignalName[] = NO_NAMES): boolean {
+export function busEventMatches(event: BusEvent, filter: BusEventFilter | undefined, names: readonly ConditionSignalName[] = NO_NAMES, timeOrigin = 0): boolean {
   if (!filter) return true;
   if (filter.decoded !== undefined || filter.e2eFailures) return false;
   const condition = filter.condition?.trim();
-  if (condition) { const test = eventConditionOf(condition, names); if (!test?.(event)) return false; }
+  if (condition) { const test = eventConditionOf(condition, names, timeOrigin); if (!test?.(event)) return false; }
   if (filter.channel !== undefined && event.channel !== filter.channel) return false;
   if (filter.direction && event.direction !== filter.direction) return false;
   if (!withinTimeFilter(event.timestamp, filter)) return false;

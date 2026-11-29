@@ -57,3 +57,23 @@ test('the RAW Log keeps the rows a condition matches, reading other frames\' Sig
     assert.deepEqual(doc.conditionNames().filter((name) => !name.alias).map((name) => `${name.frame}.${name.name}`).sort(), ['Brake.Pressed', 'Engine.Speed']);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('time in the RAW Log\'s condition is seconds from the measurement start, as the time bounds of its form are', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-time-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+  const file = path.join(root, 'run.asc');
+  const lines = ['base hex timestamps absolute'];
+  for (let index = 0; index < 100; index++) lines.push(`${(5 + index / 10).toFixed(6)} 1 100 Rx d 1 00`);
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    // As a BLF log has it: timestamps in clock seconds (offset 0), the measurement started at timestamp 5.
+    (doc as unknown as { reference: unknown }).reference = { start: 5, offset: 0 };
+    const total = (filter: object) => doc.query({ offset: 0, limit: 1000, filter }, emptyProject(), 1).total;
+    // `time >= 2` alone: the screen sends the bound as a timestamp, 2 s from the start = 7.
+    const alone = total({ timeStart: 7 }); assert.equal(alone, 80);
+    assert.equal(total({ condition: 'time >= 2 or id == 0x7FF' }), alone, 'with `or` the condition reads time as the bound does');
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
