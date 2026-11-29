@@ -1253,7 +1253,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   async findConditionIntervals(search: { readonly start: string; readonly end?: string; readonly within?: number; readonly margin: number }, stopped: () => boolean): Promise<IntervalResult | undefined> {
     const start = this.conditionRunner(search.start); const end = search.end?.trim() ? this.conditionRunner(search.end) : undefined;
     if (!start || (search.end?.trim() && !end)) return undefined;
-    const bounds = this.store.timeRange;
+    // The whole log: its frames and its measured values (an MF4 log may have values after its last frame).
+    const bounds = this.wholeRange();
     const within = search.within !== undefined && Number.isFinite(search.within) && search.within >= 0 ? search.within : undefined;
     const margin = Number.isFinite(search.margin) && search.margin > 0 ? search.margin : 0;
     // Samples reordered or replaced while searching would be read at the wrong places: the search stops (and is asked again).

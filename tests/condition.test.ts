@@ -95,6 +95,15 @@ test('"for" is met when its time runs out, also between sparse samples', () => {
   assert.equal(finishScan(findIntervals({ start: runner('[Speed] > 100', unix), end: runner('[Speed] > 100 for 3s', unix), margin: 0, limit: 10 })).intervals.length, 1);
 });
 
+test('a "for" that would be met only after the log ends finds nothing', () => {
+  // A 0–1 s log: Speed holds over 100 for its whole length, never for 5 s.
+  const data = { speed: series([[0, 150], [0.5, 150], [1, 150]]) };
+  const within = (start: string, end?: string) => finishScan(findIntervals({ start: runner(start, data), end: end ? runner(end, data) : undefined, margin: 0, bounds: { start: 0, end: 1 }, limit: 10 })).intervals;
+  assert.deepEqual(within('[Speed] > 100 for 5s'), [], 'a start condition');
+  assert.deepEqual(within('[Speed] > 100', '[Speed] > 100 for 5s'), [], 'an end condition');
+  assert.deepEqual(within('[Speed] > 100 for 1s'), [{ start: 0, end: 1 }], 'met at the last moment of the log');
+});
+
 test('with "within", an end pairs with the earliest start still inside it', () => {
   const data = { speed: series([[0, 150], [1, 50], [1.5, 150], [2, 50]]), accel: series([[0, 10], [3, 0]]) };
   assert.deepEqual(search('[Speed] > 100', '[Pedal].[Accel] == 0', data, { within: 2 }).intervals, [{ start: 1.5, end: 3 }]);

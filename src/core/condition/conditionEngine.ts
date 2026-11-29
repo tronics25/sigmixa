@@ -186,7 +186,7 @@ export interface IntervalSearch {
   readonly margin: number;
   /** Only intervals starting inside it are found (an opened Clip's range); margins stay inside it too. */
   readonly range?: { readonly start: number; readonly end: number };
-  /** Where margins stop (the log's first and last time). */
+  /** The log's first and last time (its frames and measured values): margins stop there, and nothing after it is found. */
   readonly bounds?: { readonly start: number; readonly end: number };
   readonly limit: number;
 }
@@ -213,7 +213,8 @@ export function* findIntervals(search: IntervalSearch): Generator<void, Interval
   let steps = 0;
   for (;;) {
     const time = Math.min(start.nextTime(), end?.nextTime() ?? Infinity);
-    if (!Number.isFinite(time) || (range && time > range.end)) break;
+    // Nothing after the end of the range or of the log is looked at: a `for` met only then never holds.
+    if (!Number.isFinite(time) || time > upper) break;
     const inRange = !range || time >= range.start;
     const endNow = end ? end.evaluate(time) : false;
     const startNow = start.evaluate(time);

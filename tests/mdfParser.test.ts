@@ -403,6 +403,34 @@ test('measured signals of an MF4 log are in its Signal catalog, grouped by chann
   } finally { doc.dispose(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test('Visualize\'s condition search covers measured values after the last CAN frame of an MF4 log', async () => {
+  // CAN frames from 0 to 1 s; a measured Speed from 0 to 5 s, positive from 2 s on.
+  const mdf = new Mdf();
+  const header = hd(mdf, 0n);
+  const canGroup = dg(mdf, 0, sortedCanGroup(mdf), mdf.add('##DT', [], Buffer.concat([0, 0.5, 1].map((seconds, i) => sortedRecord(seconds, 0x100, i)))));
+  const measuredList = chain([
+    (next) => cn(mdf, 't', { type: 2, sync: 1, dataType: 4, bits: 64, next }),
+    (next) => cn(mdf, 'Speed', { dataType: 4, byteOffset: 8, bits: 32, next }),
+  ]);
+  const records = Buffer.alloc(12 * 6);
+  [0, 0, 2, 3, 4, 5].forEach((speed, i) => { records.writeDoubleLE(i, 12 * i); records.writeFloatLE(speed, 12 * i + 8); });
+  const measuredGroup = dg(mdf, 0, cg(mdf, 0, 12, measuredList, 'Ref', 0), mdf.add('##DT', [], records));
+  mdf.link(header, 0, canGroup); mdf.link(canGroup, 0, measuredGroup);
+  const root = mkdtempSync(path.join(tmpdir(), 'sigmixa-mdf-condition-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+  const file = path.join(root, 'mixed.mf4'); writeFileSync(file, mdf.build());
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    const summary = await doc.whenReady(); assert.equal(summary.framesParsed, 3);
+    const found = async (start: string, end?: string, margin = 0) => (await doc.findConditionIntervals({ start, end, margin }, () => false))?.intervals;
+    assert.deepEqual(await found('[Ref].[Speed] > 0'), [{ start: 2, end: 5 }], 'to the end of the measured values, not cut at the last frame');
+    assert.deepEqual(await found('[Ref].[Speed] > 0', '[Ref].[Speed] >= 4'), [{ start: 2, end: 4 }]);
+    assert.deepEqual(await found('[Ref].[Speed] > 0', undefined, 1), [{ start: 1, end: 5 }], 'margins stop at the end of the log');
+    assert.deepEqual(await found('[Ref].[Speed] > 0 for 10s'), [], 'met only after the log ends');
+  } finally { doc.dispose(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test('structure members and array elements are Signals of their own; a group may take its time from another (MDF 4.2)', async () => {
   const mdf = new Mdf();
   const header = hd(mdf, 0n);
