@@ -13,6 +13,8 @@ export interface FrameFilter {
   readonly timeStart?: number;
   readonly timeEnd?: number;
   readonly decoded?: boolean;
+  /** Only frames that failed their E2E check. */
+  readonly e2eFailures?: boolean;
   /** The RAW log lists bus events only (see busEventRows); the frame store is never asked with it. */
   readonly busEvents?: boolean;
   /** A condition (see conditionExpression.ts); rows are matched through `FrameQueryContext.condition`. */
@@ -23,6 +25,7 @@ export interface FrameQueryContext {
   readonly cacheKey: string;
   readonly additionalSearchText?: (frame: CanFrame) => string;
   readonly isDecoded?: (frame: CanFrame) => boolean;
+  readonly isE2EFailure?: (frame: CanFrame) => boolean;
   /** The rows `FrameFilter.condition` matches; absent (or an invalid condition): none. `candidates`: the only rows it can match, ascending. */
   readonly condition?: { matches(ordinal: number): boolean; readonly candidates?: ArrayLike<number> };
 }
@@ -112,6 +115,7 @@ function matches(frame: CanFrame, ordinal: number, filter: FrameFilter | undefin
   if (filter.timeStart !== undefined && frame.timestamp < filter.timeStart) return false;
   if (filter.timeEnd !== undefined && frame.timestamp > filter.timeEnd) return false;
   if (filter.decoded !== undefined && (context?.isDecoded?.(frame) ?? false) !== filter.decoded) return false;
+  if (filter.e2eFailures && !(context?.isE2EFailure?.(frame) ?? false)) return false;
   const search = filter.search?.trim().toLowerCase();
   if (search) {
     // The payload is searched unless only decoded text is searched and the frame has some.
@@ -390,7 +394,7 @@ export class ChunkedFrameStore implements FrameStore {
   query(query: FramePageQuery, context?: FrameQueryContext, options?: { readonly wait?: boolean }): FramePage {
     const offset = Math.max(0, Math.floor(query.offset));
     const limit = Math.min(2000, Math.max(1, Math.floor(query.limit)));
-    const needsContext = Boolean(query.filter?.search?.trim() || query.filter?.decoded !== undefined || query.filter?.condition?.trim());
+    const needsContext = Boolean(query.filter?.search?.trim() || query.filter?.decoded !== undefined || query.filter?.e2eFailures || query.filter?.condition?.trim());
     const activeContext = needsContext ? context : undefined;
     const filterKey = `${JSON.stringify(query.filter ?? {})}:${activeContext?.cacheKey ?? ''}`;
     if (filterKey === '{}:') {
@@ -454,6 +458,12 @@ export class ChunkedFrameStore implements FrameStore {
   /** The CAN IDs that have frames, in the order their first frame came. */
   canRefs(): readonly { readonly canId: number; readonly extended: boolean }[] {
     return [...this.canRefIndexes.keys()].map((key) => ({ canId: Number(key.slice(2)), extended: key.startsWith('e') }));
+  }
+
+  /** The ordinals of one CAN ID's frames in file order, read live: frames appended later show up in `length` and `at`. */
+  canRefOrdinals(canId: number, extended: boolean): { readonly length: number; at(index: number): number } | undefined {
+    const index = this.canRefIndexes.get(canKey(canId, extended)); if (!index) return undefined;
+    return { get length() { return index.length; }, at: (at: number) => index.at(at)! };
   }
 
   /** Per CAN ID: true when its frames came in time order, else a sorted copy of their times; kept until frames change. */
@@ -611,6 +621,13 @@ export class ChunkedFrameStore implements FrameStore {
     this.timestampCacheGeneration = -1;
     this.timestampCache = new Float64Array();
     this.idPrefixes.length = 0; this.prefixIndex.clear(); this.otherIds.clear(); this.prefixOffsets = []; this.idOrdinals = undefined; this.lastPrefix = undefined;
+  }
+
+  /** The payload, channel and time of a frame, without making its ID text (for checks that run over every frame of a CAN ID). */
+  payloadAt(ordinal: number): { readonly data: Uint8Array; readonly channel: number; readonly timestamp: number } | undefined {
+    if (ordinal < 0 || ordinal >= this.count) return undefined;
+    const chunk = this.chunks[Math.floor(ordinal / this.chunkSize)]; const at = ordinal % this.chunkSize; const offset = chunk.dataOffsets[at];
+    return { data: chunk.data.subarray(offset, offset + chunk.payloadLength(at)), channel: chunk.channels[at], timestamp: chunk.timestamps[at] };
   }
 
   private frameAt(ordinal: number): CanFrame | undefined {

@@ -37,6 +37,8 @@ export interface FrameTimingRowDto {
   /** Intervals much longer than the period over the whole log (the first 500), and how many there are in all. */
   readonly gaps: readonly { readonly start: number; readonly end: number }[];
   readonly gapCount: number;
+  /** For a CAN ID with E2E settings: the frames that failed their check in the whole log (or Clip; the first 500), and how many there are. */
+  readonly e2e?: { readonly count: number; readonly issues: readonly (E2EIssueDto & { readonly time: number })[] };
   /** Every receive time in the span, or, when those are too many to tell apart, frames per equal slice of it. */
   readonly times?: readonly number[];
   readonly bins?: readonly number[];
@@ -225,13 +227,29 @@ export interface RawRowDto {
   readonly definitionId?: string;
   readonly decoded: boolean;
   readonly diagnostics: readonly { readonly code: string; readonly message: string }[];
+  /** Set when the frame failed its E2E check. */
+  readonly e2e?: E2EIssueDto;
   /** Set on a bus event's row (its DLC and LENGTH are then -1, shown empty). */
   readonly busEvent?: { readonly index: number; readonly kind: BusEventKind };
 }
 
+/** Why a frame failed its E2E check: `kinds` is a mask of E2E_CRC, E2E_REPEATED, E2E_JUMP, E2E_COUNTER_RANGE and E2E_DATA_ID (core/e2e/e2e). */
+export interface E2EIssueDto {
+  readonly kinds: number;
+  readonly counter: number;
+  readonly previous?: number;
+  readonly crc?: number;
+  readonly expectedCrc?: number;
+  /** 1 or 2: how many hexadecimal byte pairs the CRC is written with. */
+  readonly crcBytes: number;
+  readonly nibble?: number;
+  readonly expectedNibble?: number;
+  readonly counterMax: number;
+}
+
 export interface TraceSignalDto { readonly id: string; readonly name: string; readonly unit?: string; readonly value?: number; readonly valueLabel?: string; readonly timestamp?: number; /** Received before the Clip's range. */ readonly carried?: boolean; }
-export interface LastFrameDto { readonly key: string; readonly parentKey?: string; readonly multiplexerRows?: readonly LastFrameDto[]; readonly multiplexer?: { readonly name: string; readonly value?: number }; readonly row: RawRowDto; readonly count: number; readonly age?: number; readonly intervalMs?: number; readonly minIntervalMs?: number; readonly maxIntervalMs?: number; readonly lastChangeAt?: number; readonly expectedPeriodMs?: number; /** True when `expectedPeriodMs` is the cycle found in the log, not a defined period. */ readonly expectedEstimated?: boolean; readonly deviationMs?: number; readonly signals: readonly TraceSignalDto[]; }
-export type TraceColumn = 'channel' | 'direction' | 'receivedAt' | 'age' | 'count' | 'interval' | 'minInterval' | 'maxInterval' | 'lastChange' | 'expected' | 'deviation';
+export interface LastFrameDto { readonly key: string; readonly parentKey?: string; readonly multiplexerRows?: readonly LastFrameDto[]; readonly multiplexer?: { readonly name: string; readonly value?: number }; readonly row: RawRowDto; readonly count: number; readonly age?: number; readonly intervalMs?: number; readonly minIntervalMs?: number; readonly maxIntervalMs?: number; readonly lastChangeAt?: number; readonly expectedPeriodMs?: number; /** True when `expectedPeriodMs` is the cycle found in the log, not a defined period. */ readonly expectedEstimated?: boolean; readonly deviationMs?: number; /** Frames that failed their E2E check up to the time position; undefined without E2E settings. */ readonly e2eFailures?: number; readonly signals: readonly TraceSignalDto[]; }
+export type TraceColumn = 'channel' | 'direction' | 'receivedAt' | 'age' | 'count' | 'interval' | 'minInterval' | 'maxInterval' | 'lastChange' | 'expected' | 'deviation' | 'e2e';
 export type TraceSort = 'canId' | 'name' | 'multiplexer' | 'content' | TraceColumn;
 export interface TraceDisplaySettings {
   readonly widths?: Readonly<Partial<Record<TraceSort, number>>>;
@@ -320,6 +338,8 @@ export type ToWebviewMessage =
   /** More frames were read for the RAW filter (`complete` once all were): pages are asked again. */
   | { readonly type: 'searchProgress'; readonly complete: boolean }
   | { readonly type: 'analysisComplete'; readonly processed: number; readonly cancelled: boolean }
+  /** The E2E check found more failed frames, or its settings changed: rows, frame timing and the Trace ask for theirs again. */
+  | { readonly type: 'e2eChanged' }
   | { readonly type: 'clipCreated'; readonly clipId: string }
   /** The Clips of the open log, so graphs can mark their time ranges. Empty when a Clip itself is open. */
   | { readonly type: 'clipRanges'; readonly clips: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] }

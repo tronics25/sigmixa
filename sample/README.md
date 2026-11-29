@@ -9,6 +9,7 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `basic/sigmixa-basic-decoded.csv` (and `.mdf`) | a log of values converted from CAN data (speed and temperature), to view next to a CAN log on the comparison screen |
 | `brake-analysis/` `road-test.asc`, `bench-test.asc` | analysis groups: several logs managed as one, and Clips cut from one log |
 | `parking-drive/parking-garage.asc` | trajectories in 3D and 2D |
+| `e2e-check/e2e.asc` | the E2E check: CRC and alive counter faults in protected Frames |
 | `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
 
 Each folder is an analysis group. Its logs open with the views the group shares, except the CAN logs in `basic/`, which open with their own views. Switch the view settings between **This file** and **Shared in group** to see the other ones.
@@ -72,3 +73,13 @@ A drive up three turns of a car park's helical ramp to the roof, then a right tu
 - **3D, Drive up the Car Park.** The rear-axle centre and the GNSS antenna. The antenna is 1.5 m higher, and silent under the floors.
 - **3D, Four Wheel Tracks.** Each wheel's contact point. Every turn of the ramp draws four rings.
 - **2D, Four Wheel Tracks from Above.** The same wheel tracks without height. Open the Clip **Into the Space**: the group's views then show only the turn into the parking space, where the rear right wheel cuts about 0.8 m inside the front right one. The group adds an Inner Wheel Difference lookup from the steering angle, shown below it.
+
+## E2E check — `e2e-check/e2e.asc`
+
+Ten seconds of three Frames protected by AUTOSAR E2E, each with a few deliberate faults.
+
+- `150` Steering Status uses profile P01 (Data ID `0x150`): a wrong CRC at 3.2 s, a repeated counter at 5.1 s and two lost frames at 7.0 s.
+- `250` Brake Torque uses profile P05 (Data ID `0x250`): a changed byte, so a wrong CRC, at 4.0 s and three lost frames at 8.5 s.
+- `350` Body Heartbeat has only a 4-bit alive counter: it repeats at 6.0 s.
+- In Visualize, **Frame timing** marks the six failed frames with red lines, and **E2E errors** selects each in turn. In **RAW Log**, choose **E2E errors** in the frame filter to list them. The trace shows the **E2E** column.
+- Open a Frame in the Frame editor to see its **E2E** settings.

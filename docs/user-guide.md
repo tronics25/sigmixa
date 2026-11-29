@@ -73,12 +73,19 @@ In the RAW Log's Decoded display, hover or focus a value to see how it was obtai
 
 Use **Signal flow** to see a Derived Signal's upstream dependencies and jump to a definition.
 
+### E2E check
+
+For a Frame protected by AUTOSAR End-to-End protection, open **E2E** under the bit layout and choose the profile: P01, P02, P05, P11, P22, or **Counter only** for a plain alive counter. Choose the CRC Signal and the counter Signal; Signals named like a CRC or a counter, or at the profile's standard place, are chosen for you. Enter the Data ID in hexadecimal, or, for P02 and P22, the Data ID List of 16 values. P01 and P11 also take the Data ID mode. A setting the profile cannot use, such as an 8-bit CRC for P05, is listed under the editor.
+
+Each log then checks every frame of the CAN ID, per channel, against the frame before it: the CRC, a counter that repeats, a counter that skips values, and a counter outside the profile's range. The first frame on a channel has no counter check. E2E settings are saved with the Frame definitions; DBC import and export do not carry them.
+
 ## 4. Inspect the RAW Log
 
 The RAW Log handles large captures without slowing down. Filter with a keyword or a regular expression, then narrow by direction, decode state, channel or time.
 
 - **Choose the content.** **RAW** displays the payload bytes. **Decoded** displays Signal values; a Frame with no definition shows its RAW bytes.
 - **Select and copy rows.** Click or drag to select rows. Copy writes tab-separated values for spreadsheets. Right-click and choose **Open Row in Text Editor** to open the selected rows in a VS Code text editor.
+- **Find E2E errors.** Choose **E2E errors** in the frame filter to show only frames that failed the E2E check. A failed frame has a red **E2E** mark beside its name; hover it to see what failed.
 - **Check diagnostics.** Parser and decoding problems are counted and listed per kind, for example a Frame shorter than its definition.
 
 ## 5. Use the Table
@@ -120,6 +127,7 @@ These views work like graphs: each has the same actions (save image, settings, m
 
 - **Frame timing.** One row per CAN ID shows when its frames were received, on the same time axis as the graphs. A Frame's name is written above its row. Each row shows the base cycle: the Frame's expected period, or, without one, the cycle found in the log (marked `≈`); a CAN ID sent on events is marked as an event. The hover box names the send mode, with "(estimated)" when it was read from the log. For a Frame sent periodic + events, the frames sent on events between the cycle frames have a dot. Zoomed out, a row shows how many frames each stretch of time has; zoom in to see single frames.
 - **Gaps.** Where the time between two frames is more than 1.6 times the base cycle, the row marks the stretch without frames. The button beside the view's name counts these gaps; each click selects the next one as the time range, so its span shows on every graph and can be zoomed to with **Zoom to selected range**. The view keeps its zoom and moves only when the gap is not in it. Choose the CAN IDs to show in the graph settings.
+- **E2E errors.** Frames that failed the E2E check have a red line on their row; hover it to see what failed. The **E2E errors** button beside the gap button counts them, and each click selects the next one as the time range.
 - **Receive interval.** Choose CAN IDs in the graph settings to see the time between each one's frames as one point per frame; several CAN IDs are drawn one below another, each on its own scale. The period is a dashed line with a band of ±10 % around it; intervals too long for the plot are marked at its top with their value. The count, mean, minimum, maximum and standard deviation of the intervals in the time span shown are written beside the view's name, or, with several CAN IDs, above each one's plot.
 
 ### State timeline
@@ -136,7 +144,7 @@ These views work like graphs: each has the same actions (save image, settings, m
 
 - **Values at the time position.** The trace below the views lists each CAN ID's latest values at the current time position: last time, age, receive count, intervals and the deviation from an expected period. A Frame that has stopped arriving is marked.
 - **Playing and following.** Play, step or drag the time position; graphs and trajectories follow it.
-- **Arranging rows.** Pin CAN IDs to keep them at the top. Switch rows between RAW and decoded. Right-click to choose columns.
+- **Arranging rows.** Pin CAN IDs to keep them at the top. Switch rows between RAW and decoded. Right-click to choose columns. The **E2E** column counts the frames that failed the E2E check up to the time position, and shows `—` for a CAN ID without E2E settings.
 
 ### CSV logs
 
@@ -185,7 +193,7 @@ Files written in UTF-8, Shift_JIS or Windows-1252 are read. With nested multiple
 
 Existing matching CAN IDs require confirmation before they are replaced.
 
-DBC export writes the same directly decoded Signal properties, the expected period, the send mode, and CAN FD information for CAN FD Frames. Derived Signals have no standard DBC representation, so SigMixa reports them and leaves them out. DBC-only metadata such as comments, attributes and named value tables is not kept.
+DBC export writes the same directly decoded Signal properties, the expected period, the send mode, and CAN FD information for CAN FD Frames. Derived Signals have no standard DBC representation, so SigMixa reports them and leaves them out. E2E settings are not written. DBC-only metadata such as comments, attributes and named value tables is not kept.
 
 ## 9. Use Plugins safely
 

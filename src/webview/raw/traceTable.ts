@@ -15,7 +15,7 @@ const NO_DATA = '—';
 const NOT_COMPUTABLE = t('N/A', '算出不可');
 const NOT_SET = t('NOT SET', '未設定');
 const UNREADABLE = t('UNKNOWN', '取得不可');
-const columnLabels: readonly [TraceColumn, string][] = [['channel', 'CH'], ['direction', FRAME_TABLE_LABELS.direction], ['receivedAt', t('TIME (s)', '最終時刻 (s)')], ['age', t('AGE (ms)', '経過 (ms)')], ['count', t('COUNT', '回数')], ['interval', t('INTERVAL (ms)', '間隔 (ms)')], ['minInterval', t('MIN INTERVAL (ms)', '最小間隔 (ms)')], ['maxInterval', t('MAX INTERVAL (ms)', '最大間隔 (ms)')], ['lastChange', t('LAST CHANGE (s)', '最終変化時刻 (s)')], ['expected', t('EXPECTED (ms)', '期待周期 (ms)')], ['deviation', t('DEVIATION (ms)', '周期偏差 (ms)')]];
+const columnLabels: readonly [TraceColumn, string][] = [['channel', 'CH'], ['direction', FRAME_TABLE_LABELS.direction], ['receivedAt', t('TIME (s)', '最終時刻 (s)')], ['age', t('AGE (ms)', '経過 (ms)')], ['count', t('COUNT', '回数')], ['interval', t('INTERVAL (ms)', '間隔 (ms)')], ['minInterval', t('MIN INTERVAL (ms)', '最小間隔 (ms)')], ['maxInterval', t('MAX INTERVAL (ms)', '最大間隔 (ms)')], ['lastChange', t('LAST CHANGE (s)', '最終変化時刻 (s)')], ['expected', t('EXPECTED (ms)', '期待周期 (ms)')], ['deviation', t('DEVIATION (ms)', '周期偏差 (ms)')], ['e2e', 'E2E']];
 /** Time columns show seconds only in the seconds modes; the date and time mode shows times of day. */
 const columns = (): readonly [TraceColumn, string][] => timeMode() === 'datetime' ? columnLabels.map(([id, label]) => [id, id === 'receivedAt' || id === 'lastChange' ? label.replace(/\s*\(s\)$/, '') : label]) : columnLabels;
 const defaults: readonly TraceColumn[] = ['channel', 'direction', 'receivedAt', 'age', 'count', 'interval', 'deviation'];
@@ -186,6 +186,8 @@ export class TraceTableView {
    * Rows not seen before the seek time are listed only when pinned; pinned ones show "—".
    * In a Clip, a frame not yet received in the Clip is still listed while it shows values carried from before the Clip.
    */
+  /** Columns shown until some are chosen: E2E joins them once a CAN ID of the log has E2E settings. */
+  private defaultColumns(): readonly TraceColumn[] { return this.values.some((item) => item.e2eFailures !== undefined) ? [...defaults, 'e2e'] : defaults; }
   private displayRows(): LastFrameDto[] {
     return this.values.flatMap((item) => this.modeFor(item) === 'decoded' && item.multiplexerRows?.length ? [...item.multiplexerRows] : [item])
       .filter((item) => item.count > 0 || this.isPinned(item) || (this.modeFor(item) === 'decoded' && item.signals.some((signal) => signal.carried)));
@@ -196,8 +198,8 @@ export class TraceTableView {
   /** The Trace's columns and display format, as its right-click menu lists them. */
   private menuActions(): (ViewContextAction | null)[] {
     const actions: (ViewContextAction | null)[] = [];
-    for (const [id, label] of columns()) actions.push({ label, icon: 'blank', checked: (this.settings.columns ?? defaults).includes(id), run: () => {
-      const active = new Set(this.settings.columns ?? defaults); if (active.has(id)) active.delete(id); else active.add(id); this.update({ columns: columns().map(([key]) => key).filter((key) => active.has(key)) });
+    for (const [id, label] of columns()) actions.push({ label, icon: 'blank', checked: (this.settings.columns ?? this.defaultColumns()).includes(id), run: () => {
+      const active = new Set(this.settings.columns ?? this.defaultColumns()); if (active.has(id)) active.delete(id); else active.add(id); this.update({ columns: columns().map(([key]) => key).filter((key) => active.has(key)) });
     } });
     actions.push(null);
     for (const [value, label, icon] of [['raw', 'RAW', 'code'], ['decoded', t('decoded', 'デコード済み'), 'symbol-numeric']] as const) actions.push({
@@ -257,7 +259,7 @@ export class TraceTableView {
     return `${signal.name}: ${signal.value === undefined ? NO_DATA : `${Number(signal.value.toPrecision(10))}${signal.unit ? ` ${signal.unit}` : ''}${signal.valueLabel ? ` (${signal.valueLabel})` : ''}`}`;
   }
   private statCells(item: LastFrameDto): Record<TraceColumn | 'multiplexer', string> {
-    const cells: Record<TraceColumn | 'multiplexer', string> = { multiplexer: item.multiplexer ? item.multiplexer.value === undefined ? item.count ? UNREADABLE : NO_DATA : String(item.multiplexer.value) : '—', channel: item.row.channel < 0 ? '—' : String(item.row.channel), direction: item.row.channel < 0 ? '—' : item.row.direction, receivedAt: item.count ? timeCellText(item.row.time) : NO_DATA, age: traceMilliseconds(item.age === undefined ? undefined : item.age * 1000), count: String(item.count), interval: item.intervalMs === undefined ? item.count ? NOT_COMPUTABLE : NO_DATA : traceMilliseconds(item.intervalMs), minInterval: item.minIntervalMs === undefined ? item.count ? NOT_COMPUTABLE : NO_DATA : traceMilliseconds(item.minIntervalMs), maxInterval: item.maxIntervalMs === undefined ? item.count ? NOT_COMPUTABLE : NO_DATA : traceMilliseconds(item.maxIntervalMs), lastChange: item.lastChangeAt === undefined ? NO_DATA : timeCellText(item.lastChangeAt), expected: item.multiplexer ? '—' : item.expectedPeriodMs === undefined ? NOT_SET : `${item.expectedEstimated ? '≈ ' : ''}${traceMilliseconds(item.expectedPeriodMs)}`, deviation: item.multiplexer || !item.count ? NO_DATA : item.expectedPeriodMs === undefined ? NOT_SET : item.deviationMs === undefined ? NOT_COMPUTABLE : traceMilliseconds(item.deviationMs, true) };
+    const cells: Record<TraceColumn | 'multiplexer', string> = { multiplexer: item.multiplexer ? item.multiplexer.value === undefined ? item.count ? UNREADABLE : NO_DATA : String(item.multiplexer.value) : '—', channel: item.row.channel < 0 ? '—' : String(item.row.channel), direction: item.row.channel < 0 ? '—' : item.row.direction, receivedAt: item.count ? timeCellText(item.row.time) : NO_DATA, age: traceMilliseconds(item.age === undefined ? undefined : item.age * 1000), count: String(item.count), interval: item.intervalMs === undefined ? item.count ? NOT_COMPUTABLE : NO_DATA : traceMilliseconds(item.intervalMs), minInterval: item.minIntervalMs === undefined ? item.count ? NOT_COMPUTABLE : NO_DATA : traceMilliseconds(item.minIntervalMs), maxInterval: item.maxIntervalMs === undefined ? item.count ? NOT_COMPUTABLE : NO_DATA : traceMilliseconds(item.maxIntervalMs), lastChange: item.lastChangeAt === undefined ? NO_DATA : timeCellText(item.lastChangeAt), expected: item.multiplexer ? '—' : item.expectedPeriodMs === undefined ? NOT_SET : `${item.expectedEstimated ? '≈ ' : ''}${traceMilliseconds(item.expectedPeriodMs)}`, deviation: item.multiplexer || !item.count ? NO_DATA : item.expectedPeriodMs === undefined ? NOT_SET : item.deviationMs === undefined ? NOT_COMPUTABLE : traceMilliseconds(item.deviationMs, true), e2e: item.e2eFailures === undefined ? '—' : item.e2eFailures.toLocaleString() };
     return cells;
   }
   private render(): void {
@@ -271,7 +273,7 @@ export class TraceTableView {
     this.host.replaceChildren();
     const visibleRows = this.displayRows();
     const hasMultiplexer = visibleRows.some((item) => item.multiplexer);
-    const shownColumns = columns().filter(([id]) => (this.settings.columns ?? defaults).includes(id)); this.shownColumns = shownColumns;
+    const shownColumns = columns().filter(([id]) => (this.settings.columns ?? this.defaultColumns()).includes(id)); this.shownColumns = shownColumns;
     type ColumnId = TraceSort | 'pin';
     // Trace rows identify an ID/channel/direction/MUX branch. Reception times are measurements, not identity.
     const columnOrder: readonly [ColumnId, string][] = [
@@ -298,7 +300,7 @@ export class TraceTableView {
     const pinIcon = document.createElement('span'); pinIcon.className = 'codicon codicon-pinned'; pinIcon.setAttribute('aria-hidden', 'true'); pinHead.appendChild(pinIcon);
     for (const [id, label] of columnOrder) {
       const cell = id === 'pin' ? pinHead : this.sortHeader(id, label, id === 'canId' ? 'trace-can-id' : id === 'name' ? 'trace-name' : id === 'multiplexer' ? 'trace-mux' : '');
-      cell.classList.toggle('table-number', ['receivedAt', 'age', 'count', 'interval', 'minInterval', 'maxInterval', 'lastChange', 'expected', 'deviation'].includes(id)); styleFixed(cell, id); head.appendChild(cell);
+      cell.classList.toggle('table-number', ['receivedAt', 'age', 'count', 'interval', 'minInterval', 'maxInterval', 'lastChange', 'expected', 'deviation', 'e2e'].includes(id)); styleFixed(cell, id); head.appendChild(cell);
     }
     heading.appendChild(head); this.header = heading; this.headerKey = nextHeaderKey;
     }
@@ -340,6 +342,7 @@ export class TraceTableView {
         if (id === 'multiplexer') cell.classList.add('trace-mux');
         if (id === 'multiplexer') cell.title = item.multiplexer ? `${item.multiplexer.name}: ${cells.multiplexer}${t(' (raw value)', '（RAW値）')}` : item.multiplexerRows?.length ? t('RAW mode aggregates the whole CAN ID', 'RAW表示ではCAN ID全体を集計') : t('No multiplexer', 'Multiplexerなし');
         if (id === 'deviation') cell.title = item.multiplexer ? t('MUX rows show the interval only; they are not compared with the expected period of the whole CAN ID.', 'MUX行は間隔のみ表示します。CAN ID全体の期待周期とは比較しません。') : item.deviationMs === undefined ? cells[id] : t(`Interval − expected period\n${item.deviationMs.toPrecision(15)} ms (calculated)\nShown to 0.000001 ms at most`, `間隔 − 期待周期\n${item.deviationMs.toPrecision(15)} ms（計算値）\n表示は最大 0.000001 ms 単位`);
+        if (id === 'e2e' && item.e2eFailures) cell.classList.add('trace-e2e-failed');
         rowCells.set(id, cell);
       }
       rowCells.set('content', content);
@@ -350,7 +353,7 @@ export class TraceTableView {
     this.host.appendChild(table);
     this.applyColumnWidths = () => {
       const sizes = new Map<ColumnId, number>(); let total = 0; let fixedLeft = 0;
-      const base: Partial<Record<ColumnId, number>> = { ...fixedWidths, receivedAt: 124, age: 100, count: 92, interval: 128, minInterval: 128, maxInterval: 128, lastChange: 124, expected: 128, deviation: 128, content: 360 };
+      const base: Partial<Record<ColumnId, number>> = { ...fixedWidths, receivedAt: 124, age: 100, count: 92, interval: 128, minInterval: 128, maxInterval: 128, lastChange: 124, expected: 128, deviation: 128, e2e: 64, content: 360 };
       for (const [id, label] of columnOrder) {
         const saved = id === 'pin' ? 28 : this.settings.widths?.[id];
         // Columns without a saved width fit their content. They only ever grow, so playback never makes them jump back and forth.

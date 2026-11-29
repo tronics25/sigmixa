@@ -21,6 +21,8 @@ import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { DiagnosticTally, type DiagnosticGroup } from '../../core/diagnostics/diagnosticTally';
 import { runScan } from './widthScan';
 import { watchedSteps } from '../../core/storage/steps';
+import { E2EScan } from '../../core/e2e/e2eScan';
+import type { E2EIssueDto } from './rawLogProtocol';
 
 import { adjacentInSorted, ChunkedFrameStore, nearestInSorted, type FrameFilter, type FramePageQuery, type PackedFrameColumns } from '../../core/frame/frameStore';
 import { parseAscFile, type AscParseSummary } from '../../parsers/asc/parseAscStream';
@@ -62,6 +64,8 @@ export type DocumentUpdate =
   | { readonly type: 'searchProgress'; readonly complete: boolean }
   | { readonly type: 'analysisComplete'; readonly processed: number; readonly cancelled: boolean }
   | { readonly type: 'timeReference'; readonly reference: TimeReference }
+  /** The E2E check found more failed frames, or finished after its settings changed: E2E marks are asked again. */
+  | { readonly type: 'e2e' }
   /** The log's bus events changed (more were read): the list is asked for again. */
   | { readonly type: 'busEvents'; readonly total: number }
   | { readonly type: 'complete'; readonly summary: LogParseSummary };
@@ -129,6 +133,11 @@ export class RawLogDocument implements vscode.CustomDocument {
   private reference?: TimeReference;
   /** Measured signals stored in an MF4 log: added to the Signal store with External CSV sources, after the frames. */
   private mdfSignals: readonly MdfSignalSeries[] = [];
+  /** The E2E check of the frames, run in steps as frames come and whenever the E2E settings change. */
+  private readonly e2e = new E2EScan();
+  private e2eTask?: Promise<void>;
+  private e2eEpoch = 0;
+  private e2eNotified = { epoch: 0, failures: 0 };
 
   /** `filePath`: the log file itself (`uri` names what is opened: the log from some place, or one of its Clips). */
   constructor(readonly uri: vscode.Uri, readonly filePath: string, project: SigMixaProject, revision: number, private readonly pluginRegistry: PluginRegistry, readonly scope?: { readonly start: number; readonly end: number }) {
@@ -175,6 +184,7 @@ export class RawLogDocument implements vscode.CustomDocument {
         if (now - this.progressAt < Math.max(PROGRESS_MS, 4 * this.servedMs)) return;
         this.progressAt = now; this.servedMs = 0;
         this.updates.fire({ type: 'progress', frames: progress.framesParsed, bytesRead: progress.bytesRead, totalBytes: progress.totalBytes });
+        this.scheduleE2E();
       },
     };
     // A large log is read and decoded on worker threads, a piece at a time; its pieces are stored here in file order.
@@ -211,6 +221,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       this.publishSourceDiagnostics(true); this.publishBusEvents(true);
       const completeSummary = { ...summary, diagnostics: this.sourceDiagnostics.total };
       this.updates.fire({ type: 'complete', summary: completeSummary });
+      this.scheduleE2E();
       return completeSummary;
     }, (error: Error) => {
       this.parsing = false;
@@ -455,7 +466,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       // log (none for a CAN ID sent on events).
       const send = item.multiplexer ? undefined : this.traceCycle(canId, extended, definition?.expectedPeriodMs);
       const expected = send?.periodMs;
-      return { key: item.key, multiplexer: item.multiplexer, row, count: item.count, age: item.age, intervalMs: item.intervalMs, minIntervalMs: item.minIntervalMs, maxIntervalMs: item.maxIntervalMs, lastChangeAt: item.lastChangeAt, expectedPeriodMs: expected, ...(send?.estimated ? { expectedEstimated: true } : {}), deviationMs: expected !== undefined && item.intervalMs !== undefined ? item.intervalMs - expected : undefined, signals };
+      return { key: item.key, multiplexer: item.multiplexer, row, count: item.count, age: item.age, intervalMs: item.intervalMs, minIntervalMs: item.minIntervalMs, maxIntervalMs: item.maxIntervalMs, lastChangeAt: item.lastChangeAt, expectedPeriodMs: expected, ...(send?.estimated ? { expectedEstimated: true } : {}), deviationMs: expected !== undefined && item.intervalMs !== undefined ? item.intervalMs - expected : undefined, ...(item.multiplexer ? {} : { e2eFailures: this.e2e.failuresUntil(canId, extended, channel, this.scope?.start ?? -Infinity, timestamp) }), signals };
     };
     const branches = new Map<string, LastFrameDto[]>();
     for (const item of index.at(timestamp, this.scope?.start, this.scope?.end)) {
@@ -705,7 +716,7 @@ export class RawLogDocument implements vscode.CustomDocument {
         const summary = this.timingSummary(key, times);
         if (!summary.count) return [];
         const slice = timingSlice(times, span, slices, most);
-        return [{ key, canId: formatCanId(ref.canId, ref.extended), name: definition?.name ?? '', total: summary.count, count: slice.count, ...this.sendFields(key, summary, times, span, slice.times), gaps: summary.gaps, gapCount: summary.gapCount, times: slice.times, bins: slice.bins }];
+        return [{ key, canId: formatCanId(ref.canId, ref.extended), name: definition?.name ?? '', total: summary.count, count: slice.count, ...this.sendFields(key, summary, times, span, slice.times), gaps: summary.gaps, gapCount: summary.gapCount, ...this.e2eTiming(ref), times: slice.times, bins: slice.bins }];
       });
       return { range: { ...full }, rows };
     });
@@ -866,7 +877,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     for (const row of [...rows].sort((a, b) => a.summary.count - b.summary.count)) { if (row.summary.count > left) break; left -= row.summary.count; whole.add(row.key); }
     return rows.map(({ key, ref, times, summary, name }): FrameTimingRowDto => {
       const slice = timingSlice(times, range, bins, whole.has(key) ? Infinity : -1);
-      return { key, canId: formatCanId(ref.canId, ref.extended), name, total: summary.count, count: slice.count, ...this.sendFields(key, summary, times, range, slice.times), gaps: summary.gaps, gapCount: summary.gapCount, times: slice.times, bins: slice.bins };
+      return { key, canId: formatCanId(ref.canId, ref.extended), name, total: summary.count, count: slice.count, ...this.sendFields(key, summary, times, range, slice.times), gaps: summary.gaps, gapCount: summary.gapCount, ...this.e2eTiming(ref), times: slice.times, bins: slice.bins };
     });
   }
   /**
@@ -1007,9 +1018,44 @@ export class RawLogDocument implements vscode.CustomDocument {
     this.currentProject = project;
     this.projectRevision = revision;
     this.definitions = definitionMap(project.frames);
+    if (this.e2e.configure(project.frames)) { this.e2eEpoch++; this.scheduleE2E(); }
     this.lastFrameIndex = undefined; this.traceEpoch++;
     this.displayCache.clear();
     this.displayRevision++;
+  }
+
+  /**
+   * Checks E2E on the frames not checked yet, in steps. When a run ends with more failed frames, or after the settings
+   * changed, the screens are told to ask for their E2E marks again.
+   */
+  private scheduleE2E(): void {
+    if (this.e2eTask || this.disposed || this.e2e.isCurrent(this.store)) return;
+    const epoch = this.e2eEpoch;
+    this.e2eTask = runScan(this.e2e.steps(this.store), () => this.disposed || epoch !== this.e2eEpoch).then(() => undefined).finally(() => {
+      this.e2eTask = undefined; if (this.disposed) return;
+      if (epoch === this.e2eEpoch && (this.e2eNotified.epoch !== epoch || this.e2eNotified.failures !== this.e2e.failureCount)) {
+        this.e2eNotified = { epoch, failures: this.e2e.failureCount }; this.updates.fire({ type: 'e2e' });
+      }
+      if (!this.e2e.isCurrent(this.store) && (!this.parsing || epoch !== this.e2eEpoch)) this.scheduleE2E();
+    });
+  }
+
+  /** Resolves once every frame read so far has been checked for E2E (for the HTML report). */
+  async e2eReady(): Promise<void> { for (let attempt = 0; attempt < 1000 && !this.disposed; attempt++) { this.scheduleE2E(); if (!this.e2eTask) return; await this.e2eTask; } }
+
+  /** A CAN ID's failed E2E frames in the log (or Clip), for its frame timing row. */
+  private e2eTiming(ref: { readonly canId: number; readonly extended: boolean }): Pick<FrameTimingRowDto, 'e2e'> {
+    const failures = this.e2e.failures(ref.canId, ref.extended, this.scope?.start, this.scope?.end); if (!failures) return {};
+    const issues = failures.items.flatMap((item) => { const frame = this.store.frame(item.ordinal); const issue = frame && this.e2eIssue(frame); return issue ? [{ ...issue, time: item.time }] : []; });
+    return { e2e: { count: failures.count, issues } };
+  }
+
+  /** The E2E failure of a frame, for the RAW log and frame timing. */
+  private e2eIssue(frame: CanFrame): E2EIssueDto | undefined {
+    if (!this.e2e.hasSettings(frame.canId, frame.extended)) return undefined;
+    const ordinal = this.store.ordinalOf(frame); if (ordinal === undefined) return undefined;
+    const issue = this.e2e.issueAt(ordinal, frame.canId, frame.extended, this.store); if (!issue || !issue.kinds) return undefined;
+    return { kinds: issue.kinds, counter: issue.counter, previous: issue.previous, crc: issue.crc, expectedCrc: issue.expectedCrc, crcBytes: issue.crcBytes, nibble: issue.nibble, expectedNibble: issue.expectedNibble, counterMax: issue.counterMax };
   }
 
   private newSignalStore(): InMemorySignalStore { return new InMemorySignalStore({ frameId: (ordinal) => this.store.idAt(ordinal), frameBreaks: (definition) => this.frameBreaks(definition) }); }
@@ -1157,13 +1203,14 @@ export class RawLogDocument implements vscode.CustomDocument {
   private queryContext(filter?: FrameFilter) {
     const condition = filter?.condition?.trim() ? this.conditionMatcher(filter.condition) : undefined;
     return {
-      cacheKey: `project:${this.projectRevision}:display:${this.displayRevision}${condition ? `:condition:${condition.key}` : ''}`,
+      cacheKey: `project:${this.projectRevision}:display:${this.displayRevision}:e2e:${this.e2eEpoch}:${this.e2e.failureCount}${condition ? `:condition:${condition.key}` : ''}`,
       ...(condition?.matcher ? { condition: condition.matcher } : {}),
       additionalSearchText: (frame: CanFrame) => {
         const definition = this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`);
         return `${definition?.name ?? ''} ${filter?.searchContent === 'raw' ? '' : this.searchTags(frame).join(' ')}`;
       },
       isDecoded: (frame: CanFrame) => this.searchTags(frame).length > 0,
+      isE2EFailure: (frame: CanFrame) => this.e2e.hasSettings(frame.canId, frame.extended) && this.e2e.kindsAt(this.store.ordinalOf(frame) ?? -1, frame.canId, frame.extended) !== 0,
     };
   }
 
@@ -1310,7 +1357,7 @@ export class RawLogDocument implements vscode.CustomDocument {
 
 
   private toRow(frame: CanFrame): RawRowDto {
-    const display = this.display(frame);
+    const display = this.display(frame); const e2e = this.e2eIssue(frame);
     const raw = Array.from(frame.data, (value) => value.toString(16).padStart(2, '0').toUpperCase()).join(' ');
     return {
       id: frame.id,
@@ -1329,6 +1376,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       decodedContent: display.tags.join('  ·  '),
       decodedSignals: display.decodedSignals,
       diagnostics: display.diagnostics.map((item) => ({ code: item.code, message: item.message })),
+      ...(e2e ? { e2e } : {}),
     };
   }
 }

@@ -31,6 +31,7 @@ import { definitionControlKey, definitionSignalColor, signalBitEndpoints } from 
 import { createCurvePreview, filterStepPreview, lookupPreviewPoints } from './definitionPreview';
 import { dependencyDiagram } from './dependencyDiagram';
 import { BREADCRUMB_STYLES, renderCrumbs } from '../shared/breadcrumb';
+import { dataIdModes, E2E_PROFILES, formatDataIdList, hasCrc, parseDataId, parseDataIdList, suggestE2E, usesDataIdList, type E2EDataIdMode, type E2EProfile } from '../../core/e2e/e2e';
 
 declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension): void; getState(): unknown; setState(value: unknown): void };
 const vscode = acquireVsCodeApi();
@@ -48,6 +49,8 @@ const columnHover = bindColumnHover(app, (element) => {
 let frame: ManualFrameDefinition | undefined;
 let crumbs: readonly { readonly label: string; readonly level?: string }[] = []; let listLevel = '';
 let bitLayoutExpanded = false;
+/** Whether the E2E section is open; undefined until toggled, when it is open for a Frame with E2E settings. */
+let e2eExpanded: boolean | undefined;
 let serverDiagnostics: readonly Diagnostic[] = [];
 let editRevision = 0;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -129,7 +132,7 @@ input,select,button{min-width:0}button{cursor:pointer;background:var(--vscode-bu
 .bit{display:flex;align-items:center;justify-content:center;height:var(--sm-control-height-compact);padding:0;min-width:0;border-radius:var(--sm-radius-sm);font:var(--sm-font-caption) var(--vscode-editor-font-family);color:var(--vscode-foreground);background:transparent;cursor:default}.bit.owned{background:color-mix(in srgb,var(--signal-color) 22%,var(--vscode-editor-background));border-color:color-mix(in srgb,var(--signal-color) 55%,var(--vscode-panel-border));cursor:pointer}.bit.owned:hover{background:color-mix(in srgb,var(--signal-color) 40%,var(--vscode-editor-background))}.bit.is-hovered{outline:1px solid var(--signal-color,var(--vscode-focusBorder));outline-offset:-1px}.bit.is-editing,.bit.is-selected{box-shadow:inset 0 0 0 2px var(--signal-color,var(--vscode-focusBorder))}.bit.is-msb{border-top:3px solid var(--vscode-foreground)}.bit.is-lsb{border-bottom:3px solid var(--vscode-foreground)}.bit-detail{min-height:23px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--sm-font-small) var(--vscode-editor-font-family);color:var(--vscode-descriptionForeground);padding:var(--sm-space-xs) 0 0}.bit.overlap{background:var(--vscode-inputValidation-errorBackground)!important;border-color:var(--vscode-inputValidation-errorBorder)!important}.bit:disabled{opacity:1}.definition-summary{cursor:pointer;min-height:29px;line-height:29px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.definition-details[open]>.definition-summary{color:var(--vscode-descriptionForeground)}
 .definition-visual{display:grid;grid-template-columns:minmax(140px,1fr) minmax(200px,1fr);gap:var(--sm-space-md);align-items:start}.definition-visual .lookup-table{grid-template-columns:minmax(45px,1fr) minmax(45px,1fr) 27px}.definition-preview{min-width:0}.definition-preview svg{display:block;width:100%;height:150px;overflow:visible}.definition-preview text{font:var(--sm-font-caption) var(--vscode-editor-font-family);fill:var(--vscode-descriptionForeground)}.preview-grid{stroke:var(--vscode-panel-border);stroke-width:.6;fill:none}.preview-output,.preview-extension{stroke:var(--vscode-charts-blue);stroke-width:1.7;fill:none}.preview-input{stroke:var(--vscode-descriptionForeground);stroke-dasharray:4 3;stroke-width:1.2;fill:none}.preview-extension{stroke-dasharray:3 3;opacity:.65}.preview-point{fill:var(--vscode-charts-blue);stroke:var(--vscode-editor-background);stroke-width:1;cursor:pointer}.lookup-table input.is-point-active{border-color:var(--vscode-focusBorder)}.preview-caption{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);margin:0 0 var(--sm-space-xs)}
 body{font-size:var(--vscode-font-size,13px)}
-.header-fields>.field{flex:0 0 auto;min-width:0}.header-fields>.frame-name-field{flex:1 1 240px;min-width:180px}.frame-name-field>input{width:100%!important}.frame-length-field select{width:160px}.header-fields .check-field{height:29px;min-width:90px}
+.header-fields>.field{flex:0 0 auto;min-width:0}.header-fields>.frame-name-field{flex:1 1 240px;min-width:180px}.e2e-fields{margin-top:var(--sm-space-md)}.header-fields>.e2e-data-id-list{flex:1 1 360px}.e2e-summary{font-size:var(--sm-font-small)}.e2e-details[open] .e2e-summary{display:none}.frame-name-field>input{width:100%!important}.frame-length-field select{width:160px}.header-fields .check-field{height:29px;min-width:90px}
 .signal-header,.signal-row,.derived-header,.derived-row{width:100%;min-width:var(--definition-min-width)}
 .cell{min-width:0}.head{padding:var(--sm-space-md) var(--sm-space-xs)}.cell input,.cell select{padding:var(--sm-space-xs) var(--sm-space-xs);font-size:var(--sm-font-small);height:29px}.cell:first-child input,.expression-wrap>input{font-size:inherit}
 .cell input[type=number]{appearance:textfield;font-variant-numeric:tabular-nums}.cell input[type=number]::-webkit-inner-spin-button,.cell input[type=number]::-webkit-outer-spin-button{appearance:none;margin:0}
@@ -477,6 +480,7 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
     byteCells!.appendChild(swatch);
   }
   summary.appendChild(mini); bitDetails.append(summary); if (bitHeading.childElementCount) bitDetails.append(bitHeading); bitDetails.append(buildBitLayout(frame)); bitDetails.addEventListener('toggle', () => { bitLayoutExpanded = bitDetails.open; updateSummary(); }); content.appendChild(bitDetails);
+  content.appendChild(buildE2ESection(frame));
   const signalTitle = document.createElement('h2'); signalTitle.textContent = t('Signal Definitions', 'シグナル定義');
   const toolbar = document.createElement('div'); toolbar.className = 'section-heading';
   const add = button(t('+ Add Signal', '+ シグナルを追加'), () => { if (!frame) return; const added = newSignalAt(frame, frame.signals.length, uuid()).signal; addedSignalId = added.id; updateFrame({ signals: [...frame.signals, added] }); render(); }, false);
@@ -530,6 +534,49 @@ function restoreRenderView(view: RenderViewState): void {
   }
   window.scrollTo(view.windowX, view.windowY);
   requestAnimationFrame(() => window.scrollTo(view.windowX, view.windowY));
+}
+
+const E2E_PROFILE_LABELS: Record<E2EProfile, string> = { P01: 'P01 (CRC8, 4-bit counter)', P02: 'P02 (CRC8H2F, Data ID List)', P05: 'P05 (CRC16, 8-bit counter)', P11: 'P11 (CRC8, 4-bit counter)', P22: 'P22 (CRC8H2F, Data ID List)', counter: t('Counter only', 'カウンタのみ') };
+const E2E_MODE_LABELS: Record<E2EDataIdMode, string> = { both: 'Both', alt: 'Alt', low: 'Low', nibble: 'Nibble' };
+
+/** A labelled choice of the E2E section. */
+function e2eSelect(label: string, options: readonly (readonly [string, string])[], value: string, onChange: (value: string) => void): HTMLElement {
+  const field = document.createElement('label'); field.className = 'field'; const caption = document.createElement('span'); caption.textContent = label;
+  const select = document.createElement('select'); select.setAttribute('aria-label', label);
+  for (const [optionValue, text] of options) { const option = document.createElement('option'); option.value = optionValue; option.textContent = text; option.selected = optionValue === value; select.appendChild(option); }
+  select.addEventListener('change', () => { onChange(select.value); serverDiagnostics = []; render(); });
+  field.append(caption, select); return field;
+}
+
+/**
+ * The Frame's AUTOSAR E2E settings: the profile, which Signals hold the CRC and the counter, and the Data ID (a list of
+ * 16 for P02/P22). Choosing a profile fills in the Signals that fit it.
+ */
+function buildE2ESection(value: ManualFrameDefinition): HTMLElement {
+  const e2e = value.e2e; const details = document.createElement('details'); details.className = 'bit-details e2e-details'; details.open = e2eExpanded ?? e2e !== undefined;
+  const summary = document.createElement('summary'); const label = document.createElement('span'); label.className = 'bit-summary-label';
+  const chevron = document.createElement('span'); chevron.className = 'codicon codicon-chevron-right'; chevron.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span'); text.textContent = 'E2E'; label.append(chevron, text); summary.append(label);
+  if (e2e) { const state = document.createElement('span'); state.className = 'muted e2e-summary'; state.textContent = e2e.profile === 'counter' ? E2E_PROFILE_LABELS.counter : e2e.profile; summary.append(state); }
+  details.append(summary); details.addEventListener('toggle', () => { e2eExpanded = details.open; });
+  const fields = document.createElement('div'); fields.className = 'header-fields e2e-fields';
+  const signals = (bits?: number) => [['', '—'] as const, ...value.signals.filter((signal) => bits === undefined || signal.lengthBits === bits).map((signal) => [signal.id, signal.name] as const)];
+  fields.append(e2eSelect('Profile', [['', t('Off', 'オフ')], ...E2E_PROFILES.map((profile) => [profile, E2E_PROFILE_LABELS[profile]] as const)], e2e?.profile ?? '', (chosen) => {
+    updateFrame({ e2e: chosen ? suggestE2E(value, chosen as E2EProfile, e2e) : undefined });
+  }));
+  if (e2e) {
+    if (hasCrc(e2e.profile)) fields.append(e2eSelect('CRC signal', signals(), e2e.crcSignalId ?? '', (id) => updateFrame({ e2e: { ...e2e, crcSignalId: id || undefined } })));
+    fields.append(e2eSelect('Counter signal', signals(), e2e.counterSignalId, (id) => updateFrame({ e2e: { ...e2e, counterSignalId: id } })));
+    if (usesDataIdList(e2e.profile)) {
+      const list = inputField('Data ID List', formatDataIdList(e2e.dataIdList ?? []), (typed) => updateFrame({ e2e: { ...e2e, dataIdList: parseDataIdList(typed) } }), { width: '100%' });
+      list.classList.add('e2e-data-id-list'); fields.append(list);
+    } else if (hasCrc(e2e.profile)) {
+      fields.append(inputField('Data ID', e2e.dataId === undefined ? '' : Number.isInteger(e2e.dataId) ? `0x${e2e.dataId.toString(16).toUpperCase().padStart(e2e.dataIdMode === 'nibble' ? 3 : 4, '0')}` : String(e2e.dataId), (typed) => updateFrame({ e2e: { ...e2e, dataId: parseDataId(typed) } }), { width: '110px' }));
+      const modes = dataIdModes(e2e.profile);
+      if (modes.length) fields.append(e2eSelect('Data ID mode', modes.map((mode) => [mode, E2E_MODE_LABELS[mode]] as const), e2e.dataIdMode ?? 'both', (mode) => updateFrame({ e2e: { ...e2e, dataIdMode: mode === 'both' ? undefined : mode as E2EDataIdMode } })));
+    }
+  }
+  details.append(fields); return details;
 }
 
 function buildBitLayout(value: ManualFrameDefinition): HTMLElement {
