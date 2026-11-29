@@ -4,6 +4,7 @@ import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { createDiagnostic } from '../../core/diagnostics/diagnostic';
 import { parseCanId } from '../../core/frame/canId';
 import { parseAscDate } from '../../core/time/timeFormat';
+import { busEventDiagnostic, CAN_CORE_ERROR_TYPES, stateFromCounters, type BusEvent, type BusEventKind } from '../../core/frame/busEvent';
 
 export type AscNumericBase = 'hex' | 'dec';
 
@@ -22,7 +23,31 @@ export type AscLineResult =
   | { readonly type: 'ignored' }
   | { readonly type: 'diagnostic'; readonly diagnostic: Diagnostic };
 
-const CLASSIC_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+(\d+)\s+([0-9A-Fa-f]+x?)\s+(Rx|Tx)\s+([dr])\s+(\d+)\s*(.*)$/;
+/**
+ * Header, footer and other non-frame lines that Vector ASC writers (CANoe, CANalyzer, python-can) put in every file:
+ * comments (`// version 9.0.0`), `internal events logged` / `no internal events logged`, a `timestamps …` line,
+ * `Begin Triggerblock <date>`, `<time> Start of measurement` and `End TriggerBlock`. They carry no frame and are read
+ * without a warning.
+ */
+const META_RE = /^(?:\/\/|(?:no\s+)?internal\s+events\b|timestamps\b|begin\s+triggerblock\b|end\s+triggerblock\s*$|(?:[+\-]?\d+(?:\.\d+)?\s+)?start\s+of\s+measurement\s*$)/i;
+/**
+ * Rows CANoe and CANalyzer write about the measurement rather than traffic: a channel's bus statistics
+ * (`<time> <channel> Statistic: D 0 R 0 XD 0 XR 0 E 0 O 0 B 0.00%`), system variables (`<time> SV: …`) and trigger events
+ * (`<time> TriggerEvent: …`), and J1939 transport protocol messages put together from the frames that are logged as well
+ * (`<time> <channel> J1939TP FEE3p …`). They are read without a warning.
+ */
+const MEASUREMENT_ROW_RE = /^[+\-]?\d+(?:\.\d+)?\s+(?:\d+\s+(?:Statistic:|J1939TP\s)|SV:|TriggerEvent:)/i;
+/** `<time> <channel> ErrorFrame [details]`, as CANoe, CANalyzer and python-can write an error frame. */
+const ERROR_FRAME_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+(\d+)\s+ErrorFrame\b\s*(.*)$/i;
+/** `<time> CAN <channel> Status:chip status error passive - TxErr: 128 RxErr: 0`: a controller's error state. */
+const STATUS_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+CAN\s+(\d+)\s+Status:\s*(.*)$/i;
+/** A remote frame may be written without its DLC (`<time> 3 200 Tx r Length = …`, as older CANalyzer versions do). */
+const CLASSIC_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+(\d+)\s+([0-9A-Fa-f]+x?)\s+(Rx|Tx)\s+(?:d\s+(\d+)|r(?:\s+(\d+))?)(?=\s|$)\s*(.*)$/;
+/**
+ * `<time> <channel> <id> TxRq d <dlc> …`: a transmit request of the application, logged before the frame is on the bus
+ * (the frame itself follows as `Tx` once sent). It is not traffic, and is read without a warning.
+ */
+const TX_REQUEST_RE = /^\s*[+\-]?\d+(?:\.\d+)?\s+\d+\s+[0-9A-Fa-f]+x?\s+TxRq\s/;
 const FD_RE = /^\s*([+\-]?\d+(?:\.\d+)?)\s+CANFD\s+(.+)$/i;
 
 function parseId(value: string, base: AscNumericBase): { canId: number; extended: boolean } | undefined {
@@ -37,6 +62,60 @@ function diagnostic(context: AscParseContext, code: string, message: string): As
       location: { sourceId: context.sourceId, line: context.line },
     }),
   };
+}
+
+/** Text the log writes beside an event, kept to a length a table cell can show. */
+function detailText(text: string): string | undefined {
+  const trimmed = text.trim().replace(/\s+/g, ' ');
+  return trimmed ? (trimmed.length > 120 ? `${trimmed.slice(0, 120)}…` : trimmed) : undefined;
+}
+
+/** The error code of an SJA1000 `ECC` register (bits 7–6), as python-can and CANoe write it (`ECC: 10100010`). */
+const ECC_ERROR_TYPES = ['Bit error', 'Form error', 'Stuff error', 'Other error'];
+/** Vector's error frame details (`Flags = 0xe CodeExt = 0x20a2 Code = 0x82 ID = 0x400 DLC = 8 Position = 5 Length = 11300 …`): the same fields as BLF CanErrorFrameExt. */
+/** `<Key> = <number>`, the number in hex (`0x…`) or decimal (`x` after an extended ID), Data with several. */
+const ERROR_DETAIL_FIELD_RE = /(\w+)\s*=\s*((?:0x[0-9a-f]+|\d+)x?(?=\s|$)(?:\s+(?:0x[0-9a-f]+|\d+)(?=\s|$))*)/gi;
+const ERROR_DETAIL_KEYS: ReadonlySet<string> = new Set(['flags', 'codeext', 'code', 'id', 'dlc', 'position', 'length', 'bitcount', 'data']);
+
+/**
+ * What the text after `ErrorFrame` tells: the CAN ID, direction, error and bit position when the log gives them in one of
+ * the forms above; any other text is kept as written.
+ */
+function errorFrameDetails(text: string): Partial<BusEvent> {
+  const ecc = /^ECC:\s*([01]{8})\s*$/i.exec(text.trim());
+  if (ecc) { const value = Number.parseInt(ecc[1], 2); return { errorType: ECC_ERROR_TYPES[value >> 6], direction: value & 0x20 ? 'Rx' : 'Tx' }; }
+  const fields = new Map<string, string>();
+  for (const match of text.matchAll(ERROR_DETAIL_FIELD_RE)) fields.set(match[1].toLowerCase(), match[2]);
+  if (!fields.has('flags') || !fields.has('codeext')) { const kept = detailText(text); return kept ? { text: kept } : {}; }
+  const number = (value: string | undefined) => value === undefined ? Number.NaN : Number(value.replace(/x$/i, ''));
+  const flags = number(fields.get('flags')); const codeExt = number(fields.get('codeext'));
+  const result: { -readonly [K in keyof BusEvent]?: BusEvent[K] } = {};
+  if (Number.isInteger(flags) && Number.isInteger(codeExt) && flags & 0x2) {
+    const id = fields.get('id'); const canId = number(id?.split(/\s+/)[0]);
+    if (Number.isInteger(canId) && canId >= 0 && canId <= 0x1fffffff) { result.canId = canId; result.extended = /x$/i.test(id!.split(/\s+/)[0]) || canId > 0x7ff; }
+    result.direction = codeExt & 0x20 ? 'Rx' : 'Tx';
+    const code = (codeExt >> 6) & 0x3f; const errorType = CAN_CORE_ERROR_TYPES[code];
+    if (errorType) result.errorType = errorType; else result.text = `Error code ${code}`;
+  }
+  const position = number(fields.get('position'));
+  if (Number.isInteger(flags) && flags & 0x4 && Number.isInteger(position)) result.position = position;
+  // Words the log adds that are not one of the fields (kept as written).
+  const rest = detailText(text.replace(ERROR_DETAIL_FIELD_RE, (whole, key: string) => ERROR_DETAIL_KEYS.has(key.toLowerCase()) ? '' : whole));
+  if (rest) result.text = result.text ? `${result.text} · ${rest}` : rest;
+  return result;
+}
+
+function busEvent(context: AscParseContext, event: BusEvent): AscLineResult {
+  return { type: 'diagnostic', diagnostic: busEventDiagnostic(event, context.sourceId, context.line) };
+}
+
+function parseStatus(timestampText: string, channelText: string, text: string, context: AscParseContext): AscLineResult | undefined {
+  const tec = /\bTx\s*Err(?:or)?s?\s*[:=]\s*(\d+)/i.exec(text); const rec = /\bRx\s*Err(?:or)?s?\s*[:=]\s*(\d+)/i.exec(text);
+  const counters = tec && rec ? { tec: Number(tec[1]), rec: Number(rec[1]) } : {};
+  const kind: BusEventKind | undefined = /bus\s*-?\s*off/i.test(text) ? 'busOff' : /passive/i.test(text) ? 'errorPassive' : /warning/i.test(text) ? 'errorWarning' : /active/i.test(text) ? 'errorActive'
+    : tec && rec ? stateFromCounters(Number(tec[1]), Number(rec[1])) : undefined;
+  if (!kind) return undefined;
+  return busEvent(context, { timestamp: Number(timestampText), channel: Number.parseInt(channelText, 10), kind, ...counters });
 }
 
 function frameId(context: AscParseContext): string {
@@ -57,6 +136,12 @@ function parseFd(timestampText: string, rest: string, context: AscParseContext):
   const tokens = rest.trim().split(/\s+/);
   const channel = Number.parseInt(tokens[0] ?? '', 10);
   const direction = tokens[1];
+  // `<time> CANFD <channel> <dir> ErrorFrame [<error text>] <numbers…>`: the words before the numbers name the error.
+  if (/^errorframe$/i.test(tokens[2] ?? '') && Number.isInteger(channel) && (direction === 'Rx' || direction === 'Tx')) {
+    const words: string[] = []; for (const token of tokens.slice(3)) { if (!/^[A-Za-z][A-Za-z-]*$/.test(token)) break; words.push(token); }
+    const errorType = words.length ? words.join(' ').replace(/^(\w)(.*)$/, (_, first: string, others: string) => first.toUpperCase() + others.toLowerCase()) : undefined;
+    return busEvent(context, { timestamp: Number(timestampText), channel, kind: 'errorFrame', direction, ...(errorType ? { errorType } : {}) });
+  }
   const id = parseId(tokens[2] ?? '', context.base);
   if (!Number.isInteger(channel) || (direction !== 'Rx' && direction !== 'Tx') || !id) {
     return diagnostic(context, 'ASC_FD_HEADER', 'Unsupported or malformed CAN FD row.');
@@ -91,15 +176,20 @@ export function parseAscLine(line: string, context: AscParseContext): AscLineRes
   if (!trimmed) return { type: 'ignored' };
   if (/^base\s+/i.test(trimmed)) return { type: 'base', base: /\bdec\b/i.test(trimmed) ? 'dec' : 'hex' };
   if (/^date\s/i.test(trimmed)) { const start = parseAscDate(trimmed); return start === undefined ? { type: 'ignored' } : { type: 'date', start }; }
-  if (/^(\/\/|internal events|timestamps)/i.test(trimmed)) return { type: 'ignored' };
+  if (META_RE.test(trimmed) || MEASUREMENT_ROW_RE.test(trimmed)) return { type: 'ignored' };
+  const error = ERROR_FRAME_RE.exec(line);
+  if (error) return busEvent(context, { timestamp: Number(error[1]), channel: Number.parseInt(error[2], 10), kind: 'errorFrame', ...errorFrameDetails(error[3]) });
+  const status = STATUS_RE.exec(line);
+  if (status) { const result = parseStatus(status[1], status[2], status[3], context); if (result) return result; }
   const fd = FD_RE.exec(line);
   if (fd) return parseFd(fd[1], fd[2], context);
   const classic = CLASSIC_RE.exec(line);
-  if (!classic) return diagnostic(context, 'ASC_UNSUPPORTED_ROW', 'Unsupported ASC row was not imported.');
-  const [, timestampText, channelText, idText, direction, frameType, dlcText, payloadText] = classic;
+  if (!classic) return TX_REQUEST_RE.test(line) ? { type: 'ignored' } : diagnostic(context, 'ASC_UNSUPPORTED_ROW', 'Unsupported ASC row was not imported.');
+  const [, timestampText, channelText, idText, direction, dataDlcText, remoteDlcText, payloadText] = classic;
+  const frameType = dataDlcText === undefined ? 'r' : 'd';
   const id = parseId(idText, context.base);
   const channel = Number.parseInt(channelText, 10);
-  const dlcCode = Number.parseInt(dlcText, 10);
+  const dlcCode = Number.parseInt(dataDlcText ?? remoteDlcText ?? '0', 10);
   if (!id || !Number.isInteger(channel) || !Number.isInteger(dlcCode) || dlcCode < 0 || dlcCode > 8) {
     return diagnostic(context, 'ASC_CLASSIC_HEADER', 'Classic CAN header is malformed.');
   }

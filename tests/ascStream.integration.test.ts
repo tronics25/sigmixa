@@ -27,3 +27,12 @@ test('stream adapter cancellation keeps a valid partial result', async () => {
   assert.equal(summary.framesParsed, frames);
   assert.ok(frames > 0);
 });
+
+test('a Vector ASC with its standard header and footer imports every frame without diagnostics', async () => {
+  let frames = 0;
+  const summary = await parseAscFile(path.resolve('tests/fixtures/vector/standard-header.asc'), {
+    sourceId: 'vector', batchSize: 64, onFrames: (batch) => { frames += batch.length; },
+  });
+  assert.equal(summary.diagnostics, 0);
+  assert.equal(frames, 3);
+});

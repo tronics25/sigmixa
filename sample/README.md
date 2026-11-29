@@ -9,6 +9,7 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `basic/sigmixa-basic-decoded.csv` (and `.mdf`) | a log of values converted from CAN data (speed and temperature), to view next to a CAN log on the comparison screen |
 | `brake-analysis/` `road-test.asc`, `bench-test.asc` | analysis groups: several logs managed as one, and Clips cut from one log |
 | `parking-drive/parking-garage.asc` | trajectories in 3D and 2D |
+| `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
 
 Each folder is an analysis group. Its logs open with the views the group shares, except the CAN logs in `basic/`, which open with their own views. Switch the view settings between **This file** and **Shared in group** to see the other ones.
 
@@ -54,6 +55,15 @@ The folder is an analysis group. Its logs share graphs of the speed and coolant 
 - `bench-test.asc` and `road-test.asc` were recorded separately; both open with the group's definitions and views.
 - `basic/sigmixa-basic.asc` is added to the group from the basic group. It is listed in both places and uses the definitions of the place it is opened from.
 - `road-test.asc` holds three stops in one recording. The Clips **Stop 1**, **Stop 2** and **Stop 3** cut them out. Select them and compare, shifting each in time to line up the brake application. A Clip can also be compared with the bench test file.
+
+## Bus events — `bus-errors/bus-errors.asc`
+
+Ten seconds of a bus where a loose connector starts destroying frames at 4 s.
+
+- **Bus events** under the RAW log lists each error frame and each change of the logger's error state: Error Warning at 4.64 s, Error Passive at 4.76 s, Bus Off at 5.12 s and Error Active again at 6.6 s. BEFORE and AFTER give the frames just before and after each one on its channel: after Bus Off, nothing comes for 1.5 s, because the logger is off the bus.
+- Click an event to see its row in the RAW log among the frames. **Bus events** in the frame filter lists them alone.
+- In **Visualize**, each event is a line across the graphs; point at one to see what it is, click it to move the Trace there.
+- `bus-errors.blf` holds the same traffic. Its error frames also name the frame they hit and the error (stuff, form, CRC, bit), and it has an overload frame at 7.4 s. BLF records the error counters as one byte each, so Bus Off itself cannot be told from them: the BLF shows Error Warning, Error Passive and the return to Error Active.
 
 ## Trajectories — `parking-drive/parking-garage.asc`
 

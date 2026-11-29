@@ -6,6 +6,7 @@ import type { SignalDefinition, SignalEvent, SignalSample } from '../../core/sig
 import type { SignalCellChange } from '../../core/signal/tableChanges';
 import type { TimeDisplayMode, TimeReference } from '../../core/time/timeFormat';
 import type { ExternalCsvTimeBase } from '../../core/project/schema';
+import type { BusEventKind } from '../../core/frame/busEvent';
 
 export interface VisualizeViewDefinition {
   readonly id: string;
@@ -189,10 +190,28 @@ export interface SignalSeriesDto {
 export interface MeasuredSignalDto { readonly signalId: string; readonly sample: SignalSample; }
 
 
+/** A bus event in the list under the RAW log, with the frames just before and after it on its channel. */
+export interface BusEventRowDto {
+  /** The event's id, to find its RAW log row by. It stays the same while the log is read, also when an earlier event arrives later. */
+  readonly index: number;
+  readonly time: number;
+  readonly channel: number;
+  readonly kind: BusEventKind;
+  readonly label: string;
+  readonly canId: string;
+  readonly detail: string;
+  readonly direction?: 'Rx' | 'Tx';
+  readonly tec?: number;
+  readonly rec?: number;
+  readonly before?: { readonly canId: string; readonly name: string; readonly deltaMs: number };
+  readonly after?: { readonly canId: string; readonly name: string; readonly deltaMs: number };
+}
+
 export interface RawRowDto {
   readonly id: string;
   readonly time: number;
-  readonly direction: 'Rx' | 'Tx';
+  /** Empty for a bus event that does not say. */
+  readonly direction: 'Rx' | 'Tx' | '';
   readonly canId: string;
   readonly name: string;
   readonly channel: number;
@@ -206,6 +225,8 @@ export interface RawRowDto {
   readonly definitionId?: string;
   readonly decoded: boolean;
   readonly diagnostics: readonly { readonly code: string; readonly message: string }[];
+  /** Set on a bus event's row (its DLC and LENGTH are then -1, shown empty). */
+  readonly busEvent?: { readonly index: number; readonly kind: BusEventKind };
 }
 
 export interface TraceSignalDto { readonly id: string; readonly name: string; readonly unit?: string; readonly value?: number; readonly valueLabel?: string; readonly timestamp?: number; /** Received before the Clip's range. */ readonly carried?: boolean; }
@@ -231,6 +252,9 @@ export type ToExtensionMessage =
   | { readonly type: 'lastFramesRequest'; readonly requestId: number; readonly timestamp: number }
   | { readonly type: 'pageRequest'; readonly requestId: number; readonly offset: number; readonly limit: number; readonly filter?: FrameFilter }
   | { readonly type: 'cancelParsing' }
+  | { readonly type: 'busEventsRequest' }
+  /** The RAW log row of a bus event under the filter. */
+  | { readonly type: 'busEventRowRequest'; readonly requestId: number; readonly index: number; readonly filter?: FrameFilter }
   | { readonly type: 'autoFitSampleRequest'; readonly requestId: number; readonly filter?: FrameFilter }
   | { readonly type: 'openFrameDefinition'; readonly definitionId: string }
   | { readonly type: 'registerFrame'; readonly canId: number; readonly extended: boolean; readonly frameLength: number }
@@ -280,13 +304,18 @@ export type ToWebviewMessage =
   | { readonly type: 'init'; readonly place?: string; readonly groupName?: string; readonly viewSettingsScope?: 'file' | 'group'; readonly fileName: string; readonly parsing: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[]; readonly viewState?: LogViewState; readonly clip?: { readonly name: string; readonly startTimestamp?: number; readonly endTimestamp?: number }; readonly timeReference?: TimeReference }
   /** The log's start became known while it was being read. */
   | { readonly type: 'timeReference'; readonly reference: TimeReference }
-  | { readonly type: 'page'; readonly requestId: number; readonly offset: number; readonly total: number; readonly generation: number; readonly rows: readonly RawRowDto[]; readonly complete?: boolean }
+  /** `events`: how many of the `total` rows are bus events. */
+  | { readonly type: 'page'; readonly requestId: number; readonly offset: number; readonly total: number; readonly events?: number; readonly generation: number; readonly rows: readonly RawRowDto[]; readonly complete?: boolean }
   | { readonly type: 'progress'; readonly frames: number; readonly bytesRead: number; readonly totalBytes: number; readonly channels: readonly number[] }
   | { readonly type: 'parseComplete'; readonly cancelled: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[] }
   | { readonly type: 'sourceDiagnostics'; readonly groups: readonly DiagnosticGroup[]; readonly total: number }
   | { readonly type: 'analysisDiagnostics'; readonly groups: readonly DiagnosticGroup[]; readonly total: number }
   | { readonly type: 'autoFitSample'; readonly requestId: number; readonly rows: readonly RawRowDto[] }
   | { readonly type: 'definitionsChanged' }
+  /** The log's bus events (at most the first BUS_EVENT_LIST_LIMIT) and how many it has in all. */
+  | { readonly type: 'busEvents'; readonly rows: readonly BusEventRowDto[]; readonly total: number }
+  /** Undefined `row`: the filter hides the event. */
+  | { readonly type: 'busEventRow'; readonly requestId: number; readonly row?: number }
   | { readonly type: 'analysisProgress'; readonly processed: number; readonly total: number }
   /** More frames were read for the RAW filter (`complete` once all were): pages are asked again. */
   | { readonly type: 'searchProgress'; readonly complete: boolean }

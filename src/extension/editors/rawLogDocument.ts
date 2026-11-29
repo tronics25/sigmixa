@@ -30,11 +30,13 @@ import { isMdfFileName, parseMdfFile, seriesLabel, type MdfParseSummary, type Md
 import { canDecodeInParallel, canDecodeStoredInParallel, canLoadInParallel, decodeStoredInParallel, loadAscInParallel, loadBlfInParallel, loadMdfInParallel, parallelLoadSettings, type LoadedChunk, type ParallelLoadOptions } from '../../parsers/parallel/parallelLoad';
 import type { PackedSignals } from '../../parsers/parallel/packedFrames';
 import { ROW_DONE, ROW_SIGNALS, type DecodeSpec } from '../../parsers/parallel/chunkDecoder';
-import type { RawRowDto } from './rawLogProtocol';
+import type { BusEventRowDto, RawRowDto } from './rawLogProtocol';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { createManualDecodeContext, decodeManualDerived, decodeManualFrame, derivedBeforeFilter, formatDecodedSignal, type ManualDecodedSignal } from '../../core/manual/manualDecoder';
 import type { CanFrame } from '../../core/frame/canFrame';
 import { formatCanId } from '../../core/frame/canId';
+import { BUS_EVENT_LABELS, BusEventList, busEventDetail, busEventOf, type BusEvent } from '../../core/frame/busEvent';
+import { busEventMatches, mergedSlice, monotonicRanks, type BusEventFilter } from '../../core/frame/busEventRows';
 import { InMemorySignalStore, type SignalFrameRef } from '../../core/signal/signalStore';
 import { PluginFrameTags } from './pluginFrameTags';
 import { signalDefinitionFor } from '../../core/manual/manualDefinition';
@@ -60,7 +62,12 @@ export type DocumentUpdate =
   | { readonly type: 'searchProgress'; readonly complete: boolean }
   | { readonly type: 'analysisComplete'; readonly processed: number; readonly cancelled: boolean }
   | { readonly type: 'timeReference'; readonly reference: TimeReference }
+  /** The log's bus events changed (more were read): the list is asked for again. */
+  | { readonly type: 'busEvents'; readonly total: number }
   | { readonly type: 'complete'; readonly summary: LogParseSummary };
+
+/** Bus events listed under the RAW log at most (the RAW log itself pages through all of them). */
+export const BUS_EVENT_LIST_LIMIT = 5000;
 
 const LAST_FRAME_REFRESH_MS = 1000;
 /** Shortest time between progress updates while a log is read. */
@@ -78,6 +85,10 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** Parser, External CSV and storage findings, grouped; positions are source lines. */
   private sourceDiagnostics = new DiagnosticTally('line');
   private sourceDiagnosticsPublishedAt = 0;
+  /** Error and overload frames and error state changes the log recorded, in time order. */
+  readonly busEvents = new BusEventList();
+  private busEventsPublishedAt = 0;
+  private busEventRanks?: { readonly key: string; readonly indexes: readonly number[]; readonly ranks: Int32Array };
   /** Decode and Plugin findings for every analysed frame, independent of which rows the RAW view has loaded. */
   private analysisDiagnostics = new DiagnosticTally();
   private analysisDiagnosticsPublishedAt = 0;
@@ -137,7 +148,15 @@ export class RawLogDocument implements vscode.CustomDocument {
       sourceId,
       signal: this.abortController.signal,
       onDiagnostics: (diagnostics: readonly Diagnostic[]) => {
-        this.addSourceDiagnostics(diagnostics);
+        // Bus events come with the diagnostics, in order; they are listed apart and not counted as diagnostics.
+        let rest: Diagnostic[] | undefined;
+        for (const [index, item] of diagnostics.entries()) {
+          const event = busEventOf(item);
+          if (event) { this.busEvents.add(event); rest ??= diagnostics.slice(0, index); } else rest?.push(item);
+        }
+        if (rest) this.publishBusEvents();
+        const remaining = rest ?? diagnostics;
+        if (remaining.length) this.addSourceDiagnostics(remaining);
       },
       onTimeReference: (reference: TimeReference) => { this.reference = reference; this.updates.fire({ type: 'timeReference', reference }); },
       onProgress: (progress: { readonly framesParsed: number; readonly bytesRead: number; readonly totalBytes: number }) => {
@@ -188,7 +207,8 @@ export class RawLogDocument implements vscode.CustomDocument {
       // On a large log, giving back the columns' spare room takes seconds: it is done in steps afterwards.
       const store = this.signalStore; store.finalize({ deferTrim: true }); void runScan(store.trimSteps());
       this.publishAnalysisDiagnostics(this.analysisDiagnostics, true);
-      this.publishSourceDiagnostics(true);
+      if (this.busEvents.dropped) this.addSourceDiagnostics([{ id: `${sourceId}:bus-event-limit`, source: 'parser', code: 'BUS_EVENT_LIMIT', severity: 'warning', message: `The log has more than ${this.busEvents.limit.toLocaleString('en-US')} bus events; the ${this.busEvents.dropped.toLocaleString('en-US')} after them are not listed.`, location: { sourceId } }]);
+      this.publishSourceDiagnostics(true); this.publishBusEvents(true);
       const completeSummary = { ...summary, diagnostics: this.sourceDiagnostics.total };
       this.updates.fire({ type: 'complete', summary: completeSummary });
       return completeSummary;
@@ -251,14 +271,122 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** Why the log could not be read, when reading failed (explained for the user). */
   get readError(): string | undefined { return this.readErrorMessage; }
 
-  query(query: FramePageQuery, project: SigMixaProject, revision: number): { rows: RawRowDto[]; offset: number; total: number; generation: number } { return this.serving(() => this.queryNow(query, project, revision)); }
+  query(query: FramePageQuery, project: SigMixaProject, revision: number): { rows: RawRowDto[]; offset: number; total: number; events: number; generation: number; complete?: boolean } { return this.serving(() => this.queryNow(query, project, revision)); }
 
-  private queryNow(query: FramePageQuery, project: SigMixaProject, revision: number): { rows: RawRowDto[]; offset: number; total: number; generation: number } {
+  private queryNow(query: FramePageQuery, project: SigMixaProject, revision: number): { rows: RawRowDto[]; offset: number; total: number; events: number; generation: number; complete?: boolean } {
     this.setProject(project, revision);
-    const filter = this.scopedFilter(query.filter); const context = this.queryContext(filter);
-    const page = this.store.query({ ...query, filter }, context);
+    const page = this.mergedPage(query);
     if (page.complete === false) this.continueSearch();
-    return { ...page, rows: page.rows.map((frame) => this.toRow(frame)) };
+    return { offset: page.offset, total: page.total, events: page.events, generation: page.generation, ...(page.complete === undefined ? {} : { complete: page.complete }), rows: page.items.map((item) => 'frame' in item ? this.toRow(item.frame) : this.toEventRow(item.event, item.index)) };
+  }
+
+  /** The RAW filter without the bus events choice, for the frames; undefined when nothing is left. */
+  private frameFilter(filter: BusEventFilter | undefined): FrameFilter | undefined {
+    if (!filter) return undefined;
+    const { busEvents: _busEvents, ...rest } = filter;
+    return Object.keys(rest).length ? rest : undefined;
+  }
+
+  /**
+   * Rows `offset`… of the RAW log: the frames the filter shows, with each bus event it shows after the frames up to its
+   * time (or the events alone when it asks for them). `wait`: the filter is applied as far as the rows need, however long.
+   */
+  private mergedPage(query: FramePageQuery, wait = false): { readonly items: readonly ({ readonly frame: CanFrame } | { readonly event: BusEvent; readonly index: number })[]; readonly offset: number; readonly total: number; readonly events: number; readonly generation: number; readonly complete?: boolean } {
+    const scoped = this.scopedFilter(query.filter) as BusEventFilter | undefined; const filter = this.frameFilter(scoped); const context = this.queryContext(filter);
+    const offset = Math.max(0, Math.floor(query.offset)); const limit = Math.min(2000, Math.max(1, Math.floor(query.limit)));
+    const all = this.busEvents.all();
+    if (scoped?.busEvents) {
+      const listed = this.listedBusEvents(scoped);
+      return { offset, total: listed.length, events: listed.length, generation: this.store.generation, items: listed.slice(offset, offset + limit).map((index) => ({ event: all[index], index })) };
+    }
+    if (!this.busEvents.length) {
+      const page = this.store.query({ offset, limit, filter }, context, { wait });
+      return { offset, total: page.total, events: 0, generation: page.generation, ...(page.complete === undefined ? {} : { complete: page.complete }), items: page.rows.map((frame) => ({ frame })) };
+    }
+    // The filter is applied as far as these rows need first, so the events are placed among the frames found.
+    const probe = this.store.query({ offset, limit, filter }, context, { wait });
+    const { indexes, ranks } = this.busEventPlaces(scoped, probe.total);
+    const slice = mergedSlice(ranks, probe.total, offset, limit);
+    const frameCount = slice.items.filter((item) => 'frame' in item).length;
+    const frames = frameCount ? this.store.query({ offset: slice.frameOffset, limit: frameCount, filter }, context, { wait }).rows : [];
+    const items: ({ frame: CanFrame } | { event: BusEvent; index: number })[] = []; let next = 0;
+    for (const item of slice.items) {
+      if ('event' in item) items.push({ event: all[indexes[item.event]], index: indexes[item.event] });
+      else if (next < frames.length) items.push({ frame: frames[next++] });
+    }
+    return { offset, total: probe.total + indexes.length, events: indexes.length, generation: probe.generation, ...(probe.complete === undefined ? {} : { complete: probe.complete }), items };
+  }
+
+  /** The indexes (in `busEvents.all()`) of the events the RAW filter shows. */
+  private listedBusEvents(filter: BusEventFilter | undefined): number[] {
+    const all = this.busEvents.all(); const listed: number[] = [];
+    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter)) listed.push(index);
+    return listed;
+  }
+
+  /** The events the filter shows and, for each, the frames it shows at or before its time (the last page query's filter). */
+  private busEventPlaces(scoped: BusEventFilter | undefined, matched: number): { readonly indexes: readonly number[]; readonly ranks: Int32Array } {
+    const key = JSON.stringify([scoped ?? {}, this.store.generation, this.busEvents.generation, matched]);
+    if (this.busEventRanks?.key === key) return this.busEventRanks;
+    const all = this.busEvents.all(); const indexes = this.listedBusEvents(scoped);
+    const ranks = new Int32Array(indexes.length);
+    for (let index = 0; index < indexes.length; index++) ranks[index] = Math.min(matched, this.store.rankAtTime(all[indexes[index]].timestamp));
+    monotonicRanks(ranks);
+    this.busEventRanks = { key, indexes, ranks }; return this.busEventRanks;
+  }
+
+  /** The RAW log row of the bus event with id `eventId` (as the list gives it) under `filter`; undefined when the filter hides it. */
+  busEventRow(eventId: number, filter: FrameFilter | undefined, project: SigMixaProject, revision: number): number | undefined {
+    this.setProject(project, revision);
+    const index = this.busEvents.positionOf(eventId); if (index === undefined) return undefined;
+    const scoped = this.scopedFilter(filter) as BusEventFilter | undefined; const frames = this.frameFilter(scoped);
+    if (scoped?.busEvents) { const listed = this.listedBusEvents(scoped).indexOf(index); return listed < 0 ? undefined : listed; }
+    // Every frame up to the event's time is matched first, so its place is exact.
+    const event = this.busEvents.all()[index]; if (!event) return undefined;
+    const context = this.queryContext(frames);
+    let probe = this.store.query({ offset: 0, limit: 1, filter: frames }, context);
+    // A filter still being applied is applied further while every frame it found so far is at or before the event.
+    while (probe.complete === false && this.store.rankAtTime(event.timestamp) >= probe.total) probe = this.store.query({ offset: probe.total + 50_000, limit: 1, filter: frames }, context, { wait: true });
+    const { indexes, ranks } = this.busEventPlaces(scoped, probe.total);
+    const at = indexes.indexOf(index);
+    return at < 0 ? undefined : ranks[at] + at;
+  }
+
+  /**
+   * The log's bus events (the first BUS_EVENT_LIST_LIMIT in the Clip's range), each with the frames just before and just after
+   * it on its channel.
+   */
+  busEventList(): { readonly rows: readonly BusEventRowDto[]; readonly total: number } {
+    const all = this.busEvents.all(); const rows: BusEventRowDto[] = []; let total = 0;
+    const neighbour = (frame: CanFrame | undefined, time: number) => frame && { canId: formatCanId(frame.canId, frame.extended), deltaMs: (frame.timestamp - time) * 1000, name: this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`)?.name ?? '' };
+    for (let index = 0; index < all.length; index++) {
+      const event = all[index];
+      if (this.scope && (event.timestamp < this.scope.start || event.timestamp > this.scope.end)) continue;
+      total++; if (rows.length >= BUS_EVENT_LIST_LIMIT) continue;
+      const before = neighbour(this.store.frameNearTime(event.timestamp, event.channel, -1), event.timestamp);
+      const after = neighbour(this.store.frameNearTime(event.timestamp, event.channel, 1), event.timestamp);
+      rows.push({ index: this.busEvents.idAt(index), time: event.timestamp, channel: event.channel, kind: event.kind, label: BUS_EVENT_LABELS[event.kind], canId: event.canId === undefined ? '' : formatCanId(event.canId, event.extended ?? false), detail: busEventDetail(event), ...(event.direction ? { direction: event.direction } : {}), ...(event.tec === undefined ? {} : { tec: event.tec }), ...(event.rec === undefined ? {} : { rec: event.rec }), ...(before ? { before } : {}), ...(after ? { after } : {}) });
+    }
+    return { rows, total };
+  }
+
+  /** Throttled while parsing; `force` publishes the settled result. */
+  private publishBusEvents(force = false): void {
+    const now = Date.now();
+    if (!force && now - this.busEventsPublishedAt < 1000) return;
+    this.busEventsPublishedAt = now;
+    this.updates.fire({ type: 'busEvents', total: this.busEvents.length });
+  }
+
+  private toEventRow(event: BusEvent, position: number): RawRowDto {
+    const index = this.busEvents.idAt(position);
+    const detail = busEventDetail(event);
+    const content = [detail, event.tec === undefined ? '' : `TEC ${event.tec}`, event.rec === undefined ? '' : `REC ${event.rec}`].filter(Boolean).join(' · ');
+    return {
+      id: `bus:${index}`, time: event.timestamp, direction: event.direction ?? '', canId: event.canId === undefined ? '' : formatCanId(event.canId, event.extended ?? false),
+      canIdValue: event.canId ?? -1, extended: event.extended ?? false, decoded: false, name: BUS_EVENT_LABELS[event.kind], channel: event.channel,
+      dlc: -1, length: -1, rawContent: content, decodedContent: '', diagnostics: [], busEvent: { index, kind: event.kind },
+    };
   }
 
   /** Reads the rest of the log for the RAW filter in short steps, telling the screen as matches are found. */
@@ -812,19 +940,19 @@ export class RawLogDocument implements vscode.CustomDocument {
     this.setProject(project, revision); const normalized = normalizeRanges(ranges); const selectedCount = normalized.reduce((sum, range) => sum + range.end - range.start + 1, 0);
     if (selectedCount > 100_000) throw new Error('Select at most 100,000 RAW Log rows at once.');
     const lines: string[] = includeHeader ? [`${this.exportTimeLabel(timeDisplay)}\tTX/RX\tCAN ID\tNAME\tCH\tDLC\tLENGTH\tCONTENT`] : [];
-    const scoped = this.scopedFilter(filter); const context = this.queryContext(scoped); let count = 0; let length = lines[0]?.length ?? 0;
+    let count = 0; let length = lines[0]?.length ?? 0;
     for (const range of normalized) {
       let offset = range.start;
       while (offset <= range.end) {
-        const page = this.store.query({ offset, limit: Math.min(2000, range.end - offset + 1), filter: scoped }, context, { wait: true });
-        if (!page.rows.length) break;
-        for (const frame of page.rows) {
-          const row = this.toRow(frame); const content = contentMode === 'raw' ? row.rawContent : row.decodedContent || row.rawContent;
-          const line = [this.exportTime(row.time, timeDisplay, (value) => value.toFixed(6)), row.direction, row.canId, row.name, row.channel, row.dlc, row.length, content].map(cleanTsvCell).join('\t');
+        const page = this.mergedPage({ offset, limit: Math.min(2000, range.end - offset + 1), filter }, true);
+        if (!page.items.length) break;
+        for (const item of page.items) {
+          const row = 'frame' in item ? this.toRow(item.frame) : this.toEventRow(item.event, item.index); const content = contentMode === 'raw' ? row.rawContent : row.decodedContent || row.rawContent;
+          const line = [this.exportTime(row.time, timeDisplay, (value) => value.toFixed(6)), row.direction, row.canId, row.name, row.channel, row.busEvent ? '' : row.dlc, row.busEvent ? '' : row.length, content].map(cleanTsvCell).join('\t');
           length += line.length + 2; if (length > 16_000_000) throw new Error('The selected RAW Log text is too large to copy or open at once.');
           lines.push(line); count++;
         }
-        offset += page.rows.length;
+        offset += page.items.length;
       }
     }
     return { text: `${lines.join('\r\n')}\r\n`, count };
