@@ -177,6 +177,8 @@ export interface SignalTableRowDto {
   readonly values: Readonly<Record<string, number>>;
   readonly valueLabels?: Readonly<Record<string, string>>;
   readonly changes?: Readonly<Record<string, SignalCellChange>>;
+  /** The find bar's search matches the row. */
+  readonly found?: true;
 }
 
 export interface SignalSeriesDto {
@@ -231,6 +233,8 @@ export interface RawRowDto {
   readonly e2e?: E2EIssueDto;
   /** Set on a bus event's row (its DLC and LENGTH are then -1, shown empty). */
   readonly busEvent?: { readonly index: number; readonly kind: BusEventKind };
+  /** The find bar's search matches the row. */
+  readonly found?: true;
 }
 
 /** Why a frame failed its E2E check: `kinds` is a mask of E2E_CRC, E2E_REPEATED, E2E_JUMP, E2E_COUNTER_RANGE and E2E_DATA_ID (core/e2e/e2e). */
@@ -268,7 +272,15 @@ export type ToExtensionMessage =
   /** `shown` is the settings the view showed when it sent the message, so a view not yet reloaded cannot save into the other one. */
   | { readonly type: 'setViewSettingsScope'; readonly scope: 'file' | 'group'; readonly shown?: 'file' | 'group'; readonly state: LogViewState }
   | { readonly type: 'lastFramesRequest'; readonly requestId: number; readonly timestamp: number }
-  | { readonly type: 'pageRequest'; readonly requestId: number; readonly offset: number; readonly limit: number; readonly filter?: FrameFilter }
+  /** `find`: the find bar's search; the rows it matches come marked `found`. */
+  | { readonly type: 'pageRequest'; readonly requestId: number; readonly offset: number; readonly limit: number; readonly filter?: FrameFilter; readonly find?: FrameFilter }
+  /**
+   * The find bar (RAW Log: `filter` and `find`; Table: its Signals and condition `text`): the match to go to from row
+   * `from` (`first`: at or after it), or (`count`) only how many there are and which one `from` is.
+   */
+  | { readonly type: 'findRequest'; readonly requestId: number; readonly view: 'raw' | 'table'; readonly text: string; readonly filter?: FrameFilter; readonly find?: FrameFilter; readonly selectedIds?: readonly string[]; readonly from?: number; readonly direction: 'first' | 'next' | 'previous' | 'count' }
+  /** The find bar was closed. */
+  | { readonly type: 'findClose' }
   | { readonly type: 'cancelParsing' }
   | { readonly type: 'busEventsRequest' }
   /** The RAW log row of a bus event under the filter. */
@@ -287,7 +299,7 @@ export type ToExtensionMessage =
   /** The Table shows only rows matching this condition (empty: all rows). */
   | { readonly type: 'signalTableCondition'; readonly condition: string }
   | { readonly type: 'signalCatalogRequest'; readonly requestId: number; readonly view: 'table' | 'timeSeries' | 'trajectory' }
-  | { readonly type: 'signalTablePageRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly offset: number; readonly limit: number }
+  | { readonly type: 'signalTablePageRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly offset: number; readonly limit: number; readonly find?: string }
   | { readonly type: 'signalTableSampleRequest'; readonly requestId: number; readonly selectedIds: readonly string[] }
   | { readonly type: 'signalTableRowsRequest'; readonly action: 'copy' | 'open'; readonly ranges: readonly { readonly start: number; readonly end: number }[]; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
   /** `joined`: the axes of a trajectory, put together by their times, so they are thinned together. */
@@ -338,6 +350,10 @@ export type ToWebviewMessage =
   | { readonly type: 'analysisProgress'; readonly processed: number; readonly total: number }
   /** More frames were read for the RAW filter (`complete` once all were): pages are asked again. */
   | { readonly type: 'searchProgress'; readonly complete: boolean }
+  /** More frames were read for the RAW Log's find (`complete` once all were): its count is asked again. */
+  | { readonly type: 'findProgress'; readonly complete: boolean }
+  /** `total`: matches found so far (all once `complete`); `row`/`index`: the match gone to (or, when counting, the one at `from`). */
+  | { readonly type: 'findResult'; readonly requestId: number; readonly view: 'raw' | 'table'; readonly total: number; readonly complete: boolean; readonly index?: number; readonly row?: number }
   | { readonly type: 'analysisComplete'; readonly processed: number; readonly cancelled: boolean }
   /** The E2E check found more failed frames, or its settings changed: rows, frame timing and the Trace ask for theirs again. */
   | { readonly type: 'e2eChanged' }

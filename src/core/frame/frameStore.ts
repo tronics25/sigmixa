@@ -737,6 +737,19 @@ export function nearestInSorted(timestamps: ArrayLike<number>, timestamp: number
 
 function lowerBound(values: ArrayLike<number>, target: number): number { let low = 0; let high = values.length; while (low < high) { const middle = (low + high) >>> 1; if (values[middle] < target) low = middle + 1; else high = middle; } return low; }
 function upperBound(values: ArrayLike<number>, target: number): number { let low = 0; let high = values.length; while (low < high) { const middle = (low + high) >>> 1; if (values[middle] <= target) low = middle + 1; else high = middle; } return low; }
+/**
+ * A test of one frame against a filter, as a page query applies it (`frame` makes the frame only when it is needed: a
+ * condition decides from the ordinal alone). Undefined when the filter keeps every frame.
+ */
+export function frameMatcher(filter: FrameFilter | undefined, context?: FrameQueryContext): ((ordinal: number, frame: () => CanFrame | undefined) => boolean) | undefined {
+  if (!filter || JSON.stringify(filter) === '{}') return undefined;
+  const pattern = compileSearchPattern(filter); const condition = Boolean(filter.condition?.trim());
+  return (ordinal, frame) => {
+    if (condition && !context?.condition?.matches(ordinal)) return false;
+    const made = frame(); return made !== undefined && matches(made, ordinal, filter, context, pattern);
+  };
+}
+
 function compileSearchPattern(filter: FrameFilter | undefined): RegExp | null | undefined { if (!filter?.searchRegex || !filter.search?.trim()) return undefined; try { return new RegExp(filter.search, 'i'); } catch { return null; } }
 function canKey(canId: number, extended: boolean): string { return `${extended ? 'e' : 's'}:${canId}`; }
 function appendIndex<K>(map: Map<K, OrdinalIndex>, key: K, ordinal: number): void { let index = map.get(key); if (!index) { index = new OrdinalIndex(); map.set(key, index); } index.push(ordinal); }

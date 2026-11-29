@@ -1,6 +1,7 @@
 import { parseCondition } from '../../core/condition/conditionExpression';
 import { splitConditionParts } from '../shared/conditionForm';
 import { rawTimeBound, stricterTimeBound, type RawTimeBound } from './rawTimeBounds';
+import type { FrameFilter } from '../../core/frame/frameStore';
 
 /** A keyword written alone, without quotes: words with nothing a condition is made of. */
 export const plainKeyword = (text: string) => !/[[\]<>=!()&|"/]/.test(text) && !/(^|\s)(and|or|not|for|changes)(\s|$)/i.test(text);
@@ -116,5 +117,20 @@ export function rawBoxFilter(text: string, toTimestamp: (literal: string) => num
     ...(keyword ? { keyword: keyword.value, regex: keyword.regex } : {}),
     ...(from ? { timeStart: toTimestamp(from.value), ...(from.exclusive ? { timeStartExclusive: true as const } : {}) } : {}),
     ...(to ? { timeEnd: toTimestamp(to.value), ...(to.exclusive ? { timeEndExclusive: true as const } : {}) } : {}),
+  };
+}
+
+/** A start after the end (or equal, with a strict side) keeps no row: the box says so instead of filtering. */
+export function rawRangeInvalid(box: RawBoxFilter): boolean {
+  return box.timeStart !== undefined && box.timeEnd !== undefined && (box.timeStart > box.timeEnd || (box.timeStart === box.timeEnd && Boolean(box.timeStartExclusive || box.timeEndExclusive)));
+}
+
+/** The frame filter a box's text stands for (the RAW Log's filter, and its find bar's search); `contentMode`: the CONTENT a keyword is looked for in. */
+export function rawFrameFilter(box: RawBoxFilter, contentMode: 'raw' | 'decoded'): FrameFilter {
+  const { condition, keyword, direction, channel, timeStart, timeEnd, decoded } = box;
+  return {
+    ...(condition ? { condition } : {}), ...(keyword ? { search: keyword, searchRegex: Boolean(box.regex), searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
+    ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart, ...(box.timeStartExclusive ? { timeStartExclusive: true } : {}) } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd, ...(box.timeEndExclusive ? { timeEndExclusive: true } : {}) } : {}),
+    ...(decoded === 'e2e' ? { e2eFailures: true } : decoded === 'bus' ? { busEvents: true } : decoded ? { decoded: decoded === 'true' } : {}),
   };
 }

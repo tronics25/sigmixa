@@ -27,7 +27,8 @@ import { watchedSteps } from '../../core/storage/steps';
 import { E2EScan } from '../../core/e2e/e2eScan';
 import type { E2EIssueDto } from './rawLogProtocol';
 
-import { adjacentInSorted, ChunkedFrameStore, nearestInSorted, type FrameFilter, type FramePageQuery, type PackedFrameColumns } from '../../core/frame/frameStore';
+import { adjacentInSorted, ChunkedFrameStore, frameMatcher, nearestInSorted, type FrameFilter, type FramePageQuery, type PackedFrameColumns } from '../../core/frame/frameStore';
+import { arrayMatches, findTarget, FrameFindScan, matchIndexOf, matchRow, type FindDirection, type FindMatches } from '../../core/frame/frameFind';
 import { parseAscFile, type AscParseSummary } from '../../parsers/asc/parseAscStream';
 import { parseBlfFile, type BlfParseSummary } from '../../parsers/blf/parseBlf';
 import { isCsvLogFileName, parseCsvLogFile } from '../../parsers/csv/parseCsvLog';
@@ -68,6 +69,8 @@ export type DocumentUpdate =
   | { readonly type: 'analysisProgress'; readonly processed: number; readonly total: number }
   /** More frames were read for the RAW filter; `complete` once all were. */
   | { readonly type: 'searchProgress'; readonly complete: boolean }
+  /** More frames were read for the RAW Log's find (`complete` once all were). */
+  | { readonly type: 'findProgress'; readonly complete: boolean }
   | { readonly type: 'analysisComplete'; readonly processed: number; readonly cancelled: boolean }
   | { readonly type: 'timeReference'; readonly reference: TimeReference }
   /** The E2E check found more failed frames, or finished after its settings changed: E2E marks are asked again. */
@@ -84,6 +87,11 @@ const LAST_FRAME_REFRESH_MS = 1000;
 const PROGRESS_MS = 250;
 /** One background step of a RAW filter over a large log. */
 const SEARCH_STEP_MS = 30;
+/** How long a find request reads frames itself before the rest is read in the background. */
+const FIND_REQUEST_MS = 40;
+
+/** Where a find stands: matches found (all of them once `complete`), and the match gone to or the one at the row asked about. */
+export interface FindResult { readonly total: number; readonly complete: boolean; readonly index?: number; readonly row?: number }
 
 export class RawLogDocument implements vscode.CustomDocument {
   readonly store = new ChunkedFrameStore();
@@ -115,6 +123,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** Advanced when the project changes, so a Trace index being built for the previous one is dropped. */
   private traceEpoch = 0;
   private searchStep?: NodeJS.Immediate; private searchNotifiedAt = 0;
+  private findStepHandle?: NodeJS.Immediate; private findNotifiedAt = 0;
   private lastSearchTags?: { readonly frame: CanFrame; readonly revision: number; readonly tags: readonly string[] };
   private projectRevision = -1;
   private analysisRevision = -1;
@@ -287,13 +296,103 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** Why the log could not be read, when reading failed (explained for the user). */
   get readError(): string | undefined { return this.readErrorMessage; }
 
-  query(query: FramePageQuery, project: SigMixaProject, revision: number): { rows: RawRowDto[]; offset: number; total: number; events: number; generation: number; complete?: boolean } { return this.serving(() => this.queryNow(query, project, revision)); }
+  /** `find`: the find bar's search; the rows it matches are marked `found`. */
+  query(query: FramePageQuery, project: SigMixaProject, revision: number, find?: FrameFilter): { rows: RawRowDto[]; offset: number; total: number; events: number; generation: number; complete?: boolean } { return this.serving(() => this.queryNow(query, project, revision, find)); }
 
-  private queryNow(query: FramePageQuery, project: SigMixaProject, revision: number): { rows: RawRowDto[]; offset: number; total: number; events: number; generation: number; complete?: boolean } {
+  private queryNow(query: FramePageQuery, project: SigMixaProject, revision: number, find?: FrameFilter): { rows: RawRowDto[]; offset: number; total: number; events: number; generation: number; complete?: boolean } {
     this.setProject(project, revision);
     const page = this.mergedPage(query);
     if (page.complete === false) this.continueSearch();
-    return { offset: page.offset, total: page.total, events: page.events, generation: page.generation, ...(page.complete === undefined ? {} : { complete: page.complete }), rows: page.items.map((item) => 'frame' in item ? this.toRow(item.frame) : this.toEventRow(item.event, item.index)) };
+    const found = find ? this.findTests(find) : undefined;
+    return { offset: page.offset, total: page.total, events: page.events, generation: page.generation, ...(page.complete === undefined ? {} : { complete: page.complete }), rows: page.items.map((item) => {
+      const row = 'frame' in item ? this.toRow(item.frame) : this.toEventRow(item.event, item.index);
+      return found && ('frame' in item ? found.frame(item.frame) : found.event(item.index)) ? { ...row, found: true } : row;
+    }) };
+  }
+
+  /** Whether a frame (and a bus event, by its index in `busEvents.all()`) matches the find bar's search. */
+  private findTests(find: FrameFilter): { readonly frame: (frame: CanFrame) => boolean; readonly event: (index: number) => boolean } {
+    const matcher = this.findFrameTest(find);
+    const names = find.condition?.trim() ? this.conditionNames() : undefined; const end = this.wholeRange()?.end; const all = this.busEvents.all();
+    return {
+      frame: (frame) => matcher(this.store.ordinalOf(frame) ?? -1, () => frame),
+      event: (index) => all[index] !== undefined && busEventMatches(all[index], find, names, this.reference, end),
+    };
+  }
+
+  /** The find's test of a frame: as the filter would keep it (asking for bus events, no frame). */
+  private findFrameTest(find: FrameFilter): (ordinal: number, frame: () => CanFrame | undefined) => boolean {
+    if ((find as BusEventFilter).busEvents) return () => false;
+    return frameMatcher(find, this.queryContext(find)) ?? (() => true);
+  }
+
+  /** The RAW Log's find inside its filter, made again when either changes (see `rawFindState`). */
+  private rawFindState?: {
+    readonly key: string; readonly scoped?: BusEventFilter; readonly find: FrameFilter; readonly scan?: FrameFindScan;
+    /** The bus events listed among the frames (indexes in `busEvents.all()`), and those the search matches. */
+    readonly listed: readonly number[]; events?: { readonly key: number; readonly rows: readonly number[] };
+  };
+
+  /**
+   * The RAW Log's find: the rows (as the filter lists them, bus events included) the search matches, how many, and the
+   * match to go to from row `from` (`count`: only which match `from` is). Frames are read in steps: what is not read
+   * within this request is read in the background, telling the screen (`findProgress`) as matches are found.
+   */
+  rawFind(request: { readonly filter?: FrameFilter; readonly find: FrameFilter; readonly from?: number; readonly direction: FindDirection | 'count' }, project: SigMixaProject, revision: number): FindResult {
+    return this.serving(() => {
+      this.setProject(project, revision);
+      const state = this.rawFindScan(request.filter, request.find);
+      if (state.scan && !state.scan.step(FIND_REQUEST_MS)) this.continueFind();
+      const { matches, rowCount, complete } = this.rawFindMatches(state);
+      return findResult(matches, rowCount, complete, request.from, request.direction);
+    });
+  }
+
+  /** The find bar was closed: its scan is dropped. */
+  closeFind(): void { this.rawFindState = undefined; if (this.findStepHandle) { clearImmediate(this.findStepHandle); this.findStepHandle = undefined; } }
+
+  private rawFindScan(filter: FrameFilter | undefined, find: FrameFilter): NonNullable<RawLogDocument['rawFindState']> {
+    const scoped = this.scopedFilter(filter) as BusEventFilter | undefined; const frames = this.frameFilter(scoped);
+    const filterContext = this.queryContext(frames); const findContext = this.queryContext(this.frameFilter(find));
+    // While the log is read the scan goes on over the frames that come; once read, a changed log is searched again.
+    const key = JSON.stringify([scoped ?? {}, find, filterContext.cacheKey, findContext.cacheKey, this.parsing ? 'parsing' : this.store.generation, this.busEvents.generation]);
+    if (this.rawFindState?.key === key) return this.rawFindState;
+    // The events listed among the frames are placed by the scan itself, as the filter's frames are counted.
+    const all = this.busEvents.all(); const listed = scoped?.busEvents || !all.length ? [] : this.listedBusEvents(scoped);
+    const scan = scoped?.busEvents ? undefined : new FrameFindScan(this.store, frameMatcher(frames, filterContext), this.findFrameTest(find), listed.map((index) => all[index].timestamp));
+    this.rawFindState = { key, scoped, find, scan, listed };
+    return this.rawFindState;
+  }
+
+  /** The find's matches as rows of the RAW Log: frames' rows shift past the bus events listed before them. */
+  private rawFindMatches(state: NonNullable<RawLogDocument['rawFindState']>): { readonly matches: FindMatches; readonly rowCount: number; readonly complete: boolean } {
+    const tests = this.findTests(state.find); const scan = state.scan;
+    if (!scan) {
+      const listed = this.listedBusEvents(state.scoped);
+      if (state.events?.key !== listed.length) state.events = { key: listed.length, rows: listed.flatMap((index, row) => tests.event(index) ? [row] : []) };
+      return { matches: arrayMatches(state.events.rows), rowCount: listed.length, complete: true };
+    }
+    const frameMatches: FindMatches = { length: scan.count, lowerBound: (row) => scan.lowerBound(row), row: (index) => scan.rowAt(index) };
+    if (!state.listed.length) return { matches: frameMatches, rowCount: scan.filtered, complete: scan.complete };
+    // Event j is row rank(j) + j, so a frame of rank r follows every event whose rank is at most r.
+    const ranks = Int32Array.from(state.listed, (_, at) => scan.eventRank(at)); monotonicRanks(ranks);
+    if (!scan.complete || !state.events) state.events = { key: 0, rows: state.listed.flatMap((index, at) => tests.event(index) ? [ranks[at] + at] : []) };
+    const events = arrayMatches(state.events.rows);
+    const frameRow = (rank: number) => { let low = 0; let high = ranks.length; while (low < high) { const middle = (low + high) >>> 1; if (ranks[middle] <= rank) low = middle + 1; else high = middle; } return rank + low; };
+    const framesBefore = (row: number) => { let low = 0; let high = scan.count; while (low < high) { const middle = (low + high) >>> 1; if (frameRow(scan.rowAt(middle)) < row) low = middle + 1; else high = middle; } return low; };
+    return { matches: { length: scan.count + events.length, lowerBound: (row) => framesBefore(row) + events.lowerBound(row) }, rowCount: scan.filtered + ranks.length, complete: scan.complete };
+  }
+
+  /** Reads the rest of the log for the RAW Log's find in short steps, telling the screen as matches are found. */
+  private continueFind(): void {
+    if (this.findStepHandle) return;
+    const step = () => {
+      this.findStepHandle = undefined; const scan = this.rawFindState?.scan; if (!scan || this.disposed) return;
+      const complete = scan.step(SEARCH_STEP_MS); const now = Date.now();
+      if (complete || now - this.findNotifiedAt >= 250) { this.findNotifiedAt = now; this.updates.fire({ type: 'findProgress', complete }); }
+      if (!complete) this.findStepHandle = setImmediate(step);
+    };
+    this.findStepHandle = setImmediate(step);
   }
 
   /** The RAW filter without the bus events choice, for the frames; undefined when nothing is left. */
@@ -525,7 +624,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     })().finally(() => { this.traceBuild = undefined; });
   }
 
-  dispose(): void { this.disposed = true; if (this.searchStep) clearImmediate(this.searchStep); this.cancel(); this.cancelAnalysis(); this.pluginHost.dispose(); this.updates.dispose(); void this.parseTask; }
+  dispose(): void { this.disposed = true; if (this.searchStep) clearImmediate(this.searchStep); if (this.findStepHandle) clearImmediate(this.findStepHandle); this.cancel(); this.cancelAnalysis(); this.pluginHost.dispose(); this.updates.dispose(); void this.parseTask; }
 
   async rebuildSignals(project: SigMixaProject, revision: number, force = false): Promise<void> {
     if (!force && revision === this.analysisRevision) { this.setProject(project, revision); return; }
@@ -647,15 +746,42 @@ export class RawLogDocument implements vscode.CustomDocument {
 
   signalCatalog(): readonly SignalDefinition[] { return this.signalStore.catalog(); }
   measuredSignalIds(): string[] { return this.signalStore.measuredSignalIds(); }
-  signalTablePage(selectedIds: readonly string[], offset: number, limit: number) {
+  /** `find`: the find bar's search; `found` holds the rows of the page it matches. */
+  signalTablePage(selectedIds: readonly string[], offset: number, limit: number, find?: string) {
     return this.serving(() => {
       const positions = this.tablePositions(selectedIds); const page = this.signalStore.tableDisplayPage(selectedIds, offset, limit, this.scope, positions);
-      return positions ? { ...page, unfiltered: this.signalStore.tableRows(selectedIds, this.scope).length } : page;
+      const matches = find?.trim() ? arrayMatches(this.tableFindRows(selectedIds, find)) : undefined;
+      const found = matches ? new Set(page.rows.map((_, index) => page.offset + index).filter((row) => matchIndexOf(matches, row, page.total) !== undefined)) : undefined;
+      return { ...page, ...(positions ? { unfiltered: this.signalStore.tableRows(selectedIds, this.scope).length } : {}), ...(found ? { found } : {}) };
     });
   }
 
+  /** The Table's find: as `rawFind`, over the rows the Table's condition shows. */
+  signalTableFind(selectedIds: readonly string[], find: string, from: number | undefined, direction: FindDirection | 'count'): FindResult {
+    return this.serving(() => {
+      const rows = this.tableFindRows(selectedIds, find); const shown = this.tablePositions(selectedIds);
+      return findResult(arrayMatches(rows), shown ? shown.length : this.signalStore.tableRows(selectedIds, this.scope).length, true, from, direction);
+    });
+  }
+
+  private tableFindCache?: { readonly found: Uint32Array; readonly shown: Uint32Array; readonly rows: Uint32Array };
+  /** The rows of the Table (as its condition shows them) the find's condition matches, ascending. */
+  private tableFindRows(selectedIds: readonly string[], find: string): Uint32Array {
+    const found = this.tablePositions(selectedIds, find.trim()) ?? new Uint32Array(0); const shown = this.tablePositions(selectedIds);
+    if (!shown) return found;
+    // Positions are cached by everything they depend on, so the same arrays mean the same rows.
+    if (this.tableFindCache?.found === found && this.tableFindCache.shown === shown) return this.tableFindCache.rows;
+    const rows = new Uint32Array(Math.min(found.length, shown.length)); let count = 0;
+    for (let row = 0, at = 0; row < shown.length && at < found.length; ) {
+      if (shown[row] === found[at]) { rows[count++] = row; row++; at++; } else if (shown[row] < found[at]) row++; else at++;
+    }
+    this.tableFindCache = { found, shown, rows: rows.slice(0, count) };
+    return this.tableFindCache.rows;
+  }
+
   private tableCondition = '';
-  private tablePositionCache?: { readonly key: string; readonly positions: Uint32Array };
+  /** The positions of the last few conditions (the Table's own and its find's), newest last. */
+  private readonly tablePositionCache = new Map<string, Uint32Array>();
   /** The Table shows only the rows this condition matches (empty: every row). */
   setTableCondition(text: string): void { this.tableCondition = text.trim(); }
   /**
@@ -667,7 +793,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     if (!text) return undefined;
     const bounds = this.wholeRange();
     const key = JSON.stringify([text, selectedIds, this.scope, this.projectRevision, this.signalStoreEpoch, this.signalStore.generation, this.signalStore.layout, this.reference, bounds]);
-    if (this.tablePositionCache?.key === key) return this.tablePositionCache.positions;
+    const cached = this.tablePositionCache.get(key); if (cached) return cached;
     const condition = this.conditionRunner(text, { kind: 'table', selectedIds: new Set(selectedIds) });
     const runner = condition?.runner; const rows = this.signalStore.tableRows(selectedIds, this.scope);
     if (bounds && rows.length) runner?.scheduleClockFrom(condition?.readsPresence || condition?.readsDirection ? rows.time(0) : bounds.start);
@@ -684,7 +810,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       }
       positions = found.slice(0, count);
     }
-    this.tablePositionCache = { key, positions };
+    this.tablePositionCache.set(key, positions); if (this.tablePositionCache.size > 4) this.tablePositionCache.delete(this.tablePositionCache.keys().next().value!);
     return positions;
   }
   /** Table rows that together hold the widest text of every column, from all rows the Table shows. */
@@ -1248,7 +1374,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   /** `source`: what it was made from, compared whole; `key`: its short form for the query cache key. */
-  private conditionCache?: { readonly source: string; readonly key: string; readonly matcher?: ConditionFrameMatcher };
+  /** The last few (the filter's and the find's), by `source`, newest last. */
+  private readonly conditionCache = new Map<string, { readonly key: string; readonly matcher?: ConditionFrameMatcher }>();
   /**
    * The RAW rows a condition matches, made again when the definitions or the decoded values change. An invalid
    * condition matches no row (the screen shows why).
@@ -1256,7 +1383,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   private conditionMatcher(text: string): { readonly key: string; readonly matcher?: ConditionFrameMatcher } {
     const bounds = this.wholeRange();
     const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null, bounds]);
-    if (this.conditionCache?.source === source) return this.conditionCache;
+    const cached = this.conditionCache.get(source); if (cached) return cached;
     const runner = this.conditionRunner(text, { kind: 'frame' });
     let matcher: ConditionFrameMatcher | undefined;
     if (runner) {
@@ -1265,8 +1392,9 @@ export class RawLogDocument implements vscode.CustomDocument {
       );
       matcher = new ConditionFrameMatcher(runner.runner, candidates, this.store.size, (ordinal) => this.store.frame(ordinal), bounds?.start);
     }
-    this.conditionCache = { source, key: String(hashText(source)), matcher };
-    return this.conditionCache;
+    const made = { key: String(hashText(source)), matcher };
+    this.conditionCache.set(source, made); if (this.conditionCache.size > 4) this.conditionCache.delete(this.conditionCache.keys().next().value!);
+    return made;
   }
 
   /**
@@ -1520,3 +1648,10 @@ function trimmedMicroseconds(value: number): string { const text = value.toFixed
 
 /** A short stable number for a text (cache keys). */
 function hashText(text: string): number { let hash = 2166136261; for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 16777619); } return hash >>> 0; }
+
+/** The find's answer from its matches: the match to go to from `from`, or (`count`) which match `from` is. */
+function findResult(matches: FindMatches, rowCount: number, complete: boolean, from: number | undefined, direction: FindDirection | 'count'): FindResult {
+  if (direction === 'count') { const index = matchIndexOf(matches, from, rowCount); return { total: matches.length, complete, ...(index === undefined ? {} : { index }) }; }
+  const index = findTarget(matches, from, direction, complete);
+  return { total: matches.length, complete, ...(index === undefined ? {} : { index, row: matchRow(matches, index, rowCount) }) };
+}
