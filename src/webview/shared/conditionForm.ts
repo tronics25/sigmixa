@@ -204,7 +204,7 @@ export class ConditionForm {
     pick.addEventListener('change', () => { if (!pick.value) return; this.rows.push({ kind: 'signal', signal: pick.value, operator: '>', value: '' }); this.write(); this.grid.querySelectorAll<HTMLInputElement>('.condition-form-value')[this.rows.length - 1]?.focus(); });
     add.appendChild(pick);
     if (this.options.hold) {
-      grid.appendChild(label(t('Lasting', '続く時間')));
+      grid.appendChild(label(t('Lasting', '継続時間')));
       const div = line(); grid.appendChild(div);
       const seconds = document.createElement('input'); seconds.type = 'number'; seconds.min = '0'; seconds.step = 'any'; seconds.className = 'condition-form-seconds'; seconds.setAttribute('aria-label', t('Seconds the condition lasts at least', '条件が続く秒数'));
       seconds.value = this.hold ? String(this.hold.unit === 'ms' ? Number(this.hold.value) / 1000 : Number(this.hold.value)) : '';
