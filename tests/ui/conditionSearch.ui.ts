@@ -130,7 +130,16 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
     // A row removed from the form leaves the condition.
     await form.locator('.condition-form-remove').click(); await harness.settle(400);
     assert.equal(await search.inputValue(), 'dir == Tx');
-    // With "or" the box holds the whole condition; the form says so and waits.
+    // A Signal OR applies within the RAW direction, and reads back as two editable rows.
+    await search.fill('dir == Tx and [Vehicle Speed] > 50 and [Vehicle Speed] < 20');
+    await form.locator('select.condition-form-joiner').first().selectOption('or');
+    const grouped = 'dir == Tx and ([Vehicle Speed] > 50 or [Vehicle Speed] < 20)';
+    assert.equal(await search.inputValue(), grouped);
+    await search.fill(grouped);
+    assert.equal(await form.locator('select.condition-form-joiner').first().inputValue(), 'or');
+    assert.equal(await page.locator('#direction-chips [data-direction="Tx"]').getAttribute('aria-pressed'), 'true');
+    await until(async () => /Tx only/.test(await page.locator('#active-filters').innerText()), 'the RAW direction stays active');
+    // An OR that directly joins a frame field is edited in the box.
     await search.fill('[Vehicle Speed] > 50 or dir == Rx'); await harness.settle(600);
     assert.equal(await form.locator('.condition-form-notice').isVisible(), true); assert.equal(await page.locator('#channel').isDisabled(), true);
     assert.match(await page.locator('#active-filters').innerText(), /Condition: \[Vehicle Speed\] > 50 or dir == Rx/);
@@ -327,6 +336,40 @@ test('C202: selecting result #2001 labels it on the graph', async () => {
     }
     await results.nth(2000).click();
     await until(async () => await graph.locator('canvas').getAttribute('data-drawn-condition-marker') === '#2001', 'the selected graph marker');
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
+});
+
+test('Signal forms combine conditions with OR in Table and Visualize', async () => {
+  const harness = await start();
+  try {
+    const file = 'signal-or.csv';
+    fs.writeFileSync(harness.file(file), 'Time,Speed,Brake\n0,0,0\n1,20,0\n2,0,1\n3,0,0\n');
+    const { page, errors } = await harness.openLog(file);
+    await page.locator('[data-view="table-view"]').first().click();
+    await page.locator('.table-selector .selector-signal', { hasText: 'Speed' }).locator('input').check();
+    const tableCondition = page.locator('.table-condition-input');
+    await tableCondition.fill('[Speed] > 10');
+    const tableForm = page.locator('.condition-form:visible');
+    await tableForm.locator('.condition-form-add-joiner').selectOption('or');
+    await tableForm.locator('.condition-form-add').selectOption('[Brake]');
+    await tableForm.locator('.condition-form-operator').last().selectOption('==');
+    await tableForm.locator('.condition-form-value').last().fill('1');
+    assert.equal(await tableCondition.inputValue(), '[Speed] > 10 or [Brake] == 1');
+    await until(async () => /^2 \/ 4 event rows$/.test(await page.locator('.table-status').innerText()), 'either branch is sufficient');
+
+    await page.locator('[data-view="visualize-view"]').first().click();
+    await page.locator('.condition-search-toggle').click();
+    const startCondition = page.locator('#condition-start');
+    await startCondition.fill('[Speed] > 10 and [Brake] == 1');
+    const startForm = page.locator('#visualize-condition .condition-form:visible');
+    await startForm.locator('select.condition-form-joiner').first().selectOption('or');
+    assert.equal(await startCondition.inputValue(), '[Speed] > 10 or [Brake] == 1');
+    await page.locator('.condition-margin').fill('0');
+    await page.locator('.condition-run').click();
+    const result = page.locator('.condition-results tbody tr');
+    await until(async () => await result.count() === 1, 'an interval covering both OR branches');
+    assert.deepEqual(await result.locator('td.number').allInnerTexts(), ['1.000 s', '3.000 s', '2.000 s']);
     assert.deepEqual(errors, []);
   } finally { await harness.close(); }
 });

@@ -3,55 +3,84 @@ import { CONDITION_OPERATORS, signalInserts } from './conditionCompletion';
 import type { ConditionInput } from './conditionInput';
 import { t } from './i18n';
 
-/** One part of a condition joined by `and` at its top level, and where it is in the text. */
-export interface ConditionPart { readonly text: string; readonly start: number; readonly end: number }
+type ConditionJoiner = 'and' | 'or';
+type JoinedConditionPart = { readonly text: string; readonly joiner?: ConditionJoiner };
 
-/**
- * The parts a condition's top-level `and` joins (inside brackets, quotes, `/…/` and parentheses nothing splits), and
- * whether an `or` joins parts at the top level (then the parts are not separate conditions).
- */
-export function splitConditionParts(text: string): { readonly parts: readonly ConditionPart[]; readonly or: boolean } {
-  const parts: ConditionPart[] = []; let or = false; let depth = 0; let from = 0; let index = 0;
+/** A top-level term, with its preceding operator and its location in the input. */
+export interface ConditionPart extends JoinedConditionPart {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Separates the terms outside brackets, quotes, RAW regex keywords, and parentheses. */
+export function splitConditionParts(text: string): { readonly parts: readonly ConditionPart[]; readonly or: boolean; readonly complete: boolean } {
+  const parts: ConditionPart[] = [];
+  let joiner: ConditionJoiner | undefined;
+  let or = false; let complete = true; let depth = 0; let from = 0; let index = 0;
+  const separator = /\s+(and|or)\s+|\s*(&&|\|\|)\s*/iy;
   const push = (end: number) => {
     const raw = text.slice(from, end); const lead = raw.length - raw.trimStart().length; const body = raw.trim();
-    if (body) parts.push({ text: body, start: from + lead, end: from + lead + body.length });
+    if (body) parts.push({ text: body, start: from + lead, end: from + lead + body.length, ...(joiner ? { joiner } : {}) });
+    else if (joiner || end < text.length) complete = false;
   };
   while (index < text.length) {
     const char = text[index];
     if (char === '[') { const close = text.indexOf(']', index + 1); index = close < 0 ? text.length : close + 1; continue; }
-    if (char === '"') { let at = index + 1; while (at < text.length && text[at] !== '"') at += text[at] === '\\' ? 2 : 1; index = at + 1; continue; }
-    // A `/…/` keyword: where a part starts (only spaces before it in the part).
-    if (char === '/' && !text.slice(from, index).trim()) { const close = text.indexOf('/', index + 1); index = close < 0 ? text.length : close + 1; continue; }
+    if (char === '"' || char === "'") {
+      let at = index + 1;
+      while (at < text.length && text[at] !== char) at += char === '"' && text[at] === '\\' ? 2 : 1;
+      index = at + 1; continue;
+    }
+    if (char === '/' && !text.slice(from, index).trim()) {
+      let at = index + 1;
+      while (at < text.length && text[at] !== '/') at += text[at] === '\\' ? 2 : 1;
+      index = at + 1; continue;
+    }
     if (char === '(') { depth++; index++; continue; }
     if (char === ')') { depth = Math.max(0, depth - 1); index++; continue; }
-    if (depth === 0) {
-      const joiner = /^\s+(and|or)\s+|^\s*(&&|\|\|)\s*/i.exec(text.slice(index));
-      if (joiner && (index === 0 || /\s/.test(joiner[0][0]) || joiner[2])) {
-        const word = (joiner[1] ?? joiner[2]).toLowerCase();
-        if (word === 'or' || word === '||') or = true;
-        push(index); index += joiner[0].length; from = index; continue;
+    if (depth === 0 && (/\s/.test(char) || char === '&' || char === '|')) {
+      separator.lastIndex = index;
+      const match = separator.exec(text);
+      if (match) {
+        push(index);
+        const word = (match[1] ?? match[2]).toLowerCase();
+        joiner = word === 'or' || word === '||' ? 'or' : 'and';
+        or ||= joiner === 'or';
+        index += match[0].length; from = index; continue;
       }
     }
     index++;
   }
   push(text.length);
-  return { parts, or };
+  return { parts, or, complete };
 }
 
-/** A `for` at the end of a whole condition: the condition before it, and how long it must last (`3s`, `500ms`). */
+/** The outermost trailing `for` applies to the entire expression, including its `or` branches. */
 export function splitConditionHold(text: string): { readonly body: string; readonly hold?: { readonly value: string; readonly unit: 's' | 'ms' } } {
-  const match = /^(.*\S)\s+for\s+(\d+(?:\.\d+)?)\s*(ms|s)?\s*$/is.exec(text);
-  if (!match || splitConditionParts(match[1]).or) return { body: text.trim() };
+  const match = /^(.*\S)\s+for\s+((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(ms|s)?\s*$/is.exec(text);
+  if (!match) return { body: text.trim() };
   return { body: match[1].trim(), hold: { value: match[2], unit: match[3]?.toLowerCase() === 'ms' ? 'ms' : 's' } };
 }
 
 /** `[Signal] > 10`, `[Frame].[Signal] == "D"`, `[Signal] changes`: one Signal compared with one value. */
 export function parseSignalPart(text: string): { readonly signal: string; readonly operator: string; readonly value: string } | undefined {
-  const match = /^(\[[^\]]*\](?:\.\[[^\]]*\])?)\s*(?:(>=|<=|==|!=|>|<)\s*(\S.*)|(changes))$/i.exec(text.trim());
+  const match = /^(\[[^\]]*\](?:\.\[[^\]]*\])?)\s*(?:(>=|<=|==|!=|>|<)\s*([\s\S]*)|(changes))$/i.exec(text.trim());
   if (!match) return undefined;
   const value = match[3]?.trim() ?? '';
-  if (match[2] && /\s(and|or|for)\s|[()]/i.test(` ${value} `)) return undefined;
+  const quoted = /^(?:"[^"]*"|'[^']*')$/.test(value);
+  if (match[2] && !quoted && /\s(and|or|for|changes)\s|[()&|]/i.test(` ${value} `)) return undefined;
   return { signal: match[1], operator: match[4] ? 'changes' : match[2], value };
+}
+
+function joinConditionParts(parts: readonly JoinedConditionPart[]): string {
+  return parts.map((part, index) => index === 0 ? part.text : ` ${part.joiner ?? 'and'} ${part.text}`).join('');
+}
+
+/** The RAW filter fields apply to the entire Signal expression. */
+export function joinConditionForm(leading: readonly string[], middle: readonly JoinedConditionPart[], trailing: readonly string[]): string {
+  let signals = joinConditionParts(middle);
+  if ((leading.length || trailing.length) && middle.some((part, index) => index > 0 && part.joiner === 'or')) signals = `(${signals})`;
+  return [...leading, ...(signals ? [signals] : []), ...trailing].join(' and ');
 }
 
 /** What a screen keeps in the form above and below the Signal rows (the RAW Log's direction, channel, time, keyword). */
@@ -63,16 +92,30 @@ export interface ConditionFormOwner {
   claim(part: string, only: boolean, apply: boolean): boolean;
   /** Before a text is read: its controls empty again. */
   reset(): void;
-  /** Whether its controls can show these parts (all joined by `and`); when not, the text is edited in the box, as with `or`. */
+  /** Whether its controls can show these parts (all joined by `and`); when not, the text is edited in the box. */
   fits?(parts: readonly string[]): boolean;
   /** Its parts as text: before the Signal rows, and after them. */
   leading(): readonly string[];
   trailing(onlyPart: boolean): readonly string[];
-  /** An `or` joins the parts: its controls cannot show them. */
+  /** The text needs to be edited in the box. */
   setDisabled(disabled: boolean): void;
 }
 
-type Row = { kind: 'signal'; signal: string; operator: string; value: string } | { kind: 'other'; text: string };
+type Row = ({ kind: 'signal'; signal: string; operator: string; value: string } | { kind: 'other'; text: string }) & { joiner?: ConditionJoiner };
+
+function conditionRow(part: ConditionPart): Row {
+  const signal = parseSignalPart(part.text);
+  return signal ? { kind: 'signal', ...signal, joiner: part.joiner } : { kind: 'other', text: part.text, joiner: part.joiner };
+}
+
+/** Unwraps a group only when the whole group can be represented by Signal rows. */
+function groupedSignalRows(text: string): Row[] | undefined {
+  if (!text.startsWith('(') || !text.endsWith(')')) return undefined;
+  const inner = splitConditionParts(text.slice(1, -1));
+  if (!inner.complete || !inner.or) return undefined;
+  const rows = inner.parts.map(conditionRow);
+  return rows.every((row) => row.kind === 'signal') ? rows : undefined;
+}
 
 /** Styles of the form under a condition box; added once per page. */
 export const CONDITION_FORM_STYLES = `.condition-form{position:fixed;z-index:35;box-sizing:border-box;padding:var(--sm-space-md) var(--sm-space-lg);border:1px solid var(--vscode-editorSuggestWidget-border,var(--vscode-panel-border));border-top:0;border-radius:0 0 var(--sm-radius-menu) var(--sm-radius-menu);background:var(--vscode-editorSuggestWidget-background,var(--vscode-editor-background,Canvas));box-shadow:0 6px 14px #0006;font-size:var(--sm-font-small)}
@@ -86,7 +129,7 @@ export const CONDITION_FORM_STYLES = `.condition-form{position:fixed;z-index:35;
 /**
  * The form that opens under a condition box while it has focus: Signal rows (Signal, comparison, value), how long the
  * whole condition must last (`for`), and what the screen adds (`owner`). Box and form edit one text: typing in the box
- * fills the form again, a change in the form writes the text again. A condition an `or` joins is edited in the box only.
+ * fills the form again, and a change in the form writes the text again.
  */
 export class ConditionForm {
   readonly element: HTMLElement;
@@ -94,7 +137,7 @@ export class ConditionForm {
   private readonly notice: HTMLElement;
   private rows: Row[] = [];
   private hold: { value: string; unit: 's' | 'ms' } | undefined;
-  private or = false;
+  private uneditableOr = false;
   /** The screen's controls cannot show the text (`fits`): it is edited in the box, the form waits. */
   private locked = false;
 
@@ -133,27 +176,21 @@ export class ConditionForm {
     const owner = this.options.owner; owner?.reset();
     let text = this.box.value.trim(); this.hold = undefined;
     if (this.options.hold) { const split = splitConditionHold(text); text = split.body; this.hold = split.hold ? { ...split.hold } : undefined; }
-    const { parts, or } = splitConditionParts(text); this.or = or; this.rows = [];
+    const { parts, or, complete } = splitConditionParts(text);
+    this.rows = [];
+    const rows = parts.map(conditionRow);
+    this.uneditableOr = or && (!complete || rows.some((row) => row.kind !== 'signal'));
     this.locked = !or && owner?.fits?.(parts.map((part) => part.text)) === false;
-    if (!or && !this.locked) for (const part of parts) {
-      if (owner?.claim(part.text, parts.length === 1, true)) continue;
-      const signal = parseSignalPart(part.text);
-      this.rows.push(signal ? { kind: 'signal', ...signal } : { kind: 'other', text: part.text });
+    if (!this.uneditableOr && !this.locked) {
+      if (or) this.rows = rows;
+      else {
+        const own = parts.filter((part) => !owner?.claim(part.text, parts.length === 1, true));
+        const group = own.length === 1 ? groupedSignalRows(own[0].text) : undefined;
+        this.rows = group ?? own.map(conditionRow);
+      }
     }
-    owner?.setDisabled(or || this.locked);
+    owner?.setDisabled(this.uneditableOr || this.locked);
     this.render();
-  }
-
-  /** The conditions of the Signal rows (and the rows the form cannot show), without the screen's own parts. */
-  conditionText(): string {
-    const text = this.box.value.trim();
-    if (this.or) return text;
-    const owner = this.options.owner;
-    const body = this.options.hold ? splitConditionHold(text).body : text;
-    const { parts } = splitConditionParts(body);
-    const own = owner ? parts.filter((part) => !owner.claim(part.text, parts.length === 1, false)) : parts;
-    const joined = own.map((part) => part.text).join(' and ');
-    return joined && this.options.hold && this.hold ? `${joined} for ${this.hold.value}${this.hold.unit}` : joined;
   }
 
   /** Clears the Signal rows and the rows the form cannot show, and writes the text again. */
@@ -161,22 +198,26 @@ export class ConditionForm {
     const owner = this.options.owner;
     if (this.locked && owner) { this.removeParts((part, only) => !owner.claim(part, only, false)); return; }
     this.rows = []; this.hold = undefined; this.write();
+    this.read();
   }
 
   /** Takes the parts `remove` picks out of the box's text (`only`: the part is the whole text), and reads it again. */
   removeParts(remove: (part: string, only: boolean) => boolean): void {
     const { parts } = splitConditionParts(this.box.value.trim());
-    this.box.value = parts.filter((part) => !remove(part.text, parts.length === 1)).map((part) => part.text).join(' and ');
+    this.box.value = joinConditionParts(parts.filter((part) => !remove(part.text, parts.length === 1)));
     this.read(); this.changed();
   }
 
   /** Writes the box's text from the form (`layout`: rows were added or removed, so the form is made again). */
   write(layout = true): void {
     const owner = this.options.owner;
-    const middle = this.rows.map((row) => row.kind === 'other' ? row.text : row.operator === 'changes' ? `${row.signal} changes` : `${row.signal} ${row.operator} ${row.value}`.trimEnd());
+    const middle = this.rows.map((row) => ({
+      text: row.kind === 'other' ? row.text : row.operator === 'changes' ? `${row.signal} changes` : `${row.signal} ${row.operator} ${row.value}`.trimEnd(),
+      joiner: row.joiner,
+    }));
     const leading = owner?.leading() ?? [];
     const trailing = owner?.trailing(leading.length + middle.length === 0) ?? [];
-    let text = [...leading, ...middle, ...trailing].join(' and ');
+    let text = joinConditionForm(leading, middle, trailing);
     if (this.options.hold && this.hold && this.hold.value && text) text = `${text} for ${this.hold.value}${this.hold.unit}`;
     this.box.value = text; if (layout) this.render(); this.changed();
   }
@@ -188,15 +229,22 @@ export class ConditionForm {
   }
 
   private render(): void {
-    const waits = this.or || this.locked; this.element.classList.toggle('disabled', waits); this.notice.hidden = !waits;
+    const waits = this.uneditableOr || this.locked; this.element.classList.toggle('disabled', waits); this.notice.hidden = !waits;
     const owner = this.options.owner; const grid = this.grid; grid.replaceChildren(...(owner?.before ?? []));
     const names = this.names().filter((name) => !name.alias); const inserts = signalInserts(this.names());
     const label = (text: string) => { const span = document.createElement('span'); span.className = 'condition-form-label'; span.textContent = text; return span; };
     const line = () => { const div = document.createElement('div'); div.className = 'condition-form-line'; return div; };
+    const canChooseJoiners = this.rows.every((row) => row.kind === 'signal');
     this.rows.forEach((row, index) => {
       grid.appendChild(label(index === 0 ? t('Signal', 'シグナル') : ''));
       const div = line(); grid.appendChild(div);
-      if (index > 0) { const joiner = document.createElement('span'); joiner.className = 'condition-form-joiner'; joiner.textContent = 'and'; div.appendChild(joiner); }
+      if (index > 0 && canChooseJoiners) {
+        const joiner = this.joinerSelect(row.joiner);
+        joiner.addEventListener('change', () => { row.joiner = joiner.value === 'or' ? 'or' : 'and'; this.write(false); });
+        div.appendChild(joiner);
+      } else if (index > 0) {
+        const joiner = document.createElement('span'); joiner.className = 'condition-form-joiner'; joiner.textContent = row.joiner ?? 'and'; div.appendChild(joiner);
+      }
       if (row.kind === 'other') {
         const code = document.createElement('code'); code.className = 'condition-form-other'; code.textContent = row.text; code.title = row.text; div.appendChild(code);
       } else {
@@ -210,14 +258,19 @@ export class ConditionForm {
       }
       const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'condition-form-remove'; remove.textContent = '✕';
       remove.title = t('Remove', '削除'); remove.setAttribute('aria-label', t('Remove', '削除'));
-      remove.addEventListener('click', () => { this.rows.splice(index, 1); this.write(); this.box.input.focus(); });
+      remove.addEventListener('click', () => {
+        const next = this.rows[index + 1];
+        if (row.joiner === 'or' && next) next.joiner = 'or';
+        this.rows.splice(index, 1); this.write(); this.box.input.focus();
+      });
       div.appendChild(remove);
     });
     grid.appendChild(label(this.rows.length ? '' : t('Signal', 'シグナル')));
     const add = line(); grid.appendChild(add);
-    if (this.rows.length) { const joiner = document.createElement('span'); joiner.className = 'condition-form-joiner'; joiner.textContent = 'and'; add.appendChild(joiner); }
+    const nextJoiner = this.rows.length && canChooseJoiners ? this.joinerSelect() : undefined;
+    if (nextJoiner) { nextJoiner.classList.add('condition-form-add-joiner'); add.appendChild(nextJoiner); }
     const pick = this.signalSelect(names, inserts, ''); pick.classList.add('condition-form-add');
-    pick.addEventListener('change', () => { if (!pick.value) return; this.rows.push({ kind: 'signal', signal: pick.value, operator: '>', value: '' }); this.write(); this.grid.querySelectorAll<HTMLInputElement>('.condition-form-value')[this.rows.length - 1]?.focus(); });
+    pick.addEventListener('change', () => { if (!pick.value) return; this.rows.push({ kind: 'signal', signal: pick.value, operator: '>', value: '', joiner: nextJoiner?.value === 'or' ? 'or' : 'and' }); this.write(); Array.from(this.grid.querySelectorAll<HTMLInputElement>('.condition-form-value')).at(-1)?.focus(); });
     add.appendChild(pick);
     if (this.options.hold) {
       grid.appendChild(label(t('Lasting', '継続時間')));
@@ -228,6 +281,14 @@ export class ConditionForm {
       div.append(seconds, document.createTextNode(t('s or longer', 's 以上')));
     }
     grid.append(...(owner?.after ?? []));
+  }
+
+  private joinerSelect(current: ConditionJoiner = 'and'): HTMLSelectElement {
+    const select = document.createElement('select'); select.className = 'condition-form-joiner';
+    select.setAttribute('aria-label', t('Join conditions', '条件のつなぎ方'));
+    select.add(new Option('and', 'and', false, current === 'and'));
+    select.add(new Option('or', 'or', false, current === 'or'));
+    return select;
   }
 
   private signalSelect(names: readonly ConditionSignalName[], inserts: ReadonlyMap<ConditionSignalName, string>, current: string): HTMLSelectElement {

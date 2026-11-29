@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { joinConditionForm, splitConditionParts } from '../src/webview/shared/conditionForm';
 import { rawBoxFilter, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange } from '../src/webview/raw/rawFormParts';
 import { boxTimestamp, setTimeDisplayMode, setTimeReference } from '../src/webview/shared/timeDisplay';
 import type { TimeDisplayMode, TimeReference } from '../src/core/time/timeFormat';
@@ -73,4 +74,14 @@ test('C190: time in the RAW box is seconds from the measurement start, whatever 
       for (const mode of ['relative', 'datetime', 'unix'] as const) assert.deepEqual(at(reference, mode), expected, `${JSON.stringify(reference)} shown as ${mode}`);
     }
   } finally { setTimeReference(undefined); setTimeDisplayMode(undefined); }
+});
+
+
+test('RAW form filters apply to all the branches of its Signal OR', () => {
+  const signals = splitConditionParts('[Speed] > 10 or [Gear] == 2 and [Speed] < 5').parts;
+  const text = joinConditionForm(['dir == Rx', 'time >= 1'], signals, ['/Door and Lock/']);
+  assert.equal(text, 'dir == Rx and time >= 1 and ([Speed] > 10 or [Gear] == 2 and [Speed] < 5) and /Door and Lock/');
+  const filter = rawBoxFilter(text, seconds);
+  assert.deepEqual(filter, { direction: 'Rx', timeStart: 1, condition: '([Speed] > 10 or [Gear] == 2 and [Speed] < 5)', keyword: 'Door and Lock', regex: true });
+  assert.equal(parseCondition(filter.condition).node?.kind, 'or');
 });

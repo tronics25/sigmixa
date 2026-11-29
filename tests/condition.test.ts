@@ -163,7 +163,10 @@ test('the condition box splits into the parts the form shows: its top-level "and
   assert.equal(splitConditionParts('[Speed] > 1 or dir == Rx').or, true, 'an "or" at the top level');
   assert.deepEqual(splitConditionHold('[Speed] > 100 and [Gear] == 3 for 2.5s'), { body: '[Speed] > 100 and [Gear] == 3', hold: { value: '2.5', unit: 's' } });
   assert.deepEqual(splitConditionHold('[Speed] > 1 for 500ms').hold, { value: '500', unit: 'ms' });
-  assert.equal(splitConditionHold('[Speed] > 1 or [Gear] == 1 for 3s').hold, undefined, 'a "for" after an "or" is not the whole condition\'s');
+  const heldOr = '[Speed] > 1 or [Gear] == 1 for 3s';
+  assert.deepEqual(splitConditionHold(heldOr), { body: '[Speed] > 1 or [Gear] == 1', hold: { value: '3', unit: 's' } });
+  const held = parseCondition(heldOr).node;
+  assert.equal(held?.kind === 'hold' && held.item.kind, 'or', 'the engine applies the duration to the whole OR');
   assert.deepEqual(parseSignalPart('[Powertrain].[Vehicle Speed] >= 50.5'), { signal: '[Powertrain].[Vehicle Speed]', operator: '>=', value: '50.5' });
   assert.deepEqual(parseSignalPart('[Gear] == "D"'), { signal: '[Gear]', operator: '==', value: '"D"' });
   assert.deepEqual(parseSignalPart('[Gear] changes'), { signal: '[Gear]', operator: 'changes', value: '' });
@@ -224,4 +227,18 @@ test('time in a condition is seconds from the measurement start, as the RAW Log\
   const runner = new ConditionRunner(node, new Map(), () => undefined, { timeReference: { start: 1000, offset: 0 } });
   assert.equal(runner.evaluate(1001, frame(1001)), false, '1 s from the start');
   assert.equal(runner.evaluate(1002, frame(1002)), true, '2 s from the start');
+});
+
+
+test('the form retains and/or joiners and leaves quoted values intact', async () => {
+  const { splitConditionParts, parseSignalPart, joinConditionForm } = await import('../src/webview/shared/conditionForm');
+  const typed = `[Speed] > 10 || [Gear] == 'Park or Drive (auto)' && [Other].[Speed] < 20`;
+  const split = splitConditionParts(typed);
+  assert.equal(split.complete, true);
+  assert.deepEqual(split.parts.map((part) => part.joiner), [undefined, 'or', 'and']);
+  assert.equal(parseSignalPart(split.parts[1].text)?.value, "'Park or Drive (auto)'");
+  const rewritten = joinConditionForm([], split.parts, []);
+  assert.equal(rewritten, `[Speed] > 10 or [Gear] == 'Park or Drive (auto)' and [Other].[Speed] < 20`);
+  assert.deepEqual(parseCondition(rewritten).node, parseCondition(typed.replace('||', 'or').replace('&&', 'and')).node);
+  assert.equal(splitConditionParts('[Speed] > 10 ||').complete, false);
 });
