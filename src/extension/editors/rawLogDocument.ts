@@ -1,4 +1,5 @@
 import { ConditionRunner, findIntervals, type IntervalResult } from '../../core/condition/conditionEngine';
+import { compareTimes } from '../../core/time/timeLiteral';
 /** Visualize's condition search stops after this many intervals. */
 export const CONDITION_SEARCH_LIMIT = 10_000;
 import { conditionUsesFrameFields, parseCondition, resolveConditionSignals, type ConditionSignalName } from '../../core/condition/conditionExpression';
@@ -376,7 +377,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const neighbour = (frame: CanFrame | undefined, time: number) => frame && { canId: formatCanId(frame.canId, frame.extended), deltaMs: (frame.timestamp - time) * 1000, name: this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`)?.name ?? '' };
     for (let index = 0; index < all.length; index++) {
       const event = all[index];
-      if (this.scope && (event.timestamp < this.scope.start || event.timestamp > this.scope.end)) continue;
+      if (this.scope && (compareTimes(event.timestamp, this.scope.start, this.reference) < 0 || compareTimes(event.timestamp, this.scope.end, this.reference) > 0)) continue;
       total++; if (rows.length >= BUS_EVENT_LIST_LIMIT) continue;
       const before = neighbour(this.store.frameNearTime(event.timestamp, event.channel, -1), event.timestamp);
       const after = neighbour(this.store.frameNearTime(event.timestamp, event.channel, 1), event.timestamp);
@@ -1283,8 +1284,8 @@ export class RawLogDocument implements vscode.CustomDocument {
     const start = filter?.timeStart ?? -Infinity; const end = filter?.timeEnd ?? Infinity;
     return {
       ...filter,
-      timeStart: Math.max(start, this.scope.start), timeStartExclusive: Boolean(filter?.timeStartExclusive) && start >= this.scope.start,
-      timeEnd: Math.min(end, this.scope.end), timeEndExclusive: Boolean(filter?.timeEndExclusive) && end <= this.scope.end,
+      ...(start === -Infinity || compareTimes(start, this.scope.start, this.reference) < 0 ? { timeStart: this.scope.start, timeStartExclusive: false } : { timeStart: start, timeStartExclusive: Boolean(filter?.timeStartExclusive) }),
+      ...(end === Infinity || compareTimes(end, this.scope.end, this.reference) > 0 ? { timeEnd: this.scope.end, timeEndExclusive: false } : { timeEnd: end, timeEndExclusive: Boolean(filter?.timeEndExclusive) }),
     };
   }
 

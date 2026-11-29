@@ -49,3 +49,16 @@ test('several time bounds on one side give their intersection: the strictest, an
   assert.deepEqual(times(['time >= 11', 'time > 9', 'time < 20', 'time <= 21']), [11, 19]);
   assert.deepEqual(kept(['time >= 10', 'time > 10', 'time <= 20', 'time < 20']), ['time > 10', 'time < 20']);
 });
+
+test('C195: in a BLF log two rows 0.24 µs apart are different times, alike for the condition, the time bounds and bus events', () => {
+  const START = Date.UTC(2026, 7, 30, 10, 0, 0) / 1000; const LATER = START + 2 ** -22;
+  assert.ok(LATER > START && LATER - START < 2.5e-7);
+  const BLF = { start: START, offset: 0 };
+  const event = (timestamp: number): BusEvent => ({ timestamp, channel: 1, kind: 'errorFrame' } as BusEvent);
+  const strictStart: FrameFilter = { timeStart: START, timeStartExclusive: true };
+  const store = new ChunkedFrameStore(); store.append([frame(START), frame(LATER)]);
+  assert.deepEqual(store.query({ offset: 0, limit: 10, filter: strictStart }, { cacheKey: '', timeReference: BLF }).rows.map((row) => row.timestamp), [LATER], 'frames, time bound');
+  for (const filter of [{ condition: 'time > 0' }, strictStart]) {
+    assert.deepEqual([START, LATER].filter((timestamp) => busEventMatches(event(timestamp), filter, [], BLF)), [LATER], JSON.stringify(filter));
+  }
+});

@@ -35,14 +35,13 @@ export type TimeLiteralResult = { readonly timestamp: number } | { readonly erro
 export type TimeLiteralTicks = { readonly ticks: number } | { readonly error: TimeLiteralError };
 
 /**
- * Times are compared in whole ticks of the log's time resolution, counted from the measurement start: a time written in
- * a condition and a row's time are the same instant exactly when their ticks are equal, however each was written.
- * Ticks per second: nanoseconds where timestamps count from about 0 (ASC, MDF: seconds from the start, or a log without
- * a start), microseconds where they are clock seconds (BLF: around 1.7e9 a double holds about 0.2 µs, so finer digits
- * are binary rounding, not the log's).
+ * Times are compared in whole nanoseconds from the measurement start (`timeTicks`), the one conversion every time
+ * comparison goes through (the condition's `time`, the RAW Log's time bounds for frames and bus events, a Clip's edges):
+ * two rows are the same instant exactly when their ticks are equal. A nanosecond is finer than any stored timestamp
+ * (a BLF clock time near 1.7e9 is held to about 0.24 µs), so rows a file tells apart stay apart and in order.
  */
 export function timeTicksPerSecond(reference: TimeReference | undefined): number {
-  return Math.abs(timeOrigin(reference)) < 1e6 ? 1e9 : 1e6;
+  void reference; return 1e9;
 }
 
 /** The timestamp of the measurement start, where ticks count from (the log's 0 s when it has no start). */
@@ -56,6 +55,11 @@ export function timeTicks(timestamp: number, reference: TimeReference | undefine
 /** The timestamp of ticks from the measurement start; its ticks are these again (`timeTicks`). */
 export function timestampOfTicks(ticks: number, reference: TimeReference | undefined): number {
   return timeOrigin(reference) + ticks / timeTicksPerSecond(reference);
+}
+
+/** How two timestamps compare as times (`timeTicks`): negative, 0 (the same instant) or positive. */
+export function compareTimes(a: number, b: number, reference: TimeReference | undefined): number {
+  return Math.sign(timeTicks(a, reference) - timeTicks(b, reference));
 }
 
 /** Seconds from the measurement start at the log's time resolution: equal for the same instant, in order otherwise. */
@@ -83,6 +87,12 @@ export function timestampOfTimeLiteral(text: string | number, reference: TimeRef
  * log started at 10:00:00 are all exactly the row 0.1 s after the start.
  */
 export function timeLiteralTicks(text: string | number, reference: TimeReference | undefined, end?: number): TimeLiteralTicks {
+  // The ticks of the timestamp it stands for, as a row stored at that instant has them (`timeTicks`).
+  const read = writtenTicks(text, reference, end);
+  return 'error' in read ? read : { ticks: timeTicks(timestampOfTicks(read.ticks, reference), reference) };
+}
+
+function writtenTicks(text: string | number, reference: TimeReference | undefined, end?: number): TimeLiteralTicks {
   const kind = timeLiteralKind(text);
   if (!kind) return { error: { message: `Not a time: ${text}`, japanese: `時刻として読めません: ${text}` } };
   const written = typeof text === 'number' ? numberText(text) : text.trim();
@@ -149,12 +159,12 @@ function decimalTicks(text: string, perSecond: bigint): bigint | undefined {
 }
 
 /**
- * Clock seconds (the measurement start) in ticks. A clock time near 1.7e9 is held to about 0.2 µs, so it is read to the
- * µs: the digits a file can give it (an ASC `date` line has ms, MDF ns that a double cannot keep).
+ * Clock seconds (the measurement start) in ticks, read exactly as the double holds it, so a written time is counted
+ * from the same instant the rows' ticks are (`timeTicks`).
  */
 function clockTicks(seconds: number, perSecond: bigint): bigint {
   const whole = Math.floor(seconds);
-  return BigInt(whole) * perSecond + BigInt(Math.round((seconds - whole) * 1e6)) * (perSecond / 1_000_000n);
+  return BigInt(whole) * perSecond + BigInt(Math.round((seconds - whole) * Number(perSecond)));
 }
 
 /**

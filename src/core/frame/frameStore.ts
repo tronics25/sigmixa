@@ -2,7 +2,7 @@ import type { CanFrame } from './canFrame';
 import { formatCanId } from './canId';
 import { finishScan, SCAN_STEP, WidestPicker } from './widestText';
 import type { TimeReference } from '../time/timeFormat';
-import { timeTicks } from '../time/timeLiteral';
+import { compareTimes } from '../time/timeLiteral';
 
 export interface FrameFilter {
   readonly search?: string;
@@ -114,13 +114,12 @@ function plainMatch(frame: CanFrame, search: string, withPayload: boolean, conte
 
 /**
  * Whether a time is inside a filter's time range, its strict bounds left out. Compared in ticks of the log's time
- * resolution (`timeTicks`, `reference`: the log's clock), so a bound at a row's instant is that row's time exactly.
+ * resolution (`compareTimes`, `reference`: the log's clock), so a bound at a row's instant is that row's time exactly.
  */
 export function withinTimeFilter(timestamp: number, filter: FrameFilter, reference?: TimeReference): boolean {
   if (filter.timeStart === undefined && filter.timeEnd === undefined) return true;
-  const at = timeTicks(timestamp, reference);
-  if (filter.timeStart !== undefined) { const start = timeTicks(filter.timeStart, reference); if (filter.timeStartExclusive ? at <= start : at < start) return false; }
-  if (filter.timeEnd !== undefined) { const end = timeTicks(filter.timeEnd, reference); if (filter.timeEndExclusive ? at >= end : at > end) return false; }
+  if (filter.timeStart !== undefined) { const order = compareTimes(timestamp, filter.timeStart, reference); if (filter.timeStartExclusive ? order <= 0 : order < 0) return false; }
+  if (filter.timeEnd !== undefined) { const order = compareTimes(timestamp, filter.timeEnd, reference); if (filter.timeEndExclusive ? order >= 0 : order > 0) return false; }
   return true;
 }
 
@@ -412,7 +411,9 @@ export class ChunkedFrameStore implements FrameStore {
   query(query: FramePageQuery, context?: FrameQueryContext, options?: { readonly wait?: boolean }): FramePage {
     const offset = Math.max(0, Math.floor(query.offset));
     const limit = Math.min(2000, Math.max(1, Math.floor(query.limit)));
-    const needsContext = Boolean(query.filter?.search?.trim() || query.filter?.decoded !== undefined || query.filter?.e2eFailures || query.filter?.condition?.trim());
+    const needsContext = Boolean(query.filter?.search?.trim() || query.filter?.decoded !== undefined || query.filter?.e2eFailures || query.filter?.condition?.trim()
+      // The time bounds are compared on the log's clock (`withinTimeFilter`), so they need its `timeReference` too.
+      || query.filter?.timeStart !== undefined || query.filter?.timeEnd !== undefined);
     const activeContext = needsContext ? context : undefined;
     const filterKey = `${JSON.stringify(query.filter ?? {})}:${activeContext?.cacheKey ?? ''}`;
     if (filterKey === '{}:') {
