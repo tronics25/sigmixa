@@ -258,14 +258,31 @@ export function resolveSignal(operand: SignalOperand, names: readonly ConditionS
 /** Resolves every Signal of a parsed condition; the first problem is returned as its error. */
 export function resolveConditionSignals(node: ConditionNode, names: readonly ConditionSignalName[]): { readonly ids: ReadonlyMap<SignalOperand, string> } | { readonly error: ConditionError } {
   const ids = new Map<SignalOperand, string>();
+  const directions = directionNames(node);
   for (const operand of conditionSignals(node)) {
-    // `dir == Tx`: bare Rx and Tx are direction names there, unless the log has Signals of those names; `[Tx]` is a Signal.
+    // `dir == Tx`: beside `dir`, bare Rx and Tx are always direction names, also in a log with Signals of those names, so a
+    // part means the same alone and joined to others (C191); `[Tx]` is a Signal. Elsewhere they are names of the log's
+    // Signals, or direction names when it has none.
+    if (directions.has(operand)) continue;
     if (!operand.bracketed && operand.frame === undefined && /^(rx|tx)$/i.test(operand.name) && !names.some((item) => item.name.toLowerCase() === operand.name.toLowerCase())) continue;
     const resolved = resolveSignal(operand, names);
     if ('error' in resolved) return { error: resolved.error };
     ids.set(operand, resolved.id);
   }
   return { ids };
+}
+
+/** The bare `Rx` and `Tx` compared with `dir` (`dir == Rx`, `Tx != dir`): direction names, never Signals. */
+function directionNames(node: ConditionNode): ReadonlySet<SignalOperand> {
+  const result = new Set<SignalOperand>();
+  const bare = (item: ConditionOperand): item is SignalOperand => item.kind === 'signal' && !item.bracketed && item.frame === undefined && /^(rx|tx)$/i.test(item.name);
+  const isDir = (item: ConditionOperand) => item.kind === 'field' && item.field === 'dir';
+  const visit = (item: ConditionNode) => {
+    if (item.kind === 'compare') { if (isDir(item.left) && bare(item.right)) result.add(item.right); if (isDir(item.right) && bare(item.left)) result.add(item.left); }
+    else if ('items' in item) item.items.forEach(visit);
+    else if (item.kind !== 'changes') visit(item.item);
+  };
+  visit(node); return result;
 }
 
 /** How a Signal is written in a condition: `[Frame].[Signal]`, or `[Signal]` when no frame is known. */

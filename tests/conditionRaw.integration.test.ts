@@ -58,6 +58,31 @@ test('the RAW Log keeps the rows a condition matches, reading other frames\' Sig
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('C191: in a log with a Signal named Rx, `dir == Rx` keeps the Rx rows as the direction filter does, also beside a time bound', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-dir-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+  const file = path.join(root, 'run.asc');
+  const lines = ['base hex timestamps absolute'];
+  for (let index = 0; index < 200; index++) lines.push(`${(index / 10).toFixed(6)} 1 ${index % 2 ? '100 Rx' : '200 Tx'} d 1 ${(index % 50).toString(16).padStart(2, '0')}`);
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  const project = { ...emptyProject(), frames: [
+    { id: 'link', name: 'Link', canId: 0x100, extended: false, frameLength: 1, origin: { type: 'manual' }, signals: [signal('rx', 'Rx', 0)] },
+    { id: 'other', name: 'Other', canId: 0x200, extended: false, frameLength: 1, origin: { type: 'manual' }, signals: [signal('tx', 'Tx', 0)] },
+  ] } as never;
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const total = (filter: object) => doc.query({ offset: 0, limit: 1000, filter }, project, 1).total;
+    const rx = total({ direction: 'Rx' }); assert.equal(rx, 100);
+    assert.equal(total({ condition: 'dir == Rx' }), rx, 'the condition means what the direction filter means');
+    // `dir == Rx and time > 10` in the box: the time bound goes to the filter, `dir == Rx` stays the condition.
+    assert.equal(total({ condition: 'dir == Rx', timeStart: 10, timeStartExclusive: true }), total({ direction: 'Rx', timeStart: 10, timeStartExclusive: true }));
+    assert.equal(total({ condition: 'dir == Rx and time > 10' }), total({ direction: 'Rx', timeStart: 10, timeStartExclusive: true }), 'combined in the condition too');
+    assert.equal(total({ condition: 'dir != Tx' }), rx);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('time in the RAW Log\'s condition is seconds from the measurement start, as the time bounds of its form are', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-time-'));
   (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];

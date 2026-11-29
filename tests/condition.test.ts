@@ -186,6 +186,29 @@ test('a name in brackets is always a Signal: [Rx] and [Tx] are not direction nam
   assert.ok('ids' in bare && bare.ids.size === 0);
 });
 
+test('C191: beside dir, bare Rx and Tx are directions even in a log with Signals of those names, alone or combined', () => {
+  const withRx: ConditionSignalName[] = [...names, { id: 'rx', frame: 'Link', name: 'Rx' }, { id: 'tx', frame: 'Link', name: 'Tx' }];
+  const resolve = (text: string) => { const node = parseCondition(text).node; assert.ok(node, text); return resolveConditionSignals(node!, withRx); };
+  for (const text of ['dir == Rx', 'dir == Rx and time > 10', 'time > 10 and dir != Tx', 'dir == rx or ch == 2', 'Rx == dir', '(dir == Rx) and [Speed] > 1']) {
+    const resolved = resolve(text);
+    assert.ok('ids' in resolved, `${text}: ${JSON.stringify(resolved)}`);
+    assert.ok(![...resolved.ids.values()].some((id) => id === 'rx' || id === 'tx'), `${text}: Rx / Tx beside dir is a direction, not the Signal`);
+  }
+  // A Rx row after 10 s matches `dir == Rx and time > 10`, as `dir == Rx` alone matches it.
+  const frame = (direction: 'Rx' | 'Tx', timestamp: number) => ({ canId: 0x100, channel: 1, direction, dlcCode: 8, data: new Uint8Array(8), timestamp });
+  const matches = (text: string, direction: 'Rx' | 'Tx', timestamp: number) => {
+    const node = parseCondition(text).node!; const resolved = resolve(text) as { ids: ReadonlyMap<never, string> };
+    return new ConditionRunner(node, resolved.ids, () => series([[0, 1]])).evaluate(timestamp, frame(direction, timestamp));
+  };
+  assert.equal(matches('dir == Rx', 'Rx', 11), true);
+  assert.equal(matches('dir == Rx and time > 10', 'Rx', 11), true);
+  assert.equal(matches('dir == Rx and time > 10', 'Tx', 11), false);
+  // In brackets it is always the Signal (C186); elsewhere a bare Rx is still the log's Signal.
+  for (const text of ['dir == [Rx]', '[Rx] > 0', 'Rx > 0']) {
+    const resolved = resolve(text); assert.ok('ids' in resolved && [...resolved.ids.values()].includes('rx'), text);
+  }
+});
+
 test('time in a condition is seconds from the measurement start, as the RAW Log\'s time bounds read it', () => {
   // A BLF-like log: timestamps are clock seconds, the measurement started at 1000 s.
   const node = parseCondition('time >= 2 or id == 0x7FF').node!;

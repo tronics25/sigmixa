@@ -47,9 +47,10 @@ test('a Signal named Rx or Tx in brackets is a Signal, so a condition on it list
     assert.ok(!busEventMatches(event, { condition }, names), `${condition}: reads a Signal`);
     assert.ok(!busEventMatches(event, { condition }), `${condition}: a Signal even when the log has none of that name`);
   }
-  // Bare Rx / Tx are Signals too when the log has Signals of those names (as on frames).
+  // Bare Rx / Tx are Signals too when the log has Signals of those names (as on frames), except beside `dir` (C191).
   assert.ok(!busEventMatches(event, { condition: 'Rx != "Tx"' }, names));
-  assert.ok(!busEventMatches(event, { condition: 'dir == Rx' }, names));
+  assert.ok(busEventMatches(event, { condition: 'dir == Rx' }, names));
+  assert.ok(!busEventMatches(event, { condition: 'dir == [Rx]' }, names));
   // Without such Signals they are direction names, beside `dir`.
   assert.ok(busEventMatches(event, { condition: 'dir == Rx' }));
   assert.ok(!busEventMatches(event, { condition: 'dir == Tx' }));
