@@ -167,34 +167,38 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
   } finally { await harness.close(); }
 });
 
-test('the RAW form can be clicked while condition suggestions are open', async () => {
+test('clicking the RAW condition form dismisses suggestions and keeps the form open', async () => {
   const harness = await start();
   try {
     const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
     const search = page.locator('#search');
-    await search.fill('dir == Rx');
-    // Reopen completions by clicking the Rx token as in the main search box.
-    const rx = page.locator('#search-box .condition-mirror-text span').filter({ hasText: /^Rx$/ });
-    const rect = await rx.boundingBox();
-    assert.ok(rect);
-    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    const form = page.locator('#raw-condition-form');
     const suggestions = page.locator('.condition-choices');
-    await until(() => suggestions.isVisible(), 'suggestions beside the editable form');
-    const controls = page.locator('#raw-condition-form .condition-form-grid');
-    const formRect = await controls.boundingBox(); const listRect = await suggestions.boundingBox();
-    assert.ok(formRect && listRect && listRect.y >= formRect.y + formRect.height, 'suggestions do not cover the controls');
-    const keyword = controls.locator('#keyword');
+    await search.click();
+    await page.keyboard.press('ArrowDown');
+    await until(() => suggestions.isVisible(), 'condition suggestions');
+    const formRect = await form.boundingBox(); const listRect = await suggestions.boundingBox();
+    assert.ok(formRect && listRect && listRect.x + listRect.width < formRect.x + formRect.width);
+    // Click the exposed background even though focus stays in the search box.
+    await page.mouse.click((listRect.x + listRect.width + formRect.x + formRect.width) / 2, formRect.y + 12);
+    assert.equal(await suggestions.count(), 0);
+    assert.equal(await form.isVisible(), true);
+    assert.equal(await search.evaluate((input) => document.activeElement === input), true);
+
+    await search.fill('dir == ');
+    await until(() => suggestions.isVisible(), 'direction suggestions');
+    const keyword = form.locator('#keyword');
     await keyword.click();
     assert.equal(await suggestions.count(), 0);
     assert.equal(await keyword.evaluate((input) => document.activeElement === input), true);
-    assert.equal(await page.locator('#raw-condition-form').isVisible(), true);
+    assert.equal(await form.isVisible(), true);
     await page.keyboard.type('Powertrain');
-    assert.equal(await search.inputValue(), 'dir == Rx and "Powertrain"');
+    assert.equal(await keyword.inputValue(), 'Powertrain');
 
     await search.fill('dir == ');
-    await until(() => suggestions.isVisible(), 'direction value suggestions');
+    await until(() => suggestions.isVisible(), 'direction suggestions are available again');
     await suggestions.getByRole('option', { name: /Rx/ }).click();
-    assert.equal((await search.inputValue()).trim(), 'dir == Rx', 'suggestions remain selectable');
+    assert.equal((await search.inputValue()).trim(), 'dir == Rx');
     assert.deepEqual(errors, []);
   } finally { await harness.close(); }
 });
