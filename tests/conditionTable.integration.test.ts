@@ -52,6 +52,8 @@ test('the Table waits for the full duration on a log with absolute timestamps', 
     const intervals = async (within: number) => (await doc.findConditionIntervals({ start: '[Speed] > 0', end: '[Brake] > 0', within, margin: 0 }, () => false))?.intervals;
     assert.deepEqual(await intervals(0.000000238), [{ start, end: times[1] }]);
     assert.deepEqual(await intervals(0.000000237), []);
+    assert.deepEqual((await doc.findConditionIntervals({ start: 'time == 0.0000003', margin: 0 }, () => false))?.intervals,
+      [{ start: times[1], end: times[2] }], 'equality ends at the next representable timestamp on an absolute clock');
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -75,5 +77,26 @@ test('an open Clip includes the same boundary rows in the Table and the RAW Log'
     assert.deepEqual(doc.signalTablePage(['speed'], 0, 100).rows.map((row) => row.timestamp), [0.1, 0.2, 0.3]);
     const samples = await doc.signalTableWidthRows(['speed']);
     assert.ok(samples.some((row) => row.timestamp === 0.1) && samples.some((row) => row.timestamp === 0.3));
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('C198: time conditions change between samples in the Table and Visualize', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-clock-boundaries-'));
+  const file = path.join(root, 'clock.csv');
+  fs.writeFileSync(file, 'Time,Speed\n0,1\n15,1\n20,1\n');
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const speed = doc.conditionNames().find((name) => name.name === 'Speed')!;
+    doc.setTableCondition('[Speed] > 0 and time >= 10 for 1s');
+    assert.deepEqual(doc.signalTablePage([speed.id], 0, 100).rows.map((row) => row.timestamp), [15, 20]);
+
+    const find = async (start: string, end?: string) => (await doc.findConditionIntervals({ start, end, margin: 0 }, () => false))?.intervals;
+    assert.deepEqual(await find('time >= 10'), [{ start: 10, end: 20 }]);
+    assert.deepEqual(await find('time <= 10'), [{ start: 0, end: 10.000000001 }]);
+    assert.deepEqual(await find('time == 10'), [{ start: 10, end: 10.000000001 }]);
+    assert.deepEqual(await find('time >= 5', '12 <= time'), [{ start: 5, end: 12 }]);
+    assert.deepEqual(await find('time > 20'), []);
+    assert.deepEqual(await find('time > [Speed]'), [{ start: 1.000000001, end: 20 }]);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });

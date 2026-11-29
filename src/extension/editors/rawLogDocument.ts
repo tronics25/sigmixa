@@ -662,9 +662,11 @@ export class RawLogDocument implements vscode.CustomDocument {
    */
   private tablePositions(selectedIds: readonly string[]): Uint32Array | undefined {
     const text = this.tableCondition; if (!text) return undefined;
-    const key = JSON.stringify([text, selectedIds, this.scope, this.projectRevision, this.signalStoreEpoch, this.signalStore.generation, this.signalStore.layout, this.reference, this.timeEnd]);
+    const bounds = this.wholeRange();
+    const key = JSON.stringify([text, selectedIds, this.scope, this.projectRevision, this.signalStoreEpoch, this.signalStore.generation, this.signalStore.layout, this.reference, bounds]);
     if (this.tablePositionCache?.key === key) return this.tablePositionCache.positions;
     const runner = this.conditionRunner(text)?.runner; const times = this.signalStore.tableRowTimes(selectedIds, this.scope);
+    if (bounds) runner?.scheduleClockFrom(bounds.start);
     let positions = new Uint32Array(0);
     if (runner) {
       const found = new Uint32Array(times.length); let count = 0;

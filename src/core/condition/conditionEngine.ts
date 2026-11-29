@@ -1,5 +1,5 @@
 import type { CompareOperator, ConditionNode, ConditionOperand, SignalOperand } from './conditionExpression';
-import { conditionTimeValues } from './conditionTime';
+import { conditionClockComparisons, conditionTimeValues } from './conditionTime';
 import { compareTimes, timeFromStart, timeTicks, timestampAtOrAfterTicks } from '../time/timeLiteral';
 import type { TimeReference } from '../time/timeFormat';
 
@@ -69,6 +69,8 @@ export class ConditionRunner {
   private readonly held = new Map<string, HeldValue>();
   private readonly holds = new Map<ConditionNode, { readonly since: number; readonly deadline: number }>();
   private lastTime = -Infinity;
+  private clockComparisons?: ReturnType<typeof conditionClockComparisons>;
+  private nextClockTime = Infinity;
   /** When the condition became true: the start of a `for` that holds, else the last evaluated time. */
   since = Number.NaN;
 
@@ -87,12 +89,17 @@ export class ConditionRunner {
     for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found, this.timeReference)); }
   }
 
+  /** Also evaluate the log start and clock transitions when scanning between samples. */
+  scheduleClockFrom(time: number): void {
+    this.clockComparisons = conditionClockComparisons(this.node);
+    if (this.clockComparisons.length) this.nextClockTime = time;
+  }
+
   /**
-   * The next time the condition may change: the earliest sample time not yet read, or the moment a `for` that is
-   * holding is met, which may fall between samples (Infinity once all are read and nothing is waiting).
+   * The next sample, clock transition or `for` deadline, whichever comes first. Infinity when none remains.
    */
   nextTime(): number {
-    let next = Infinity; for (const value of this.held.values()) next = Math.min(next, value.nextTime());
+    let next = this.nextClockTime; for (const value of this.held.values()) next = Math.min(next, value.nextTime());
     for (const { deadline } of this.holds.values()) if (compareTimes(deadline, this.lastTime, this.timeReference) > 0) next = Math.min(next, deadline);
     return next;
   }
@@ -103,6 +110,7 @@ export class ConditionRunner {
     for (const value of this.held.values()) value.moveTo(time);
     this.since = time;
     const result = this.test(this.node, time, frame);
+    if (this.clockComparisons?.length) this.nextClockTime = this.clockChangeAfter(time, this.clockComparisons);
     if (this.node.kind === 'hold' && result) this.since = this.holds.get(this.node)?.since ?? time;
     return result;
   }
@@ -114,6 +122,39 @@ export class ConditionRunner {
    */
   advanceBefore(time: number): void {
     for (let next = this.nextTime(); compareTimes(next, time, this.timeReference) < 0; next = this.nextTime()) this.evaluate(next);
+  }
+
+  private clockChangeAfter(time: number, comparisons: ReturnType<typeof conditionClockComparisons>): number {
+    const reference = this.timeReference;
+    const now = timeFromStart(time, reference);
+    let next = Infinity;
+    for (const { other, operator, timeOnLeft } of comparisons) {
+      // Between samples, written times and held Signal values are constant. Masked frame fields do not define clock transitions.
+      if (other.kind !== 'number' && other.kind !== 'time' && other.kind !== 'signal') continue;
+      const value = this.value(other);
+      const boundary = value?.number;
+      if (boundary === undefined || !Number.isFinite(boundary) || now > boundary) continue;
+      const matchesAt = (seconds: number): boolean => {
+        const clock = { number: seconds };
+        return timeOnLeft ? compare(clock, operator, value) : compare(value, operator, clock);
+      };
+      let ticks = timeTicks(boundary, undefined);
+      let candidate = timestampAtOrAfterTicks(ticks, reference);
+      let at = timeFromStart(candidate, reference);
+      if (at < boundary) {
+        candidate = timestampAtOrAfterTicks(ticks + 1, reference);
+        at = timeFromStart(candidate, reference);
+      }
+      if (compareTimes(candidate, time, reference) > 0 && matchesAt(at) !== matchesAt(now)) {
+        next = Math.min(next, candidate);
+      } else if (at === boundary) {
+        // Inclusive comparisons and equality can turn at the first representable instant past the boundary.
+        ticks = timeTicks(candidate, reference) + 1;
+        const after = timestampAtOrAfterTicks(ticks, reference);
+        if (compareTimes(after, time, reference) > 0 && matchesAt(timeFromStart(after, reference)) !== matchesAt(now)) next = Math.min(next, after);
+      }
+    }
+    return next;
   }
 
   /** True when the frame carries a sample of a Signal the condition reads (its value is taken from that frame). */
@@ -214,13 +255,18 @@ export const CONDITION_STEP = 50_000;
 /**
  * Finds the intervals of Visualize's condition search, in steps (yields every CONDITION_STEP times). The start counts
  * when its condition turns true (from false; at the first sample, from "no value yet"); the end is the first time after
- * that its condition turns true. Times are every sample time of the Signals either condition reads.
+ * that its condition turns true. Evaluation includes samples, clock transitions and duration deadlines.
  */
 export function* findIntervals(search: IntervalSearch): Generator<void, IntervalResult> {
   const intervals: ConditionInterval[] = []; let truncated = false;
   const { start, end, within, range } = search;
   const reference = start.timeReference;
   const withinTicks = within === undefined ? Infinity : timeTicks(within, undefined);
+  const first = search.bounds?.start ?? Math.min(start.nextTime(), end?.nextTime() ?? Infinity);
+  if (Number.isFinite(first)) {
+    start.scheduleClockFrom(first);
+    end?.scheduleClockFrom(first);
+  }
   let startWas = false; let endWas = false; let open = Number.NaN; let lastTime = Number.NaN;
   const pending: number[] = []; let head = 0;
   const lower = search.range?.start ?? search.bounds?.start ?? -Infinity; const upper = search.range?.end ?? search.bounds?.end ?? Infinity;
@@ -244,7 +290,7 @@ export function* findIntervals(search: IntervalSearch): Generator<void, Interval
         if (head < pending.length) { if (!push(pending[head], time)) break; pending.length = 0; head = 0; }
       }
       if (startNow && !startWas && inRange) pending.push(start.since);
-      if (within !== undefined) while (head < pending.length && time - pending[head] > within + 1e-12) head++;
+      if (within !== undefined) while (head < pending.length && timeTicks(time, reference) - timeTicks(pending[head], reference) > withinTicks) head++;
       if (head > 1024 && head * 2 > pending.length) { pending.splice(0, head); head = 0; }
     } else {
       if (startNow && !startWas && inRange) open = start.since;

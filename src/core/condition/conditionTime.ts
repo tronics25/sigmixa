@@ -1,20 +1,34 @@
 import type { TimeReference } from '../time/timeFormat';
 import { timeLiteralTicks, timeTicksPerSecond } from '../time/timeLiteral';
-import type { ConditionError, ConditionNode, ConditionOperand } from './conditionExpression';
+import type { CompareOperator, ConditionError, ConditionNode, ConditionOperand } from './conditionExpression';
 
 type TimeLiteralOperand = Extract<ConditionOperand, { kind: 'number' | 'time' }>;
 
-/** The values compared with `time` (`time >= 10`, `10:00:00 < time`), each read by how it is written. */
-function timeLiterals(node: ConditionNode): TimeLiteralOperand[] {
-  const found: TimeLiteralOperand[] = [];
+interface ClockComparison {
+  readonly other: ConditionOperand;
+  readonly operator: CompareOperator;
+  readonly timeOnLeft: boolean;
+}
+
+/** Comparisons directly against the running clock, wherever they occur in the expression. */
+export function conditionClockComparisons(node: ConditionNode): ClockComparison[] {
+  const found: ClockComparison[] = [];
   const isTime = (item: ConditionOperand) => item.kind === 'field' && item.field === 'time';
-  const literal = (item: ConditionOperand): item is TimeLiteralOperand => item.kind === 'number' || item.kind === 'time';
   const visit = (item: ConditionNode) => {
-    if (item.kind === 'compare') { if (isTime(item.left) && literal(item.right)) found.push(item.right); if (isTime(item.right) && literal(item.left)) found.push(item.left); }
-    else if ('items' in item) item.items.forEach(visit);
+    if (item.kind === 'compare') {
+      if (isTime(item.left)) found.push({ other: item.right, operator: item.operator, timeOnLeft: true });
+      else if (isTime(item.right)) found.push({ other: item.left, operator: item.operator, timeOnLeft: false });
+    } else if ('items' in item) item.items.forEach(visit);
     else if (item.kind !== 'changes') visit(item.item);
   };
-  visit(node); return found;
+  visit(node);
+  return found;
+}
+
+/** Written boundaries use the same clock as the rows, unlike a Signal's value, which is already in seconds. */
+function timeLiterals(node: ConditionNode): TimeLiteralOperand[] {
+  return conditionClockComparisons(node).map(({ other }) => other)
+    .filter((other): other is TimeLiteralOperand => other.kind === 'number' || other.kind === 'time');
 }
 
 const literalOf = (operand: TimeLiteralOperand) => operand.kind === 'time' ? operand.text : operand.text ?? operand.value;

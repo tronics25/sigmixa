@@ -227,3 +227,27 @@ test('Table and Visualize preserve the order of neighbouring rows on an absolute
     assert.deepEqual(errors, []);
   } finally { await harness.close(); }
 });
+
+test('a clock boundary between samples takes effect in the Table and Visualize', async () => {
+  const harness = await start();
+  try {
+    const file = 'condition-clock-boundaries.csv';
+    fs.writeFileSync(harness.file(file), 'Time,Speed\n0,1\n15,1\n20,1\n');
+    const { page, errors } = await harness.openLog(file);
+    await page.locator('[data-view="table-view"]').first().click();
+    await page.locator('.table-selector .selector-signal', { hasText: 'Speed' }).locator('input').check();
+    await until(async () => /^3 event rows$/.test(await page.locator('.table-status').innerText()), 'all three Table rows');
+    await page.locator('.table-condition-input').fill('[Speed] > 0 and time >= 10 for 1s');
+    await until(async () => /^2 \/ 3 event rows$/.test(await page.locator('.table-status').innerText()), 'the two Table rows after the clock boundary');
+
+    await page.locator('[data-view="visualize-view"]').first().click();
+    await page.locator('.condition-search-toggle').click();
+    await page.locator('#condition-start').fill('time >= 10');
+    await page.locator('.condition-margin').fill('0');
+    await page.locator('.condition-run').click();
+    const result = page.locator('.condition-results tbody tr');
+    await until(async () => await result.count() === 1, 'the time-only interval');
+    assert.deepEqual(await result.locator('td.number').allInnerTexts(), ['10.000 s', '20.000 s', '10.000 s']);
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
+});
