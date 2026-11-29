@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 4,
+  "plugins": [],
+  "pluginBindings": [],
+  "externalCsvSources": [],
+  "clips": [],
+  "lookupTables": [],
+  "calculations": [],
+  "frames": [
+    {
+      "id": "ff-300",
+      "name": "Brake and Wheel Speed",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-brake-pressure",
+          "name": "Brake Pressure",
+          "unit": "bar",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.1,
+            "lsbText": "0.1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-pedal",
+          "name": "Brake Pedal Position",
+          "unit": "%",
+          "byteOffset": 2,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.1,
+            "lsbText": "0.1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-wheel-speed-fl",
+          "name": "Front Left Wheel Speed",
+          "unit": "km/h",
+          "byteOffset": 4,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.01,
+            "lsbText": "0.01",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-wheel-speed-fr",
+          "name": "Front Right Wheel Speed",
+          "unit": "km/h",
+          "byteOffset": 6,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.01,
+            "lsbText": "0.01",
+            "offset": 0
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "expectedPeriodMs": 20,
+      "canId": "300"
+    },
+    {
+      "id": "ff-bus-3c0",
+      "name": "Door Module Status",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-door-alive",
+          "name": "Door Alive Counter",
+          "unit": "",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-door-state",
+          "name": "Door State",
+          "unit": "",
+          "byteOffset": 1,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          },
+          "valueLabels": {
+            "0": "Closed",
+            "1": "Open"
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "expectedPeriodMs": 100,
+      "canId": "3C0"
+    },
+    {
+      "id": "ff-bus-7e0",
+      "name": "Logger Tester Present",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-logger-service",
+          "name": "Logger Service ID",
+          "unit": "",
+          "byteOffset": 1,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "expectedPeriodMs": 100,
+      "canId": "7E0"
+    }
+  ],
+  "viewStates": {
+    "group-view": {
+      "activeTab": "visualize-view",
+      "visualizeViews": [
+        {
+          "id": "view-bus-timing",
+          "kind": "frameTiming",
+          "name": "Frame Timing",
+          "settings": {
+            "frameTimingHiddenKeys": []
+          }
+        },
+        {
+          "id": "view-bus-wheel-speed",
+          "kind": "graph",
+          "name": "Front Wheel Speeds",
+          "height": 200,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-wheel-speed-fl",
+              "sig-wheel-speed-fr"
+            ],
+            "chartColors": {
+              "sig-wheel-speed-fl": "#0ea5e9",
+              "sig-wheel-speed-fr": "#6366f1"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "family:speed"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        }
+      ],
+      "visualizeSelectedViewId": "view-bus-timing",
+      "visualizeOptionsCollapsed": true,
+      "chartSignalGrouping": "frame",
+      "tableSignalGrouping": "frame",
+      "traceSettings": {
+        "pinnedIds": [
+          "s:768",
+          "s:960",
+          "s:2016"
+        ],
+        "defaultMode": "decoded",
+        "columns": [
+          "channel",
+          "direction",
+          "receivedAt",
+          "age",
+          "count",
+          "interval",
+          "minInterval",
+          "maxInterval",
+          "expected",
+          "deviation"
+        ],
+        "sort": "canId",
+        "descending": false
+      }
+    }
+  }
+}

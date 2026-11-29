@@ -60,6 +60,7 @@ The folder is an analysis group. Its logs share graphs of the speed and coolant 
 
 Ten seconds of a bus where a loose connector starts destroying frames at 4 s.
 
+- The folder is an analysis group. Its views show **Frame timing**, where the frames stop while the logger is off the bus, and the front wheel speeds, with each bus event as a line across the graph.
 - **Bus events** under the RAW log lists each error frame and each change of the logger's error state: Error Warning at 4.64 s, Error Passive at 4.76 s, Bus Off at 5.12 s and Error Active again at 6.6 s. BEFORE and AFTER give the frames just before and after each one on its channel: after Bus Off, nothing comes for 1.5 s, because the logger is off the bus.
 - Click an event to see its row in the RAW log among the frames. **Bus events** in the frame filter lists them alone.
 - In **Visualize**, each event is a line across the graphs; point at one to see what it is, click it to move the Trace there.

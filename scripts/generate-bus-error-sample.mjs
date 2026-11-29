@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { brakeFrame, extracted, persistFrame } from './sample-frames.mjs';
+import { frameTiming, graph, logView, pinned, TRACE_COLUMNS } from './sample-views.mjs';
 
 // A log with bus trouble, as ASC and BLF: the brake node `300` sends every 20 ms, the door module `3C0` every 100 ms,
 // and the logger itself sends `7E0` every 100 ms. From 4 s a fault on the bus (a loose connector) destroys frames:
@@ -93,3 +95,24 @@ containerObject.write('LOBJ'); containerObject.writeUInt16LE(16, 4); containerOb
 const fileHeader = Buffer.alloc(144); fileHeader.write('LOGG'); fileHeader.writeUInt32LE(fileHeader.length, 4);
 writeFileSync(path.join(folder, 'bus-errors.blf'), Buffer.concat([fileHeader, containerObject]));
 console.log(`Generated ${folder}: ${logged.length} Frames, ${events.length} bus events`);
+
+// ---- The folder is an analysis group, like every sample folder: its Frames and the views its logs share ----
+const manual = (id, canId, name, signals) => ({ id, canId, extended: false, name, frameLength: 8, origin: { type: 'manual' }, signals, derivedSignals: [] });
+const project = {
+  schemaVersion: 4, plugins: [], pluginBindings: [], externalCsvSources: [], clips: [], lookupTables: [], calculations: [],
+  frames: [
+    { ...brakeFrame(), expectedPeriodMs: 20 },
+    { ...manual('ff-bus-3c0', 0x3c0, 'Door Module Status', [extracted('sig-door-alive', 'Door Alive Counter', '', 0, 8, 1), extracted('sig-door-state', 'Door State', '', 1, 8, 1, 0, { valueLabels: { 0: 'Closed', 1: 'Open' } })]), expectedPeriodMs: 100 },
+    { ...manual('ff-bus-7e0', 0x7e0, 'Logger Tester Present', [extracted('sig-logger-service', 'Logger Service ID', '', 1, 8, 1)]), expectedPeriodMs: 100 },
+  ].map(persistFrame),
+  viewStates: {
+    // The frames stop while the logger is off the bus; the bus events are lines across the graph.
+    'group-view': logView([
+      frameTiming('view-bus-timing', 'Frame Timing'),
+      graph('view-bus-wheel-speed', 'Front Wheel Speeds', ['sig-wheel-speed-fl', 'sig-wheel-speed-fr'], ['family:speed'], 200),
+    ], { traceSettings: { pinnedIds: pinned(0x300, 0x3c0, 0x7e0), defaultMode: 'decoded', columns: TRACE_COLUMNS, sort: 'canId', descending: false } }),
+  },
+};
+mkdirSync(path.join(folder, '.sigmixa'), { recursive: true });
+writeFileSync(path.join(folder, '.sigmixa', 'project.json'), `${JSON.stringify(project, null, 2)}\n`, 'utf8');
+console.log(`Generated ${path.join(folder, '.sigmixa', 'project.json')}`);

@@ -24,6 +24,8 @@ README_INTERNAL.md
 !sample/parking-drive/.sigmixa/project.json
 !sample/city-drive/.sigmixa/
 !sample/city-drive/.sigmixa/project.json
+!sample/bus-errors/.sigmixa/
+!sample/bus-errors/.sigmixa/project.json
 # Backups and temp files written by ProjectStore (migration, recovery, atomic save)
 sample/.sigmixa/*.bak
 sample/.sigmixa/*.tmp
