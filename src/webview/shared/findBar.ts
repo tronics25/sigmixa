@@ -3,8 +3,7 @@ import { t } from './i18n';
 import { findCountText, findKeyAction, type FindCount } from './findBarState';
 
 /** The editor-level search area is shared by the RAW Log and Table. */
-export const FIND_BAR_STYLES = `.editor-find-region{position:relative;flex:0 0 auto;height:0;overflow:hidden;z-index:35}
-.editor-find-region:has(>.find-host:not([hidden])>.find-bar.visible){height:42px}
+export const FIND_BAR_STYLES = `.editor-find-region{position:absolute;inset:0 0 auto;height:0;z-index:35}
 .find-bar{position:absolute;top:0;right:8px;display:flex;align-items:center;gap:var(--sm-space-2xs);box-sizing:border-box;height:34px;margin-top:4px;max-width:calc(100% - 16px);padding:0 4px 0 9px;border:1px solid var(--vscode-widget-border,var(--vscode-editorWidget-border,transparent));border-radius:var(--vscode-cornerRadius-large,var(--sm-radius-menu));background:var(--vscode-editorWidget-background,var(--vscode-editor-background));color:var(--vscode-editorWidget-foreground,var(--vscode-foreground));box-shadow:var(--vscode-shadow-lg,0 0 8px 2px var(--vscode-widget-shadow,#0000005c));transform:translateY(calc(-100% - 10px));visibility:hidden;transition:transform 200ms linear,visibility 0s linear 200ms}
 .find-bar.visible{transform:translateY(0);visibility:visible;transition:transform 200ms linear}@media (prefers-reduced-motion:reduce){.find-bar,.find-bar.visible{transition:none}}
 .find-bar-label{flex:none;margin-right:var(--sm-space-xs);font-size:var(--sm-font-small);color:var(--vscode-descriptionForeground);white-space:nowrap}
@@ -45,7 +44,6 @@ export class FindBar {
 
   /** `host`: the view's mount point in the shared search area at the top of the editor. */
   constructor(private readonly host: HTMLElement, private readonly options: FindBarOptions) {
-    host.classList.add('find-host');
     host.hidden = !options.visible();
     const element = this.element = document.createElement('div'); element.className = 'find-bar'; element.setAttribute('aria-hidden', 'true');
     element.setAttribute('role', 'search'); element.setAttribute('aria-label', t('Find', '検索'));

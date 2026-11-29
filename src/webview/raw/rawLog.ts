@@ -126,7 +126,7 @@ let findTimer: number | undefined;
 app.innerHTML = `
 <style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}
   *{box-sizing:border-box} body{padding:0;margin:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family)}
-  #app{height:100vh;display:flex;flex-direction:column;min-width:0}.tabs{display:flex;gap:var(--sm-space-2xs);padding:var(--sm-space-xs) var(--sm-space-md) 0;border-bottom:1px solid var(--vscode-panel-border);flex:0 0 auto}.tab{border-bottom-left-radius:0;border-bottom-right-radius:0;border-bottom-color:transparent}.tab.active{background:var(--vscode-tab-activeBackground,var(--vscode-editor-background));color:var(--vscode-tab-activeForeground,var(--vscode-foreground));border-bottom-color:var(--vscode-focusBorder)}
+  #app{position:relative;height:100vh;display:flex;flex-direction:column;min-width:0}.tabs{display:flex;gap:var(--sm-space-2xs);padding:var(--sm-space-xs) var(--sm-space-md) 0;border-bottom:1px solid var(--vscode-panel-border);flex:0 0 auto}.tab{border-bottom-left-radius:0;border-bottom-right-radius:0;border-bottom-color:transparent}.tab.active{background:var(--vscode-tab-activeBackground,var(--vscode-editor-background));color:var(--vscode-tab-activeForeground,var(--vscode-foreground));border-bottom-color:var(--vscode-focusBorder)}
   .view{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}.view[hidden]{display:none}.toolbar{display:flex;gap:var(--sm-space-md);align-items:center;padding:var(--sm-toolbar-padding);border-bottom:1px solid var(--vscode-panel-border);flex-wrap:wrap}
 
   button:hover:not(:disabled){background:var(--vscode-button-secondaryHoverBackground)}
