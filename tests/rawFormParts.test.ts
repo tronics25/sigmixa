@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { joinConditionForm, splitConditionParts } from '../src/webview/shared/conditionForm';
-import { rawBoxFilter, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange } from '../src/webview/raw/rawFormParts';
+import { rawBoxFilter, rawBoxParts, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange } from '../src/webview/raw/rawFormParts';
 import { boxTimestamp, setTimeDisplayMode, setTimeReference } from '../src/webview/shared/timeDisplay';
 import type { TimeDisplayMode, TimeReference } from '../src/core/time/timeFormat';
 import { parseCondition } from '../src/core/condition/conditionExpression';
@@ -84,4 +84,23 @@ test('RAW form filters apply to all the branches of its Signal OR', () => {
   const filter = rawBoxFilter(text, seconds);
   assert.deepEqual(filter, { direction: 'Rx', timeStart: 1, condition: '([Speed] > 10 or [Gear] == 2 and [Speed] < 5)', keyword: 'Door and Lock', regex: true });
   assert.equal(parseCondition(filter.condition).node?.kind, 'or');
+});
+
+test('the RAW duration field holds the Signal expression while frame and keyword filters stay outside it', () => {
+  const rows = splitConditionParts('[Speed] > 20 or [Gear] == 2').parts;
+  const hold = { value: '500', unit: 'ms' } as const;
+  const grouped = '([Speed] > 20 or [Gear] == 2 for 500ms)';
+  const withFilters = joinConditionForm(['dir == Rx', 'time >= 10'], rows, ['/Door/'], hold);
+  assert.equal(withFilters, `dir == Rx and time >= 10 and ${grouped} and /Door/`);
+  assert.deepEqual(rawBoxFilter(withFilters, seconds), { condition: grouped, direction: 'Rx', timeStart: 10, keyword: 'Door', regex: true });
+  const parsed = parseCondition(rawBoxFilter(withFilters, seconds).condition).node;
+  assert.equal(parsed?.kind === 'hold' && parsed.item.kind, 'or');
+  const withOnlyKeyword = joinConditionForm([], rows, ['/Door/'], hold);
+  assert.equal(rawBoxParts(withOnlyKeyword).locked, false, 'a parenthesized hold and keyword can both be edited');
+  assert.deepEqual(rawBoxFilter(withOnlyKeyword, seconds), { condition: grouped, keyword: 'Door', regex: true });
+  assert.equal(joinConditionForm(['dir == Rx'], [], [], hold), 'dir == Rx', 'no Signal expression to add a duration to');
+
+  const typed = 'dir == Rx and [Speed] > 20 for 500ms';
+  assert.equal(rawBoxParts(typed).locked, true, 'a typed hold across RAW direction and Signal must retain its scope');
+  assert.deepEqual(rawBoxFilter(typed, seconds), { condition: typed });
 });

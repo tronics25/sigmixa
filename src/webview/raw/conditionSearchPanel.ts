@@ -52,7 +52,7 @@ export class ConditionSearchPanel {
     this.startInput = new ConditionInput(panel.querySelector<HTMLInputElement>('#condition-start')!, names, () => this.inputChanged(), { frameFields: false });
     this.endInput = new ConditionInput(panel.querySelector<HTMLInputElement>('#condition-end')!, names, () => this.inputChanged(), { frameFields: false });
     // Under each box while it has focus: its Signal rows and how long the condition lasts.
-    this.forms = [new ConditionForm(this.startInput, names, () => this.inputChanged(), { hold: true, inline: true }), new ConditionForm(this.endInput, names, () => this.inputChanged(), { hold: true, inline: true })];
+    this.forms = [new ConditionForm(this.startInput, names, () => this.inputChanged(), { inline: true }), new ConditionForm(this.endInput, names, () => this.inputChanged(), { inline: true })];
     this.within = panel.querySelector<HTMLInputElement>('.condition-within')!; this.margin = panel.querySelector<HTMLInputElement>('.condition-margin')!;
     this.searchButton = panel.querySelector<HTMLButtonElement>('.condition-run')!; this.status = panel.querySelector<HTMLElement>('.condition-status')!;
     this.body = panel.querySelector<HTMLTableSectionElement>('.condition-results tbody')!; this.results = panel.querySelector<HTMLElement>('.condition-result-list')!;

@@ -139,6 +139,17 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
     assert.equal(await form.locator('select.condition-form-joiner').first().inputValue(), 'or');
     assert.equal(await page.locator('#direction-chips [data-direction="Tx"]').getAttribute('aria-pressed'), 'true');
     await until(async () => /Tx only/.test(await page.locator('#active-filters').innerText()), 'the RAW direction stays active');
+    const duration = form.locator('.condition-form-seconds');
+    assert.match(await form.locator('.condition-form-hint').innerText(), /for 3s.*parentheses/);
+    await duration.fill('0.5');
+    const timed = 'dir == Tx and ([Vehicle Speed] > 50 or [Vehicle Speed] < 20 for 0.5s)';
+    assert.equal(await search.inputValue(), timed);
+    await search.fill(timed);
+    assert.equal(await duration.inputValue(), '0.5', 'the grouped duration reads back into the form');
+    await until(async () => /Tx only/.test(await page.locator('#active-filters').innerText()) && await page.locator('#filter-error').isHidden(), 'the RAW direction and held Signal condition both apply');
+    await duration.fill('');
+    assert.equal(await search.inputValue(), grouped);
+
     // An OR that directly joins a frame field is edited in the box.
     await search.fill('[Vehicle Speed] > 50 or dir == Rx'); await harness.settle(600);
     assert.equal(await form.locator('.condition-form-notice').isVisible(), true); assert.equal(await page.locator('#channel').isDisabled(), true);
@@ -205,7 +216,8 @@ test('Visualize finds intervals by a start and an end condition, marks them, and
     // The start box's form: its Signal row, and how long it lasts written as "for".
     await page.locator('#condition-start').focus(); const startForm = page.locator('.condition-form:visible');
     assert.equal(await startForm.locator('.condition-form-value').inputValue(), '10');
-    assert.equal(await startForm.locator('.condition-form-label').filter({ hasText: /Lasting/ }).count(), 1);
+    assert.equal(await startForm.locator('.condition-form-label').filter({ hasText: /Minimum duration/ }).count(), 1);
+    assert.match(await startForm.locator('.condition-form-hint').innerText(), /for 3s.*parentheses/);
     await startForm.locator('.condition-form-seconds').fill('2'); assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10 for 2s`);
     await startForm.locator('.condition-form-seconds').fill(''); assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10`);
     await page.locator('.condition-run').click();
@@ -351,6 +363,7 @@ test('Signal forms combine conditions with OR in Table and Visualize', async () 
     const tableCondition = page.locator('.table-condition-input');
     await tableCondition.fill('[Speed] > 10');
     const tableForm = page.locator('.condition-form:visible');
+    assert.match(await tableForm.locator('.condition-form-hint').innerText(), /whole expression/);
     await tableForm.locator('.condition-form-add-joiner').selectOption('or');
     await tableForm.locator('.condition-form-add').selectOption('[Brake]');
     await tableForm.locator('.condition-form-operator').last().selectOption('==');

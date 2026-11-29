@@ -83,9 +83,9 @@ export function rawBoxParts(text: string): { readonly parts: readonly { readonly
   if (or) return { parts: parts.map((part) => ({ ...part })), or, locked: false };
   const read = parts.map((part) => rawFormPart(part.text, parts.length === 1));
   // A trailing `for` applies to the full condition, including direction, channel and time bounds.
-  const holds = /\bfor\b/i.test(text) && parseCondition(parts
-    .filter((_, index) => read[index]?.field !== 'decoded' && read[index]?.field !== 'keyword')
-    .map((part) => part.text).join(' and ')).node?.kind === 'hold';
+  const conditions = parts.filter((_, index) => read[index]?.field !== 'decoded' && read[index]?.field !== 'keyword');
+  const wrapped = conditions.length === 1 && conditions[0].text.startsWith('(') && conditions[0].text.endsWith(')');
+  const holds = !wrapped && /\bfor\b/i.test(text) && parseCondition(conditions.map((part) => part.text).join(' and ')).node?.kind === 'hold';
   const locked = holds || !rawFormShows(read);
   return {
     parts: parts.map((part, index) => {

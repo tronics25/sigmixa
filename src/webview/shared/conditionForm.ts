@@ -5,6 +5,7 @@ import { t } from './i18n';
 
 type ConditionJoiner = 'and' | 'or';
 type JoinedConditionPart = { readonly text: string; readonly joiner?: ConditionJoiner };
+type ConditionHold = { readonly value: string; readonly unit: 's' | 'ms' };
 
 /** A top-level term, with its preceding operator and its location in the input. */
 export interface ConditionPart extends JoinedConditionPart {
@@ -56,7 +57,7 @@ export function splitConditionParts(text: string): { readonly parts: readonly Co
 }
 
 /** The outermost trailing `for` applies to the entire expression, including its `or` branches. */
-export function splitConditionHold(text: string): { readonly body: string; readonly hold?: { readonly value: string; readonly unit: 's' | 'ms' } } {
+export function splitConditionHold(text: string): { readonly body: string; readonly hold?: ConditionHold } {
   const match = /^(.*\S)\s+for\s+((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(ms|s)?\s*$/is.exec(text);
   if (!match) return { body: text.trim() };
   return { body: match[1].trim(), hold: { value: match[2], unit: match[3]?.toLowerCase() === 'ms' ? 'ms' : 's' } };
@@ -77,9 +78,10 @@ function joinConditionParts(parts: readonly JoinedConditionPart[]): string {
 }
 
 /** The RAW filter fields apply to the entire Signal expression. */
-export function joinConditionForm(leading: readonly string[], middle: readonly JoinedConditionPart[], trailing: readonly string[]): string {
+export function joinConditionForm(leading: readonly string[], middle: readonly JoinedConditionPart[], trailing: readonly string[], hold?: ConditionHold): string {
   let signals = joinConditionParts(middle);
-  if ((leading.length || trailing.length) && middle.some((part, index) => index > 0 && part.joiner === 'or')) signals = `(${signals})`;
+  if (signals && hold) signals = `${signals} for ${hold.value}${hold.unit}`;
+  if (signals && (leading.length || trailing.length) && (hold || middle.some((part, index) => index > 0 && part.joiner === 'or'))) signals = `(${signals})`;
   return [...leading, ...(signals ? [signals] : []), ...trailing].join(' and ');
 }
 
@@ -109,12 +111,13 @@ function conditionRow(part: ConditionPart): Row {
 }
 
 /** Unwraps a group only when the whole group can be represented by Signal rows. */
-function groupedSignalRows(text: string): Row[] | undefined {
+function groupedSignalRows(text: string): { readonly rows: Row[]; readonly hold?: ConditionHold } | undefined {
   if (!text.startsWith('(') || !text.endsWith(')')) return undefined;
-  const inner = splitConditionParts(text.slice(1, -1));
-  if (!inner.complete || !inner.or) return undefined;
+  const { body, hold } = splitConditionHold(text.slice(1, -1));
+  const inner = splitConditionParts(body);
+  if (!inner.complete || (!inner.or && !hold)) return undefined;
   const rows = inner.parts.map(conditionRow);
-  return rows.every((row) => row.kind === 'signal') ? rows : undefined;
+  return rows.length && rows.every((row) => row.kind === 'signal') ? { rows, hold } : undefined;
 }
 
 /** Styles of the form under a condition box; added once per page. */
@@ -124,6 +127,7 @@ export const CONDITION_FORM_STYLES = `.condition-form{position:fixed;z-index:35;
 .condition-form-line .condition-form-signal{min-width:0;max-width:260px}.condition-form-line .condition-form-value{width:90px}.condition-form-line .condition-form-seconds{width:70px}
 .condition-form-other{font-family:var(--vscode-editor-font-family);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}.condition-form-joiner{color:var(--vscode-descriptionForeground)}
 .condition-form-remove{min-width:22px;padding:0 var(--sm-space-xs);border:0;background:transparent;color:var(--vscode-descriptionForeground)}.condition-form-notice{color:var(--vscode-descriptionForeground)}
+.condition-form-hint{grid-column:1/-1;color:var(--vscode-descriptionForeground);margin:0}
 .condition-form.disabled .condition-form-grid{opacity:.5;pointer-events:none}.condition-form.inline{position:static;border-top:1px solid var(--vscode-editorSuggestWidget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-menu);box-shadow:none;margin-top:var(--sm-space-2xs)}`;
 
 /**
@@ -136,12 +140,12 @@ export class ConditionForm {
   private readonly grid: HTMLElement;
   private readonly notice: HTMLElement;
   private rows: Row[] = [];
-  private hold: { value: string; unit: 's' | 'ms' } | undefined;
+  private hold: ConditionHold | undefined;
   private uneditableOr = false;
   /** The screen's controls cannot show the text (`fits`): it is edited in the box, the form waits. */
   private locked = false;
 
-  constructor(private readonly box: ConditionInput, private readonly names: () => readonly ConditionSignalName[], private readonly changed: () => void, private readonly options: { readonly hold?: boolean; readonly owner?: ConditionFormOwner; readonly inline?: boolean } = {}) {
+  constructor(private readonly box: ConditionInput, private readonly names: () => readonly ConditionSignalName[], private readonly changed: () => void, private readonly options: { readonly owner?: ConditionFormOwner; readonly inline?: boolean } = {}) {
     const element = document.createElement('div'); element.className = 'condition-form'; element.hidden = true; element.setAttribute('role', 'group');
     element.setAttribute('aria-label', t('Condition form', '条件のフォーム'));
     this.grid = document.createElement('div'); this.grid.className = 'condition-form-grid';
@@ -174,9 +178,13 @@ export class ConditionForm {
   /** The box's text again as the form (call after the text was set from outside). */
   read(): void {
     const owner = this.options.owner; owner?.reset();
-    let text = this.box.value.trim(); this.hold = undefined;
-    if (this.options.hold) { const split = splitConditionHold(text); text = split.body; this.hold = split.hold ? { ...split.hold } : undefined; }
-    const { parts, or, complete } = splitConditionParts(text);
+    const text = this.box.value.trim();
+    const outer = splitConditionHold(text);
+    const body = splitConditionParts(outer.body);
+    // A typed RAW hold across frame fields must stay intact. The form's hold applies to Signal rows.
+    const signalHold = body.complete && body.parts.length > 0 && body.parts.every((part) => parseSignalPart(part.text));
+    this.hold = !owner || signalHold ? outer.hold : undefined;
+    const { parts, or, complete } = outer.hold && !this.hold ? splitConditionParts(text) : body;
     this.rows = [];
     const rows = parts.map(conditionRow);
     this.uneditableOr = or && (!complete || rows.some((row) => row.kind !== 'signal'));
@@ -186,7 +194,9 @@ export class ConditionForm {
       else {
         const own = parts.filter((part) => !owner?.claim(part.text, parts.length === 1, true));
         const group = own.length === 1 ? groupedSignalRows(own[0].text) : undefined;
-        this.rows = group ?? own.map(conditionRow);
+        // A group can carry its own duration only when there is no separate outer duration.
+        this.rows = group && !(group.hold && this.hold) ? group.rows : own.map(conditionRow);
+        if (group && !this.hold) this.hold = group.hold;
       }
     }
     owner?.setDisabled(this.uneditableOr || this.locked);
@@ -217,9 +227,8 @@ export class ConditionForm {
     }));
     const leading = owner?.leading() ?? [];
     const trailing = owner?.trailing(leading.length + middle.length === 0) ?? [];
-    let text = joinConditionForm(leading, middle, trailing);
-    if (this.options.hold && this.hold && this.hold.value && text) text = `${text} for ${this.hold.value}${this.hold.unit}`;
-    this.box.value = text; if (layout) this.render(); this.changed();
+    this.box.value = joinConditionForm(leading, middle, trailing, this.hold);
+    if (layout) this.render(); this.changed();
   }
 
   private place(): void {
@@ -261,7 +270,9 @@ export class ConditionForm {
       remove.addEventListener('click', () => {
         const next = this.rows[index + 1];
         if (row.joiner === 'or' && next) next.joiner = 'or';
-        this.rows.splice(index, 1); this.write(); this.box.input.focus();
+        this.rows.splice(index, 1);
+        if (!this.rows.length) this.hold = undefined;
+        this.write(); this.box.input.focus();
       });
       div.appendChild(remove);
     });
@@ -272,14 +283,26 @@ export class ConditionForm {
     const pick = this.signalSelect(names, inserts, ''); pick.classList.add('condition-form-add');
     pick.addEventListener('change', () => { if (!pick.value) return; this.rows.push({ kind: 'signal', signal: pick.value, operator: '>', value: '', joiner: nextJoiner?.value === 'or' ? 'or' : 'and' }); this.write(); Array.from(this.grid.querySelectorAll<HTMLInputElement>('.condition-form-value')).at(-1)?.focus(); });
     add.appendChild(pick);
-    if (this.options.hold) {
-      grid.appendChild(label(t('Lasting', '継続時間')));
-      const div = line(); grid.appendChild(div);
-      const seconds = document.createElement('input'); seconds.type = 'number'; seconds.min = '0'; seconds.step = 'any'; seconds.className = 'condition-form-seconds'; seconds.setAttribute('aria-label', t('Seconds the condition lasts at least', '条件が続く秒数'));
-      seconds.value = this.hold ? String(this.hold.unit === 'ms' ? Number(this.hold.value) / 1000 : Number(this.hold.value)) : '';
-      seconds.addEventListener('input', () => { const value = seconds.value.trim(); this.hold = value && Number(value) > 0 ? { value: String(Number(value)), unit: 's' } : undefined; this.write(false); });
-      div.append(seconds, document.createTextNode(t('s or longer', 's 以上')));
-    }
+    grid.appendChild(label(t('Minimum duration', '継続時間')));
+    const duration = line(); grid.appendChild(duration);
+    const seconds = document.createElement('input'); seconds.type = 'number'; seconds.min = '0'; seconds.step = 'any'; seconds.className = 'condition-form-seconds';
+    seconds.disabled = waits || !this.rows.length || Boolean(owner && !canChooseJoiners && !this.hold);
+    seconds.setAttribute('aria-label', t('Minimum duration in seconds', '継続時間（秒）'));
+    seconds.placeholder = t('Optional', '任意');
+    seconds.value = this.hold ? String(this.hold.unit === 'ms' ? Number(this.hold.value) / 1000 : Number(this.hold.value)) : '';
+    seconds.addEventListener('input', () => {
+      const value = seconds.value.trim(); const number = Number(value);
+      if (!seconds.validity.valid || !Number.isFinite(number)) return;
+      this.hold = number > 0 ? { value, unit: 's' } : undefined;
+      this.write(false);
+    });
+    duration.append(seconds, document.createTextNode(t('seconds', '秒')));
+    const hint = document.createElement('p'); hint.className = 'condition-form-hint';
+    hint.textContent = owner
+      ? t('All Signal rows together must stay true for this long. For example, [Speed] > 50 for 3s. To time just one part, write its for inside parentheses.', 'シグナル行をつないだ条件全体が続く時間です。たとえば [速度] > 50 for 3s。個別の条件に指定する場合は、その条件を括弧で囲んで中に for を書きます。')
+      : t('The whole expression must stay true for this long. For example, [Speed] > 50 for 3s. To time just one part, write its for inside parentheses.', '式全体が続く時間です。たとえば [速度] > 50 for 3s。個別の条件に指定する場合は、その条件を括弧で囲んで中に for を書きます。');
+    seconds.setAttribute('aria-description', hint.textContent);
+    grid.appendChild(hint);
     grid.append(...(owner?.after ?? []));
   }
 
