@@ -92,7 +92,11 @@ test('RAW and Table filter by a bracketed Signal name and direction', async () =
       }, `${expected} matching rows`);
     };
     const pressure = '[Brake Pressure]';
-    await search.fill(pressure);
+    await search.click();
+    const rawForm = page.locator('#raw-condition-form');
+    await rawForm.locator('.condition-form-add').selectOption({ label: 'Brake Pressure' });
+    assert.equal(await search.inputValue(), pressure);
+    assert.equal(await rawForm.locator('.condition-form-value').isHidden(), true);
     await count(rawStatus, 241);
     await search.fill(`dir == Tx and ${pressure}`);
     await count(rawStatus, 0);
@@ -101,6 +105,17 @@ test('RAW and Table filter by a bracketed Signal name and direction', async () =
     await page.locator('[data-view="table-view"]').first().click();
     await page.locator('.table-selector .selector-signal', { hasText: 'Brake Pressure' }).locator('input').check();
     const tableSearch = page.locator('.table-condition-input');
+    await tableSearch.click();
+    const tableForm = page.locator('.condition-form:visible');
+    await tableForm.locator('.condition-form-add').selectOption({ label: 'Brake Pressure' });
+    assert.equal(await tableSearch.inputValue(), pressure);
+    assert.equal(await tableForm.locator('.condition-form-value').isHidden(), true);
+    await count(tableStatus, 241);
+    await tableForm.locator('.condition-form-operator').selectOption('>');
+    await tableForm.locator('.condition-form-value').fill('0');
+    assert.equal(await tableSearch.inputValue(), `${pressure} > 0`);
+    await tableForm.locator('.condition-form-operator').selectOption({ label: 'Present' });
+    assert.equal(await tableSearch.inputValue(), pressure);
     await tableSearch.fill(`dir == Rx and ${pressure}`);
     await count(tableStatus, 241);
     await tableSearch.fill(`dir == Tx and ${pressure}`);
@@ -124,6 +139,7 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
     await page.locator('#channel').selectOption({ index: 1 });
     await page.locator('#time-start').fill('10'); await page.locator('#time-end').fill('40');
     await form.locator('.condition-form-add').selectOption({ label: 'Vehicle Speed' });
+    await form.locator('.condition-form-operator').selectOption('>');
     assert.equal(await form.locator('.condition-form-value').evaluate((input) => input === document.activeElement), true, 'the new row\'s value is typed next');
     await page.keyboard.type('50'); await page.locator('#keyword').fill('Powertrain'); await harness.settle(900);
     assert.equal(await search.inputValue(), 'dir == Rx and ch == 1 and time >= 10 and time <= 40 and [Vehicle Speed] > 50 and "Powertrain"');
@@ -259,6 +275,7 @@ test('clicking the duration field keeps the RAW form open during Signal updates'
     assert.equal(await form.isVisible(), true);
     await page.keyboard.type('.5');
     await form.locator('.condition-form-add').selectOption({ label: 'Vehicle Speed' });
+    await form.locator('.condition-form-operator').selectOption('>');
     await page.keyboard.type('50');
     assert.equal(await search.inputValue(), '[Vehicle Speed] > 50 for 2.5s');
     assert.equal(await duration.inputValue(), '2.5');
@@ -475,6 +492,8 @@ test('Signal forms combine conditions with OR in Table and Visualize', async () 
     await duration.fill('');
     await tableForm.locator('.condition-form-add-joiner').selectOption('or');
     await tableForm.locator('.condition-form-add').selectOption('[Brake]');
+    assert.equal(await tableCondition.inputValue(), '[Speed] > 10 or [Brake]');
+    assert.equal(await tableForm.locator('.condition-form-value').last().isHidden(), true);
     await tableForm.locator('.condition-form-operator').last().selectOption('==');
     await tableForm.locator('.condition-form-value').last().fill('1');
     assert.equal(await tableCondition.inputValue(), '[Speed] > 10 or [Brake] == 1');

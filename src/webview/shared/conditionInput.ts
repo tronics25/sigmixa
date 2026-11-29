@@ -73,6 +73,8 @@ export class ConditionInput {
   /** Off: a plain text box (the RAW Log's keyword search uses the same input). */
   setEnabled(enabled: boolean): void { this.enabled = enabled; this.field.classList.toggle('coloured', enabled); if (!enabled) this.close(); this.refresh(); }
 
+  get allowsSignalPresence(): boolean { return this.options.signalPresence ?? this.options.frameFields !== false; }
+
   get value(): string { return this.input.value; }
   set value(text: string) { this.input.value = text; this.refresh(); }
 

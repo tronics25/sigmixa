@@ -170,6 +170,8 @@ test('the condition box splits into the parts the form shows: its top-level "and
   assert.deepEqual(parseSignalPart('[Powertrain].[Vehicle Speed] >= 50.5'), { signal: '[Powertrain].[Vehicle Speed]', operator: '>=', value: '50.5' });
   assert.deepEqual(parseSignalPart('[Gear] == "D"'), { signal: '[Gear]', operator: '==', value: '"D"' });
   assert.deepEqual(parseSignalPart('[Gear] changes'), { signal: '[Gear]', operator: 'changes', value: '' });
+  assert.deepEqual(parseSignalPart('[Brake].[Brake Pressure]', true), { signal: '[Brake].[Brake Pressure]', operator: '', value: '' });
+  assert.equal(parseSignalPart('[Brake].[Brake Pressure]'), undefined, 'presence is available only in row filters');
   assert.equal(parseSignalPart('not [Gear] == 1'), undefined); assert.equal(parseSignalPart('[Gear] == 1 for 3s'), undefined); assert.equal(parseSignalPart('id == 1'), undefined);
 });
 

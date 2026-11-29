@@ -63,14 +63,14 @@ export function splitConditionHold(text: string): { readonly body: string; reado
   return { body: match[1].trim(), hold: { value: match[2], unit: match[3]?.toLowerCase() === 'ms' ? 'ms' : 's' } };
 }
 
-/** `[Signal] > 10`, `[Frame].[Signal] == "D"`, `[Signal] changes`: one Signal compared with one value. */
-export function parseSignalPart(text: string): { readonly signal: string; readonly operator: string; readonly value: string } | undefined {
-  const match = /^(\[[^\]]*\](?:\.\[[^\]]*\])?)\s*(?:(>=|<=|==|!=|>|<)\s*([\s\S]*)|(changes))$/i.exec(text.trim());
-  if (!match) return undefined;
+/** A Signal row with a comparison, changes, or a bare name when the view supports presence. */
+export function parseSignalPart(text: string, signalPresence = false): { readonly signal: string; readonly operator: string; readonly value: string } | undefined {
+  const match = /^(\[[^\]]*\](?:\.\[[^\]]*\])?)\s*(?:(>=|<=|==|!=|>|<)\s*([\s\S]*)|(changes))?$/i.exec(text.trim());
+  if (!match || (!signalPresence && !match[2] && !match[4])) return undefined;
   const value = match[3]?.trim() ?? '';
   const quoted = /^(?:"[^"]*"|'[^']*')$/.test(value);
   if (match[2] && !quoted && /\s(and|or|for|changes)\s|[()&|]/i.test(` ${value} `)) return undefined;
-  return { signal: match[1], operator: match[4] ? 'changes' : match[2], value };
+  return { signal: match[1], operator: match[4] ? 'changes' : match[2] ?? '', value };
 }
 
 function joinConditionParts(parts: readonly JoinedConditionPart[]): string {
@@ -105,18 +105,18 @@ export interface ConditionFormOwner {
 
 type Row = ({ kind: 'signal'; signal: string; operator: string; value: string } | { kind: 'other'; text: string }) & { joiner?: ConditionJoiner };
 
-function conditionRow(part: ConditionPart): Row {
-  const signal = parseSignalPart(part.text);
+function conditionRow(part: ConditionPart, signalPresence: boolean): Row {
+  const signal = parseSignalPart(part.text, signalPresence);
   return signal ? { kind: 'signal', ...signal, joiner: part.joiner } : { kind: 'other', text: part.text, joiner: part.joiner };
 }
 
 /** Unwraps a group only when the whole group can be represented by Signal rows. */
-function groupedSignalRows(text: string): { readonly rows: Row[]; readonly hold?: ConditionHold } | undefined {
+function groupedSignalRows(text: string, signalPresence: boolean): { readonly rows: Row[]; readonly hold?: ConditionHold } | undefined {
   if (!text.startsWith('(') || !text.endsWith(')')) return undefined;
   const { body, hold } = splitConditionHold(text.slice(1, -1));
   const inner = splitConditionParts(body);
   if (!inner.complete || (!inner.or && !hold)) return undefined;
-  const rows = inner.parts.map(conditionRow);
+  const rows = inner.parts.map((part) => conditionRow(part, signalPresence));
   return rows.length && rows.every((row) => row.kind === 'signal') ? { rows, hold } : undefined;
 }
 
@@ -199,23 +199,24 @@ export class ConditionForm {
   read(): void {
     const owner = this.options.owner; owner?.reset();
     const text = this.box.value.trim();
+    const signalPresence = this.box.allowsSignalPresence;
     const outer = splitConditionHold(text);
     const body = splitConditionParts(outer.body);
     // A typed RAW hold across frame fields must stay intact. The form's hold applies to Signal rows.
-    const signalHold = body.complete && body.parts.length > 0 && body.parts.every((part) => parseSignalPart(part.text));
+    const signalHold = body.complete && body.parts.length > 0 && body.parts.every((part) => parseSignalPart(part.text, signalPresence));
     this.hold = !owner || signalHold ? outer.hold : undefined;
     const { parts, or, complete } = outer.hold && !this.hold ? splitConditionParts(text) : body;
     this.rows = [];
-    const rows = parts.map(conditionRow);
+    const rows = parts.map((part) => conditionRow(part, signalPresence));
     this.uneditableOr = or && (!complete || rows.some((row) => row.kind !== 'signal'));
     this.locked = !or && owner?.fits?.(parts.map((part) => part.text)) === false;
     if (!this.uneditableOr && !this.locked) {
       if (or) this.rows = rows;
       else {
         const own = parts.filter((part) => !owner?.claim(part.text, parts.length === 1, true));
-        const group = own.length === 1 ? groupedSignalRows(own[0].text) : undefined;
+        const group = own.length === 1 ? groupedSignalRows(own[0].text, signalPresence) : undefined;
         // A group can carry its own duration only when there is no separate outer duration.
-        this.rows = group && !(group.hold && this.hold) ? group.rows : own.map(conditionRow);
+        this.rows = group && !(group.hold && this.hold) ? group.rows : own.map((part) => conditionRow(part, signalPresence));
         if (group && !this.hold) this.hold = group.hold;
       }
     }
@@ -241,10 +242,12 @@ export class ConditionForm {
   /** Writes the box's text from the form (`layout`: rows were added or removed, so the form is made again). */
   write(layout = true): void {
     const owner = this.options.owner;
-    const middle = this.rows.map((row) => ({
-      text: row.kind === 'other' ? row.text : row.operator === 'changes' ? `${row.signal} changes` : `${row.signal} ${row.operator} ${row.value}`.trimEnd(),
-      joiner: row.joiner,
-    }));
+    const middle = this.rows.map((row) => {
+      if (row.kind === 'other') return row;
+      const { signal, operator, value, joiner } = row;
+      const text = operator ? `${signal} ${operator} ${operator === 'changes' ? '' : value}`.trimEnd() : signal;
+      return { text, joiner };
+    });
     const leading = owner?.leading() ?? [];
     const trailing = owner?.trailing(leading.length + middle.length === 0) ?? [];
     this.box.value = joinConditionForm(leading, middle, trailing, this.hold);
@@ -263,6 +266,7 @@ export class ConditionForm {
     const names = this.names().filter((name) => !name.alias); const inserts = signalInserts(this.names());
     const label = (text: string) => { const span = document.createElement('span'); span.className = 'condition-form-label'; span.textContent = text; return span; };
     const line = () => { const div = document.createElement('div'); div.className = 'condition-form-line'; return div; };
+    const signalPresence = this.box.allowsSignalPresence;
     const canChooseJoiners = this.rows.every((row) => row.kind === 'signal');
     this.rows.forEach((row, index) => {
       grid.appendChild(label(index === 0 ? t('Signal', 'シグナル') : ''));
@@ -279,9 +283,14 @@ export class ConditionForm {
       } else {
         const signal = this.signalSelect(names, inserts, row.signal); signal.addEventListener('change', () => { row.signal = signal.value; this.write(false); });
         const operator = document.createElement('select'); operator.className = 'condition-form-operator'; operator.setAttribute('aria-label', t('Comparison', '比較'));
+        if (signalPresence) operator.add(new Option(t('Present', '含む'), '', false, row.operator === ''));
         for (const choice of CONDITION_OPERATORS) operator.add(new Option(choice.label, choice.insert, false, choice.insert === row.operator));
-        const value = document.createElement('input'); value.className = 'condition-form-value'; value.type = 'text'; value.value = row.value; value.hidden = row.operator === 'changes'; value.setAttribute('aria-label', t('Value', '値')); value.spellcheck = false;
-        operator.addEventListener('change', () => { row.operator = operator.value; value.hidden = row.operator === 'changes'; this.write(false); });
+        const value = document.createElement('input'); value.className = 'condition-form-value'; value.type = 'text'; value.value = row.value; value.hidden = !row.operator || row.operator === 'changes'; value.setAttribute('aria-label', t('Value', '値')); value.spellcheck = false;
+        operator.addEventListener('change', () => {
+          const wasHidden = value.hidden;
+          row.operator = operator.value; value.hidden = !row.operator || row.operator === 'changes'; this.write(false);
+          if (wasHidden && !value.hidden) value.focus();
+        });
         value.addEventListener('input', () => { row.value = value.value.trim(); this.write(false); });
         div.append(signal, operator, value);
       }
@@ -303,10 +312,11 @@ export class ConditionForm {
     const pick = this.signalSelect(names, inserts, ''); pick.classList.add('condition-form-add');
     pick.addEventListener('change', () => {
       if (!pick.value) return;
-      this.rows.push({ kind: 'signal', signal: pick.value, operator: '>', value: '', joiner: nextJoiner?.value === 'or' ? 'or' : 'and' });
+      this.rows.push({ kind: 'signal', signal: pick.value, operator: signalPresence ? '' : '>', value: '', joiner: nextJoiner?.value === 'or' ? 'or' : 'and' });
       if (this.draftHold) { this.hold = this.draftHold; this.draftHold = undefined; }
       this.write();
-      Array.from(grid.querySelectorAll<HTMLInputElement>('.condition-form-value')).at(-1)?.focus();
+      const selector = signalPresence ? '.condition-form-operator' : '.condition-form-value';
+      Array.from(grid.querySelectorAll<HTMLElement>(selector)).at(-1)?.focus();
     });
     add.appendChild(pick);
     this.seconds.readOnly = waits || Boolean(this.options.owner && !canChooseJoiners && !this.hold);
