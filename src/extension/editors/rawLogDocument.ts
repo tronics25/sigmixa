@@ -652,7 +652,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   setTableCondition(text: string): void { this.tableCondition = text.trim(); }
   /**
    * The Table rows the condition matches, as positions among all its rows; undefined without a condition. Signals are
-   * read at their last value at each row's time. An invalid condition matches no row (the screen says why).
+   * read at their last value at each row's time, and every change of them between rows is seen in time order (so `for`
+   * and `changes` do not miss what happened between the shown rows). An invalid condition matches no row (the screen says why).
    */
   private tablePositions(selectedIds: readonly string[]): Uint32Array | undefined {
     const text = this.tableCondition; if (!text) return undefined;
@@ -662,7 +663,10 @@ export class RawLogDocument implements vscode.CustomDocument {
     let positions = new Uint32Array(0);
     if (runner) {
       const found = new Uint32Array(times.length); let count = 0;
-      for (let position = 0; position < times.length; position++) if (runner.evaluate(times.time(position))) found[count++] = position;
+      for (let position = 0; position < times.length; position++) {
+        const time = times.time(position); runner.advanceBefore(time);
+        if (runner.evaluate(time)) found[count++] = position;
+      }
       positions = found.slice(0, count);
     }
     this.tablePositionCache = { key, positions };

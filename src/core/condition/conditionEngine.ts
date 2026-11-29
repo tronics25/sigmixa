@@ -93,6 +93,15 @@ export class ConditionRunner {
     return result;
   }
 
+  /**
+   * Evaluates every time before `time` at which the condition may change (each sample of the Signals it reads, and the
+   * moment a holding `for` is met), so a row asked for afterwards at `time` sees what happened between rows: a `for`
+   * that stopped holding in between starts again.
+   */
+  advanceBefore(time: number): void {
+    for (let next = this.nextTime(); next < time; next = this.nextTime()) this.evaluate(next);
+  }
+
   /** True when the frame carries a sample of a Signal the condition reads (its value is taken from that frame). */
   readsSignal(signalId: string): boolean { return this.held.has(signalId); }
 
