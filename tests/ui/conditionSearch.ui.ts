@@ -284,7 +284,7 @@ test('clicking the duration field keeps the RAW form open during Signal updates'
   } finally { await harness.close(); }
 });
 
-test('Table shows the value of an unchecked Signal while it is used by the filter', async () => {
+test('Table Signal presence filters show rows only when the Signal is checked', async () => {
   const harness = await start();
   try {
     const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
@@ -294,19 +294,26 @@ test('Table shows the value of an unchecked Signal while it is used by the filte
     await heartbeat.uncheck();
     await selector.locator('.selector-signal', { hasText: 'Door Module State' }).locator('input').check();
     const condition = page.locator('.table-condition-input');
+    const status = page.locator('.table-status');
     const header = page.locator('.signal-grid-header [data-column-id="sig-heartbeat-counter"]');
-    assert.equal(await header.count(), 0);
-    await condition.fill('[Heartbeat Counter]');
-    await until(() => header.isVisible(), 'the condition Signal column');
-    assert.equal(await heartbeat.isChecked(), false);
-    const values = page.locator('.signal-grid-row[data-loaded] .signal-cell[data-column-id="sig-heartbeat-counter"]');
-    await until(async () => await values.count() > 0, 'Heartbeat Counter values on matching rows');
-    assert.ok((await values.allInnerTexts()).every((value) => /^\d+$/.test(value)));
+    const matching = page.locator('.signal-grid-row[data-loaded]');
+    const zero = async () => /^0 \/ [\d,]+ event rows$/.test(await status.innerText());
 
-    await condition.fill('');
-    await until(async () => await header.count() === 0, 'the temporary column is removed');
-    assert.equal(await heartbeat.isChecked(), false);
-    assert.equal(await page.locator('.signal-grid-header [data-column-id="sig-door-module-state"]').isVisible(), true);
+    await condition.fill('[Heartbeat Counter]');
+    await until(zero, 'no rows when Heartbeat Counter is unchecked');
+    assert.equal(await header.count(), 0);
+    assert.equal(await matching.count(), 0);
+    await heartbeat.check();
+    await until(async () => await matching.count() > 0, 'matching rows after checking Heartbeat Counter');
+    assert.equal(await condition.inputValue(), '[Heartbeat Counter]');
+    assert.equal(await header.isVisible(), true);
+    const values = await matching.locator('[data-column-id="sig-heartbeat-counter"]').allInnerTexts();
+    assert.ok(values.length > 0 && values.every((value) => /^\d+$/.test(value)));
+
+    await heartbeat.uncheck();
+    await until(zero, 'matching rows disappear immediately after unchecking');
+    assert.equal(await header.count(), 0);
+    assert.equal(await matching.count(), 0);
     assert.deepEqual(errors, []);
   } finally { await harness.close(); }
 });
@@ -342,7 +349,7 @@ test('C200: the Table Export CSV button saves only the filtered rows', async () 
     host.answer = (question) => question.kind === 'saveDialog' ? Uri.file(target) : undefined;
     await page.locator('.table-export').click();
     await until(async () => fs.existsSync(target), 'the exported CSV');
-    assert.equal(fs.readFileSync(target, 'utf8'), 'TIME(S),Brake,Speed\n1,1,13\n3,1,15\n');
+    assert.equal(fs.readFileSync(target, 'utf8'), 'TIME(S),Speed\n1,13\n3,15\n');
     assert.deepEqual(errors, []);
   } finally { host.answer = undefined; await harness.close(); }
 });

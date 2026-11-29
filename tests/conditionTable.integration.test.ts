@@ -30,13 +30,6 @@ test('a Table condition with "for" sees a referenced Signal change between the s
     assert.deepEqual(rows('[Speed] > 0 for 3s'), [], 'Speed was 0 at 1 s: it has held only since 2.5 s at the 3 s row');
     assert.deepEqual(rows('[Speed] > 0 for 0.5s'), [3], 'since 2.5 s it has held for 0.5 s at 3 s');
     assert.deepEqual(rows('[Speed] > 0'), [0, 3]);
-    const visible = ['speed', 'door'];
-    assert.deepEqual(doc.signalTablePage(['door'], 0, 100, visible).rows.map((row) => row.timestamp), [0, 3]);
-    const text = doc.selectedSignalRowsText([{ start: 0, end: 1 }], ['door'], true, 'relative', visible);
-    assert.equal(text.text, 'TIME(S)\tSpeed\tDoor\r\n0\t\t1\r\n3\t\t1\r\n');
-    const csv = path.join(root, 'visible.csv');
-    await doc.prepareSignalCsv(['door'], 'relative', '[Speed] > 0', visible)(csv);
-    assert.equal(fs.readFileSync(csv, 'utf8'), 'TIME(S),Speed,Door\n0,,1\n3,,1\n');
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -145,5 +138,15 @@ test('Table treats zero as present and a blank CSV cell as absent', async () => 
     assert.deepEqual(times('[Brake Pressure]'), [1, 2]);
     assert.deepEqual(times('not [Brake Pressure]'), [0]);
     assert.deepEqual(times('dir == Rx and [Brake Pressure]'), [], 'CSV rows have no CAN direction');
+
+    const speed = doc.conditionNames().find((name) => name.name === 'Speed')!.id;
+    doc.setTableCondition('[Brake Pressure]');
+    const pressureRows = (selected: readonly string[]) => doc.signalTablePage(selected, 0, 100).rows.map((row) => row.timestamp);
+    assert.deepEqual(pressureRows([speed]), [], 'no matching rows until Brake Pressure is checked');
+    assert.deepEqual(pressureRows(ids), [1, 2], 'checking the Signal reevaluates the same filter');
+    assert.deepEqual(pressureRows([speed]), [], 'unchecking it reevaluates the same filter again');
+    const csv = path.join(root, 'filtered.csv');
+    await doc.prepareSignalCsv([speed], 'relative')(csv);
+    assert.equal(fs.readFileSync(csv, 'utf8'), 'TIME(S),Speed\n');
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });

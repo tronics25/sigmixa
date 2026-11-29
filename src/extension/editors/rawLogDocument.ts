@@ -647,9 +647,9 @@ export class RawLogDocument implements vscode.CustomDocument {
 
   signalCatalog(): readonly SignalDefinition[] { return this.signalStore.catalog(); }
   measuredSignalIds(): string[] { return this.signalStore.measuredSignalIds(); }
-  signalTablePage(selectedIds: readonly string[], offset: number, limit: number, columnIds = selectedIds) {
+  signalTablePage(selectedIds: readonly string[], offset: number, limit: number) {
     return this.serving(() => {
-      const positions = this.tablePositions(selectedIds); const page = this.signalStore.tableDisplayPage(selectedIds, offset, limit, this.scope, positions, columnIds);
+      const positions = this.tablePositions(selectedIds); const page = this.signalStore.tableDisplayPage(selectedIds, offset, limit, this.scope, positions);
       return positions ? { ...page, unfiltered: this.signalStore.tableRows(selectedIds, this.scope).length } : page;
     });
   }
@@ -668,7 +668,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const bounds = this.wholeRange();
     const key = JSON.stringify([text, selectedIds, this.scope, this.projectRevision, this.signalStoreEpoch, this.signalStore.generation, this.signalStore.layout, this.reference, bounds]);
     if (this.tablePositionCache?.key === key) return this.tablePositionCache.positions;
-    const condition = this.conditionRunner(text, 'table');
+    const condition = this.conditionRunner(text, { kind: 'table', selectedIds: new Set(selectedIds) });
     const runner = condition?.runner; const rows = this.signalStore.tableRows(selectedIds, this.scope);
     if (bounds && rows.length) runner?.scheduleClockFrom(condition?.readsPresence || condition?.readsDirection ? rows.time(0) : bounds.start);
     let positions = new Uint32Array(0);
@@ -988,9 +988,9 @@ export class RawLogDocument implements vscode.CustomDocument {
     return { text: `${lines.join('\r\n')}\r\n`, count };
   }
 
-  selectedSignalRowsText(ranges: readonly { readonly start: number; readonly end: number }[], selectedIds: readonly string[], includeHeader: boolean, timeDisplay?: TimeDisplayMode, columnIds = selectedIds): { readonly text: string; readonly count: number } {
+  selectedSignalRowsText(ranges: readonly { readonly start: number; readonly end: number }[], selectedIds: readonly string[], includeHeader: boolean, timeDisplay?: TimeDisplayMode): { readonly text: string; readonly count: number } {
     const definitions = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
-    const ids = [...new Set(columnIds)].filter((id) => definitions.has(id));
+    const ids = [...new Set(selectedIds)].filter((id) => definitions.has(id));
     const normalized = normalizeRanges(ranges); const selectedCount = normalized.reduce((sum, range) => sum + range.end - range.start + 1, 0);
     if (selectedCount > 100_000) throw new Error('Select at most 100,000 Signal Table rows at once.');
     const headers = [this.exportTimeLabel(timeDisplay), ...ids.map((id) => { const definition = definitions.get(id)!; return `${definition.name}${definition.unit ? ` (${definition.unit})` : ''}`; })];
@@ -999,7 +999,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     for (const range of normalized) {
       let offset = range.start;
       while (offset <= range.end) {
-        const page = this.signalStore.tablePage(selectedIds, offset, Math.min(2000, range.end - offset + 1), this.scope, this.tablePositions(selectedIds));
+        const page = this.signalStore.tablePage(ids, offset, Math.min(2000, range.end - offset + 1), this.scope, this.tablePositions(ids));
         if (!page.rows.length) break;
         for (const row of page.rows) {
           const line = [this.exportTime(row.timestamp, timeDisplay, this.csvSeconds), ...ids.map((id) => { const value = row.values.get(id)?.value; return value === undefined ? '' : formatCsvSignalValue(value); })].map(cleanTsvCell).join('\t');
@@ -1012,10 +1012,10 @@ export class RawLogDocument implements vscode.CustomDocument {
     return { text: `${lines.join('\r\n')}\r\n`, count };
   }
 
-  prepareSignalCsv(selectedIds: readonly string[], timeDisplay?: TimeDisplayMode, condition = this.tableCondition, columnIds = selectedIds): (targetPath: string) => Promise<void> {
+  prepareSignalCsv(selectedIds: readonly string[], timeDisplay?: TimeDisplayMode, condition = this.tableCondition): (targetPath: string) => Promise<void> {
     const definitions = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
-    const ids = [...new Set(columnIds)].filter((id) => definitions.has(id));
-    const rows = this.signalStore.tableEventRows(selectedIds, this.scope, this.tablePositions(selectedIds, condition));
+    const ids = [...new Set(selectedIds)].filter((id) => definitions.has(id));
+    const rows = this.signalStore.tableEventRows(ids, this.scope, this.tablePositions(ids, condition));
     const reference = this.reference;
     const mode = timeDisplay ?? 'datetime';
     const escape = (value: string) => /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -1257,7 +1257,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const bounds = this.wholeRange();
     const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null, bounds]);
     if (this.conditionCache?.source === source) return this.conditionCache;
-    const runner = this.conditionRunner(text, 'frame');
+    const runner = this.conditionRunner(text, { kind: 'frame' });
     let matcher: ConditionFrameMatcher | undefined;
     if (runner) {
       const candidates = runner.usesFrameFields ? undefined : conditionCandidates(
@@ -1273,17 +1273,18 @@ export class RawLogDocument implements vscode.CustomDocument {
    * A runner for a condition over this log's Signals; undefined when the condition is empty or invalid, also when it
    * compares `time` with a time this log cannot read (a clock time without a measurement start).
    */
-  conditionRunner(text: string, presence?: 'frame' | 'table'): { readonly runner: ConditionRunner; readonly signalIds: readonly string[]; readonly usesFrameFields: boolean; readonly readsPresence: boolean; readonly readsDirection: boolean } | undefined {
+  conditionRunner(text: string, presence?: { readonly kind: 'frame' } | { readonly kind: 'table'; readonly selectedIds: ReadonlySet<string> }): { readonly runner: ConditionRunner; readonly signalIds: readonly string[]; readonly usesFrameFields: boolean; readonly readsPresence: boolean; readonly readsDirection: boolean } | undefined {
     const parsed = parseCondition(text, { signalPresence: presence !== undefined }); if (!parsed.node) return undefined;
     const fields = parsed.tokens.filter((token) => token.kind === 'field');
     const readsDirection = fields.some((token) => token.text.toLowerCase() === 'dir');
-    if (presence === 'table' && fields.some((token) => !/^(dir|time)$/i.test(token.text))) return undefined;
+    if (presence?.kind === 'table' && fields.some((token) => !/^(dir|time)$/i.test(token.text))) return undefined;
     const resolved = resolveConditionSignals(parsed.node, this.conditionNames()); if ('error' in resolved) return undefined;
     const timeEnd = this.wholeRange()?.end; if (conditionTimeError(parsed.node, this.reference, timeEnd)) return undefined;
     const store = this.signalStore;
     const readsPresence = conditionUsesSignalPresence(parsed.node);
-    const rowHasSignal = !readsPresence ? undefined : presence === 'frame'
-      ? store.frameHasSignal.bind(store) : store.tableRowHasSignal.bind(store);
+    const rowHasSignal = !readsPresence ? undefined : presence?.kind === 'table'
+      ? (row: number, id: string) => presence.selectedIds.has(id) && store.tableRowHasSignal(row, id)
+      : store.frameHasSignal.bind(store);
     return {
       runner: new ConditionRunner(parsed.node, resolved.ids, (id) => store.conditionSeries(id), {
         timeReference: this.reference, timeEnd, rowHasSignal,
