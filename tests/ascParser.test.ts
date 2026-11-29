@@ -66,3 +66,11 @@ test('the standard base and date lines are still read silently', () => {
   assert.equal(parseAscLine('date Sat Nov 28 04:59:46.390 2026', context).type, 'date');
   assert.equal(parseAscLine('date Sat Nov 28 04:59:46.390 pm 2026', context).type, 'date');
 });
+
+test('a date line whose date cannot be read is reported as an unsupported row, not skipped', () => {
+  for (const line of ['date unreadable', 'date', 'date Sun Feb 30 12:00:00 2026', 'date Sun Aug 30 25:00:00 2026', 'date Sat Nov 28 04:59:46.390 2026 trailing', 'DATE 2026-11-28 04:59:46']) {
+    const result = parseAscLine(line, context);
+    assert.equal(result.type, 'diagnostic', line);
+    if (result.type === 'diagnostic') assert.equal(result.diagnostic.code, 'ASC_UNSUPPORTED_ROW', line);
+  }
+});

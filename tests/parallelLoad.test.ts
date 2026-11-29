@@ -66,6 +66,12 @@ test('ASC logs read in pieces on workers give the same frames, diagnostics and s
   assert.ok(await assertSameReading(path.join(root, 'mixed.asc')) > 3000);
   write('dated.asc', 'date Mon Aug 31 09:00:00.000 2026\n' + lines.filter((line) => !line.startsWith('date')).join('\n'));
   await assertSameReading(path.join(root, 'dated.asc'));
+  // An unreadable date line is reported on workers as in one go, and gives no time reference.
+  write('undated.asc', 'date 2026-08-31 09:00:00\n' + lines.filter((line) => !line.startsWith('date')).join('\n'));
+  await assertSameReading(path.join(root, 'undated.asc'));
+  small(); const undated = await parallel(path.join(root, 'undated.asc')); restore();
+  assert.equal(undated.reference, undefined);
+  assert.deepEqual(undated.diagnostics.filter((item) => item.location?.line === 1).map((item) => item.code), ['ASC_UNSUPPORTED_ROW']);
   // A log with lone \r line breaks only is read in one go (it cannot be cut at \n).
   write('cr.asc', asc.replace(/\n/g, '\r'));
   small(); assert.equal(canLoadInParallel(path.join(root, 'cr.asc')), false); assert.equal(canLoadInParallel(path.join(root, 'mixed.asc')), true); restore();

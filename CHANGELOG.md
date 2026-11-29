@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fixed the RAW log listing standard lines of Vector ASC files as unsupported rows. ASC files written by CANoe, CANalyzer or python-can begin and end with lines such as `Begin Triggerblock`, `Start of measurement` and `End TriggerBlock`, which hold no frame. They no longer appear under **Diagnostics**. A line that only starts like one of these (for example `Begin Triggerblock` followed by other words, or a `base` line with extra words) is still listed there, so nothing is skipped without a word.
+- Fixed the RAW log listing standard lines of Vector ASC files as unsupported rows. ASC files written by CANoe, CANalyzer or python-can begin and end with lines such as `Begin Triggerblock`, `Start of measurement` and `End TriggerBlock`, which hold no frame. They no longer appear under **Diagnostics**. A line that only starts like one of these (for example `Begin Triggerblock` followed by other words, or a `base` line with extra words) is still listed there, so nothing is skipped without a word. A `date` line whose date cannot be read is listed there too, instead of being skipped; the log then shows times as seconds only.
 
 ## 2.5.0 - 2026-11-23
 

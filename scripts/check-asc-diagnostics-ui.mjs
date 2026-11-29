@@ -33,6 +33,8 @@ const { open } = await import(pathToFileURL(path.join(work, 'opener.cjs')).href)
 const fixture = path.resolve('tests/fixtures/vector/standard-header.asc');
 const damaged = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-asc-ui-')), 'damaged.asc');
 fs.writeFileSync(damaged, fs.readFileSync(fixture, 'latin1').replace('End TriggerBlock', 'this is not a frame\nEnd TriggerBlock'), 'latin1');
+const undated = path.join(path.dirname(damaged), 'undated.asc');
+fs.writeFileSync(undated, fs.readFileSync(fixture, 'latin1').replace(/^date .*$/m, 'date 2026-11-28 04:59:46'), 'latin1');
 
 const { chromium } = await import(process.argv[2] ? pathToFileURL(process.argv[2]).href : 'playwright');
 const browser = await chromium.launch({ headless: true, channel: process.argv[3] || undefined });
@@ -58,5 +60,9 @@ try {
   const broken = await show(damaged);
   assert.equal(broken.summary, '診断 (1)');
   assert.match(broken.list, /ASC_UNSUPPORTED_ROW/);
+  // A date line whose date cannot be read is reported too, not skipped.
+  const unreadableDate = await show(undated);
+  assert.equal(unreadableDate.summary, '診断 (1)');
+  assert.match(unreadableDate.list, /ASC_UNSUPPORTED_ROW/);
   console.log('ASC diagnostics UI check passed');
 } finally { await browser.close(); fs.rmSync(path.dirname(damaged), { recursive: true, force: true }); }

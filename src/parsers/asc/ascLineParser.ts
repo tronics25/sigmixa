@@ -107,7 +107,9 @@ export function parseAscLine(line: string, context: AscParseContext): AscLineRes
   if (!trimmed) return { type: 'ignored' };
   const base = BASE_RE.exec(trimmed);
   if (base) return { type: 'base', base: base[1].toLowerCase() === 'dec' ? 'dec' : 'hex' };
-  if (/^date\s/i.test(trimmed)) { const start = parseAscDate(trimmed); return start === undefined ? { type: 'ignored' } : { type: 'date', start }; }
+  // A `date` line whose date cannot be read is reported like the unreadable `Begin Triggerblock <date>` line below:
+  // the log then shows seconds only, and the list says why.
+  if (/^date\s/i.test(trimmed)) { const start = parseAscDate(trimmed); return start === undefined ? unsupportedRow(context) : { type: 'date', start }; }
   if (META_RE.test(trimmed)) return { type: 'ignored' };
   const triggerblock = TRIGGERBLOCK_DATE_RE.exec(trimmed);
   if (triggerblock && parseAscDate(`date ${triggerblock[1]}`) !== undefined) return { type: 'ignored' };
