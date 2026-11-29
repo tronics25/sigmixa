@@ -29,8 +29,8 @@ import { bindFindShortcut } from '../shared/findShortcut';
 import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
 import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeMode, timeRangeLabel, timeReference, timestampFromShownSeconds, typedSecondsLabel, typedSecondsOf, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
 import { timestampFromDisplay } from '../../core/time/timeFormat';
-import { rawTimeBoundText, stricterTimeBound } from './rawTimeBounds';
-import { plainKeyword, rawFormPart, rawFormShows, rawTimeRange, type RawFormPart } from './rawFormParts';
+import { rawTimeBoundText } from './rawTimeBounds';
+import { plainKeyword, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
 
 declare function acquireVsCodeApi(): { postMessage(message: ToExtensionMessage): void; getState(): unknown; setState(value: unknown): void };
 
@@ -755,9 +755,7 @@ const rawOwner: ConditionFormOwner = {
       case 'dir': setDirection(part.value); break;
       case 'ch': { const select = document.getElementById('channel') as HTMLSelectElement; if (!Array.from(select.options).some((option) => option.value === part.value)) select.add(new Option(`CH ${part.value}`, part.value)); select.value = part.value; break; }
       case 'from': case 'to': {
-        const input = document.getElementById(part.field === 'from' ? 'time-start' : 'time-end') as HTMLInputElement;
-        // Another bound on this side read before: the parts are joined by `and`, so the form keeps the stricter one.
-        input.value = stricterTimeBound(input.value ? { side: part.field, value: input.value, exclusive: false } : undefined, part.bound).value;
+        (document.getElementById(part.field === 'from' ? 'time-start' : 'time-end') as HTMLInputElement).value = part.bound.value;
         break;
       }
       case 'decoded': (document.getElementById('decoded') as HTMLSelectElement).value = part.value; break;
@@ -796,6 +794,13 @@ function rawProblem(text: string): ReturnType<typeof conditionProblem> {
   if (!conditionNames) return undefined;
   const { parts, or } = splitConditionParts(text);
   if (or) return conditionProblem(text, conditionNames);
+  // The frame filter and the keyword are no conditions: written twice, they cannot be kept as written.
+  const repeated = rawRepeatedPart(parts.map((part) => rawFormPart(part.text, parts.length === 1)));
+  if (repeated !== undefined) {
+    const part = parts[repeated]; const keyword = rawFormPart(part.text, false)?.field === 'keyword';
+    const [message, japanese] = keyword ? ['Write one keyword (a regular expression for several).', 'キーワードは1つだけ書いてください（複数なら正規表現で）'] : ['Write the frame filter once.', 'フレームの絞り込みは1つだけ書いてください'];
+    return { message, japanese, start: part.start, end: part.end, text: t(message, japanese) };
+  }
   for (const part of parts) {
     if (rawOwner.claim(part.text, parts.length === 1, false)) {
       const keyword = rawFormPart(part.text, parts.length === 1);

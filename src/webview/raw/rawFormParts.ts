@@ -26,11 +26,17 @@ export function rawFormPart(part: string, only: boolean): RawFormPart | undefine
 }
 
 /**
- * Whether the form can show the box's parts: its time fields are inclusive (以上・以下), so `time > N` and `time < N`
- * are edited in the box.
+ * Whether the form can show the box's parts: each field once (the form neither merges nor overwrites), and its time
+ * fields are inclusive (以上・以下), so `time > N` and `time < N` are edited in the box.
  */
 export function rawFormShows(parts: readonly (RawFormPart | undefined)[]): boolean {
-  return parts.every((part) => !(part && (part.field === 'from' || part.field === 'to') && part.bound.exclusive));
+  const fields = new Set<string>();
+  for (const part of parts) {
+    if (!part) continue;
+    if (fields.has(part.field) || ((part.field === 'from' || part.field === 'to') && part.bound.exclusive)) return false;
+    fields.add(part.field);
+  }
+  return true;
 }
 
 /** The time range the box's bounds keep together (they are joined by `and`): the strictest bound of each side. */
@@ -41,4 +47,17 @@ export function rawTimeRange(parts: readonly (RawFormPart | undefined)[]): { rea
     else if (part?.field === 'to') to = stricterTimeBound(to, part.bound);
   }
   return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
+/**
+ * The first part that repeats the frame filter or the keyword (which no condition can stand for, so they cannot be
+ * kept as written); undefined when there is none.
+ */
+export function rawRepeatedPart(parts: readonly (RawFormPart | undefined)[]): number | undefined {
+  const seen = new Set<string>();
+  for (let index = 0; index < parts.length; index++) {
+    const field = parts[index]?.field; if (field !== 'decoded' && field !== 'keyword') continue;
+    if (seen.has(field)) return index; seen.add(field);
+  }
+  return undefined;
 }
