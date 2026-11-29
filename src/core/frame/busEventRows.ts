@@ -69,7 +69,7 @@ export function busEventMatches(event: BusEvent, filter: BusEventFilter | undefi
   if (condition) { const test = eventConditionOf(condition, names, reference, end); if (!test?.(event)) return false; }
   if (filter.channel !== undefined && event.channel !== filter.channel) return false;
   if (filter.direction && event.direction !== filter.direction) return false;
-  if (!withinTimeFilter(event.timestamp, filter)) return false;
+  if (!withinTimeFilter(event.timestamp, filter, reference)) return false;
   const refs = filter.canIdRefs?.length ? filter.canIdRefs : filter.canIds?.map((canId) => ({ canId, extended: undefined as boolean | undefined }));
   if (refs?.length && !refs.some((ref) => ref.canId === event.canId && (ref.extended === undefined || ref.extended === (event.extended ?? false)))) return false;
   const search = filter.search?.trim();

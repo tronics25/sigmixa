@@ -1213,8 +1213,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   private queryContext(filter?: FrameFilter) {
     const condition = filter?.condition?.trim() ? this.conditionMatcher(filter.condition) : undefined;
     return {
-      cacheKey: `project:${this.projectRevision}:display:${this.displayRevision}:e2e:${this.e2eEpoch}:${this.e2e.failureCount}${condition ? `:condition:${condition.key}` : ''}`,
-      ...(condition?.matcher ? { condition: condition.matcher } : {}),
+      cacheKey: `project:${this.projectRevision}:display:${this.displayRevision}:e2e:${this.e2eEpoch}:${this.e2e.failureCount}${condition ? `:condition:${condition.key}` : ''}:time:${JSON.stringify(this.reference ?? null)}`,
+      ...(condition?.matcher ? { condition: condition.matcher } : {}), timeReference: this.reference,
       additionalSearchText: (frame: CanFrame) => {
         const definition = this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`);
         return `${definition?.name ?? ''} ${filter?.searchContent === 'raw' ? '' : this.searchTags(frame).join(' ')}`;

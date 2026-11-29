@@ -10,6 +10,8 @@ import { emptyProject } from '../src/core/project/schema';
 import { busEventMatches } from '../src/core/frame/busEventRows';
 import type { BusEvent } from '../src/core/frame/busEvent';
 import { conditionProblem } from '../src/webview/shared/conditionInput';
+import { rawBoxFilter } from '../src/webview/raw/rawFormParts';
+import { boxTimestamp, setTimeReference } from '../src/webview/shared/timeDisplay';
 
 const signal = (id: string, name: string, byteOffset: number) => ({ id, name, unit: '', byteOffset, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'big', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } });
 
@@ -199,4 +201,41 @@ test('C190: in a log past midnight a clock time earlier than the start is the ne
     assert.equal(total('time >= 00:30'), 51, 'every row');
     assert.equal(total('time <= 00:30'), 0, 'no row');
   });
+});
+
+test('C192: a time in the condition and a row\'s time are compared exactly: `time > 10:00:00.1` leaves out the row 0.1 s after a 10:00:00 start', async () => {
+  const start = Date.UTC(2026, 7, 30, 10, 0, 0) / 1000;
+  // An ASC log (timestamps from the start) and a BLF-like one (timestamps on the clock), a row every 0.1 s for 1 s.
+  for (const [name, offset] of [['asc', start], ['blf', 0]] as const) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `sigmixa-condition-exact-${name}-`));
+    (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+    (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+    const file = path.join(root, 'run.asc');
+    const lines = ['base hex timestamps absolute'];
+    // Written as the file has them: `0.100000`, or `1788084000.100000` on the clock.
+    const base = offset ? 0 : start;
+    for (let index = 0; index <= 10; index++) lines.push(`${index === 10 ? `${base + 1}.000000` : `${base}.${index}00000`} 1 100 Rx d 1 00`);
+    fs.writeFileSync(file, lines.join('\n') + '\n');
+    const reference = { start, offset };
+    const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+    try {
+      await doc.whenReady();
+      (doc as unknown as { reference: unknown }).reference = reference;
+      assert.equal(doc.query({ offset: 0, limit: 100, filter: {} }, emptyProject(), 1).total, 11);
+      const total = (filter: object) => doc.query({ offset: 0, limit: 100, filter }, emptyProject(), 1).total;
+      setTimeReference(reference as never);
+      try {
+        for (const written of ['10:00:00.1', '10:00:00.100000', '2026-08-30T10:00:00.1', `${start}.1`, '0.1']) {
+          for (const [operator, expected] of [['>', 9], ['>=', 10], ['<', 1], ['<=', 2]] as const) {
+            const text = `time ${operator} ${written}`;
+            assert.equal(total({ condition: text }), expected, `${name}: ${text} as a condition`);
+            assert.equal(total({ condition: `${text} or id == 0x7FF` }), expected, `${name}: ${text} with or`);
+            assert.equal(total(rawBoxFilter(text, boxTimestamp)), expected, `${name}: ${text} in the box (a time bound)`);
+          }
+          const event = (seconds: number) => ({ kind: 'errorFrame', timestamp: (offset ? 0 : start) + seconds, channel: 1 }) as BusEvent;
+          assert.deepEqual([0, 0.1, 0.2].map((seconds) => busEventMatches(event(seconds), { condition: `time > ${written}` }, [], reference as never)), [false, false, true], `${name}: bus events, ${written}`);
+        }
+      } finally { setTimeReference(undefined); }
+    } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+  }
 });

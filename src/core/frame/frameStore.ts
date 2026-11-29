@@ -1,6 +1,8 @@
 import type { CanFrame } from './canFrame';
 import { formatCanId } from './canId';
 import { finishScan, SCAN_STEP, WidestPicker } from './widestText';
+import type { TimeReference } from '../time/timeFormat';
+import { timeTicks } from '../time/timeLiteral';
 
 export interface FrameFilter {
   readonly search?: string;
@@ -31,6 +33,8 @@ export interface FrameQueryContext {
   readonly isE2EFailure?: (frame: CanFrame) => boolean;
   /** The rows `FrameFilter.condition` matches; absent (or an invalid condition): none. `candidates`: the only rows it can match, ascending. */
   readonly condition?: { matches(ordinal: number): boolean; readonly candidates?: ArrayLike<number> };
+  /** The log's clock, by which the time bounds are compared with rows at the log's time resolution (`withinTimeFilter`). */
+  readonly timeReference?: TimeReference;
 }
 
 export interface FramePageQuery {
@@ -108,10 +112,15 @@ function plainMatch(frame: CanFrame, search: string, withPayload: boolean, conte
   return (context?.additionalSearchText?.(frame) ?? '').toLowerCase().includes(search);
 }
 
-/** Whether a time is inside a filter's time range, its strict bounds left out. */
-export function withinTimeFilter(timestamp: number, filter: FrameFilter): boolean {
-  if (filter.timeStart !== undefined && (filter.timeStartExclusive ? timestamp <= filter.timeStart : timestamp < filter.timeStart)) return false;
-  if (filter.timeEnd !== undefined && (filter.timeEndExclusive ? timestamp >= filter.timeEnd : timestamp > filter.timeEnd)) return false;
+/**
+ * Whether a time is inside a filter's time range, its strict bounds left out. Compared in ticks of the log's time
+ * resolution (`timeTicks`, `reference`: the log's clock), so a bound at a row's instant is that row's time exactly.
+ */
+export function withinTimeFilter(timestamp: number, filter: FrameFilter, reference?: TimeReference): boolean {
+  if (filter.timeStart === undefined && filter.timeEnd === undefined) return true;
+  const at = timeTicks(timestamp, reference);
+  if (filter.timeStart !== undefined) { const start = timeTicks(filter.timeStart, reference); if (filter.timeStartExclusive ? at <= start : at < start) return false; }
+  if (filter.timeEnd !== undefined) { const end = timeTicks(filter.timeEnd, reference); if (filter.timeEndExclusive ? at >= end : at > end) return false; }
   return true;
 }
 
@@ -122,7 +131,7 @@ function matches(frame: CanFrame, ordinal: number, filter: FrameFilter | undefin
   if (filter.canIdRefs?.length && !filter.canIdRefs.some((item) => item.canId === frame.canId && item.extended === frame.extended)) return false;
   if (filter.direction && frame.direction !== filter.direction) return false;
   if (filter.channel !== undefined && frame.channel !== filter.channel) return false;
-  if (!withinTimeFilter(frame.timestamp, filter)) return false;
+  if (!withinTimeFilter(frame.timestamp, filter, context?.timeReference)) return false;
   if (filter.decoded !== undefined && (context?.isDecoded?.(frame) ?? false) !== filter.decoded) return false;
   if (filter.e2eFailures && !(context?.isE2EFailure?.(frame) ?? false)) return false;
   const search = filter.search?.trim().toLowerCase();

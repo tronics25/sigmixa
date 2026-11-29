@@ -1,4 +1,4 @@
-import { formatClockDateTime, formatClockTime, timestampFromClockText, timestampFromDisplay, type TimeDisplayMode, type TimeReference } from './timeFormat';
+import { formatClockDateTime, formatClockTime, timestampFromDisplay, type TimeDisplayMode, type TimeReference } from './timeFormat';
 
 /**
  * A time written in a condition (`time >= …`, the RAW Log's time fields). What it means is decided by how it is written,
@@ -32,9 +32,39 @@ const numberOf = (text: string) => text.toLowerCase().startsWith('-0x') ? -parse
 
 export interface TimeLiteralError { readonly message: string; readonly japanese: string }
 export type TimeLiteralResult = { readonly timestamp: number } | { readonly error: TimeLiteralError };
+export type TimeLiteralTicks = { readonly ticks: number } | { readonly error: TimeLiteralError };
 
 /**
- * The log timestamp a written time stands for. The one reading of `time` for every place a condition is read: the RAW
+ * Times are compared in whole ticks of the log's time resolution, counted from the measurement start: a time written in
+ * a condition and a row's time are the same instant exactly when their ticks are equal, however each was written.
+ * Ticks per second: nanoseconds where timestamps count from about 0 (ASC, MDF: seconds from the start, or a log without
+ * a start), microseconds where they are clock seconds (BLF: around 1.7e9 a double holds about 0.2 µs, so finer digits
+ * are binary rounding, not the log's).
+ */
+export function timeTicksPerSecond(reference: TimeReference | undefined): number {
+  return Math.abs(timeOrigin(reference)) < 1e6 ? 1e9 : 1e6;
+}
+
+/** The timestamp of the measurement start, where ticks count from (the log's 0 s when it has no start). */
+export function timeOrigin(reference: TimeReference | undefined): number { return timestampFromDisplay(0, 'relative', reference); }
+
+/** A timestamp's ticks from the measurement start (see `timeTicksPerSecond`): how every row's time is compared. */
+export function timeTicks(timestamp: number, reference: TimeReference | undefined): number {
+  return Math.round((timestamp - timeOrigin(reference)) * timeTicksPerSecond(reference));
+}
+
+/** The timestamp of ticks from the measurement start; its ticks are these again (`timeTicks`). */
+export function timestampOfTicks(ticks: number, reference: TimeReference | undefined): number {
+  return timeOrigin(reference) + ticks / timeTicksPerSecond(reference);
+}
+
+/** Seconds from the measurement start at the log's time resolution: equal for the same instant, in order otherwise. */
+export function timeFromStart(timestamp: number, reference: TimeReference | undefined): number {
+  return timeTicks(timestamp, reference) / timeTicksPerSecond(reference);
+}
+
+/**
+ * The timestamp a written time stands for. The one reading of `time` for every place a condition is read: the RAW
  * Log's box and form, frames and bus events, alone or joined with `and` / `or`.
  *
  * A time of day is taken on the measurement start's date, also when that is before the start (`time >= 09:00` in a log
@@ -43,28 +73,77 @@ export type TimeLiteralResult = { readonly timestamp: number } | { readonly erro
  * seconds need the log's start: without one it is an error, never a guess.
  */
 export function timestampOfTimeLiteral(text: string | number, reference: TimeReference | undefined, end?: number): TimeLiteralResult {
+  const read = timeLiteralTicks(text, reference, end);
+  return 'error' in read ? read : { timestamp: timestampOfTicks(read.ticks, reference) };
+}
+
+/**
+ * A written time as ticks from the measurement start (see `timestampOfTimeLiteral` for how it is read). Its digits are
+ * read as written, never through a float sum with a large clock time, so `10:00:00.1`, its Unix seconds and `0.1` in a
+ * log started at 10:00:00 are all exactly the row 0.1 s after the start.
+ */
+export function timeLiteralTicks(text: string | number, reference: TimeReference | undefined, end?: number): TimeLiteralTicks {
   const kind = timeLiteralKind(text);
   if (!kind) return { error: { message: `Not a time: ${text}`, japanese: `時刻として読めません: ${text}` } };
-  const written = String(text).trim();
-  if (kind === 'relative') return { timestamp: timestampFromDisplay(typeof text === 'number' ? text : numberOf(written), 'relative', reference) };
+  const written = typeof text === 'number' ? numberText(text) : text.trim();
+  const perSecond = BigInt(timeTicksPerSecond(reference));
+  if (kind === 'relative') return { ticks: Number(decimalTicks(written, perSecond)) };
   if (!reference) return { error: { message: `${written}: this log has no measurement start time; write seconds from the start.`, japanese: `${written}: このログには計測開始の時刻がありません。開始からの秒で書いてください` } };
-  if (kind === 'unix') return { timestamp: timestampFromDisplay(typeof text === 'number' ? text : numberOf(written), 'unix', reference) };
-  const day = TIME_OF_DAY.exec(written);
-  if (!day) {
-    const full = /:\d{2}:\d{2}/.test(written) ? written : `${written}:00`;
-    const timestamp = timestampFromClockText(full, reference);
-    return timestamp === undefined ? { error: { message: `Not a date and time: ${written}`, japanese: `日時として読めません: ${written}` } } : { timestamp };
-  }
-  const [, hourText, minuteText, secondText = '0', fractionText] = day;
+  const start = clockTicks(reference.start, perSecond);
+  if (kind === 'unix') return { ticks: Number(decimalTicks(written, perSecond) + BigInt(Math.round((reference.utcOffsetMinutes ?? 0) * 60)) * perSecond - start) };
+  const dated = DATED.exec(written);
+  const day = TIME_OF_DAY.exec(dated ? dated[4] : written);
+  if (!day) return { error: { message: `Not a time of day: ${written}`, japanese: `時刻として読めません: ${written}` } };
+  const [, hourText, minuteText, secondText = '0', fractionText = ''] = day;
   const hour = Number(hourText); const minute = Number(minuteText); const second = Number(secondText);
   if (hour > 23 || minute > 59 || second > 59) return { error: { message: `Not a time of day: ${written}`, japanese: `時刻として読めません: ${written}` } };
-  const ofDay = hour * 3600 + minute * 60 + second + (fractionText ? Number(`0.${fractionText}`) : 0);
-  const startDay = Math.floor(reference.start / 86_400) * 86_400;
-  const clock = startDay + ofDay;
+  let daySeconds = Math.floor(reference.start / 86_400) * 86_400;
+  if (dated) {
+    const [, yearText, monthText, dateText] = dated;
+    const milliseconds = Date.UTC(Number(yearText), Number(monthText) - 1, Number(dateText));
+    const check = new Date(milliseconds);
+    if (Number(monthText) < 1 || Number(monthText) > 12 || check.getUTCDate() !== Number(dateText)) return { error: { message: `Not a date and time: ${written}`, japanese: `日時として読めません: ${written}` } };
+    daySeconds = milliseconds / 1000;
+  }
+  const clock = BigInt(daySeconds + hour * 3600 + minute * 60 + second) * perSecond + decimalTicks(`0.${fractionText || '0'}`, perSecond);
+  const ticks = clock - start;
+  if (dated || ticks >= 0n || end === undefined || !Number.isFinite(end)) return { ticks: Number(ticks) };
   // Earlier in the day than the start, in a log that reaches that time the next day: the next day's (past midnight).
-  const nextDay = clock + 86_400 - reference.offset;
-  if (clock < reference.start - 1e-9 && end !== undefined && Number.isFinite(end) && nextDay <= end + 1e-9) return { timestamp: nextDay };
-  return { timestamp: clock - reference.offset };
+  const nextDay = ticks + 86_400n * perSecond;
+  return { ticks: Number(nextDay <= BigInt(timeTicks(end, reference)) ? nextDay : ticks) };
+}
+
+const DATED = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](.*)$/;
+
+/** A number as its decimal digits (the shortest that reads back as it). */
+const numberText = (value: number) => String(value);
+
+/**
+ * Decimal seconds as written (`-1.5`, `1e-3`, `0x10`, `1790000000.123456789`) in ticks, rounded to the nearest tick
+ * (halves away from zero), with no binary rounding of the digits.
+ */
+function decimalTicks(text: string, perSecond: bigint): bigint {
+  const negative = text.startsWith('-'); const body = negative || text.startsWith('+') ? text.slice(1) : text;
+  if (/^0x/i.test(body)) { const ticks = BigInt(body) * perSecond; return negative ? -ticks : ticks; }
+  const match = /^(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(body);
+  if (!match) return 0n;
+  const [, whole = '', fraction = '', exponentText = '0'] = match;
+  const digits = BigInt(`${whole}${fraction}` || '0');
+  // digits × 10^(exponent − fraction digits) seconds.
+  const power = Number(exponentText) - fraction.length;
+  let ticks: bigint;
+  if (power >= 0) ticks = digits * 10n ** BigInt(power) * perSecond;
+  else { const divisor = 10n ** BigInt(-power); const scaled = digits * perSecond; ticks = (scaled * 2n + divisor) / (2n * divisor); }
+  return negative ? -ticks : ticks;
+}
+
+/**
+ * Clock seconds (the measurement start) in ticks. A clock time near 1.7e9 is held to about 0.2 µs, so it is read to the
+ * µs: the digits a file can give it (an ASC `date` line has ms, MDF ns that a double cannot keep).
+ */
+function clockTicks(seconds: number, perSecond: bigint): bigint {
+  const whole = Math.floor(seconds);
+  return BigInt(whole) * perSecond + BigInt(Math.round((seconds - whole) * 1e6)) * (perSecond / 1_000_000n);
 }
 
 /**

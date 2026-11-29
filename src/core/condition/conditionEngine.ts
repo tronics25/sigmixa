@@ -1,5 +1,6 @@
 import type { CompareOperator, ConditionNode, ConditionOperand, SignalOperand } from './conditionExpression';
-import { conditionTimeOrigin, conditionTimeValues } from './conditionTime';
+import { conditionTimeValues } from './conditionTime';
+import { timeFromStart } from '../time/timeLiteral';
 import type { TimeReference } from '../time/timeFormat';
 
 /** One Signal's samples in time order, as the condition reads them. */
@@ -71,8 +72,8 @@ export class ConditionRunner {
   /** When the condition became true: the start of a `for` that holds, else the last evaluated time. */
   since = Number.NaN;
 
-  /** The timestamp at which `time` reads 0 (the measurement start), so `time` is seconds from the start. */
-  private readonly timeOrigin: number;
+  /** The log's clock: `time` is seconds from its measurement start, at the log's time resolution (`timeFromStart`). */
+  private readonly timeReference: TimeReference | undefined;
   /** The values compared with `time`, in seconds from the start, each read by how it is written (`conditionTimeValues`). */
   private readonly timeValues: ReadonlyMap<ConditionOperand, number>;
 
@@ -81,7 +82,7 @@ export class ConditionRunner {
    * `timeEnd`: the log's last timestamp, by which a time of day past midnight is read (see `timestampOfTimeLiteral`).
    */
   constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: { readonly timeReference?: TimeReference; readonly timeEnd?: number } = {}) {
-    this.timeOrigin = conditionTimeOrigin(options.timeReference);
+    this.timeReference = options.timeReference;
     this.timeValues = conditionTimeValues(node, options.timeReference, options.timeEnd);
     for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found)); }
   }
@@ -150,7 +151,7 @@ export class ConditionRunner {
         return { number: held.value, text: held.label };
       }
       case 'field':
-        if (operand.field === 'time') return { number: (frame ? frame.timestamp : this.lastTime) - this.timeOrigin };
+        if (operand.field === 'time') return { number: timeFromStart(frame ? frame.timestamp : this.lastTime, this.timeReference) };
         if (!frame) return undefined;
         return operand.field === 'id' ? { number: frame.canId } : operand.field === 'ch' ? { number: frame.channel } : operand.field === 'dlc' ? { number: frame.dlcCode } : { text: frame.direction };
       case 'data': return frame && operand.index < frame.data.length ? { number: frame.data[operand.index] } : undefined;
