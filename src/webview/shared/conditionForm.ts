@@ -175,7 +175,7 @@ export class ConditionForm {
     input.addEventListener('pointerdown', () => { if (document.activeElement === input) this.open(); });
     input.addEventListener('input', () => { this.draftHold = undefined; this.read(); });
     for (const target of [input, element]) {
-      target.addEventListener('keydown', (event) => { if ((event as KeyboardEvent).key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); this.close(); if (target === element) input.focus(); } });
+      target.addEventListener('keydown', (event: Event) => { const key = event as KeyboardEvent; if (key.key === 'Escape' && !key.isComposing && !key.defaultPrevented) { event.preventDefault(); this.close(); if (target === element) input.focus(); } });
       target.addEventListener('focusout', () => window.setTimeout(() => { const active = document.activeElement; if (active !== input && !element.contains(active)) this.close(); }));
     }
     // Dismiss suggestions on a form press, including when the form background keeps focus in the search box.

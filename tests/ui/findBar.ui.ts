@@ -61,10 +61,16 @@ test('the find bar searches the RAW Log and the Table inside their filters, movi
     assert.equal(await page.locator('#grid .find-match').count(), 0, 'closing clears the marks');
     await page.locator('#grid').click(); await page.keyboard.press('ControlOrMeta+f');
     assert.equal(await bar.isVisible(), true, '⌘F / Ctrl+F opens it again');
+    await bar.locator('.find-input').fill('""');
+    await until(async () => (await count.innerText()) === '' && await page.locator('#grid .find-match').count() === 0, 'an empty keyword clears matches');
+    await bar.locator('.find-input').fill('dir == Tx &&');
+    await until(async () => (await bar.locator('.find-input').getAttribute('aria-invalid')) === 'true', 'an incomplete conjunction shows an error');
+    assert.ok(await bar.locator('.find-input').getAttribute('title'));
 
     await page.locator('[data-view="table-view"]').first().click();
     assert.equal(await bar.isHidden(), true, 'the RAW bar is hidden when Table is active');
-    await page.locator('.table-selector .selector-signal', { hasText: 'Vehicle Speed' }).locator('input').check(); await harness.settle(600);
+    const speed = page.locator('.table-selector .selector-signal', { hasText: 'Vehicle Speed' }).locator('input');
+    await speed.check(); await harness.settle(600);
     const tableLayout = () => Promise.all([tabs.boundingBox(), page.locator('.table-condition').boundingBox(), page.locator('.signal-grid').boundingBox()]);
     const closedTableLayout = await tableLayout();
     assert.ok(closedTableLayout.every(Boolean));
@@ -78,9 +84,13 @@ test('the find bar searches the RAW Log and the Table inside their filters, movi
     assert.ok(Math.abs(tableBarBox.x + tableBarBox.width - (barBox.x + barBox.width)) < 1, 'both bars have the same right edge');
     await page.keyboard.type(`${SPEED} > 50`);
     await until(async () => /^1 \/ \d/.test(await tableBar.locator('.find-count').innerText()), 'the first Table match');
-    assert.equal(await page.locator('.signal-grid-row.find-current.selected').count(), 1);
+    await until(async () => (await page.locator('.signal-grid-row.find-current.selected').count()) === 1, 'the Table match is marked and selected');
     assert.ok(await page.locator('.signal-grid-row.find-current .find-hit').count() > 0, 'its cell is marked');
     assert.equal(await tableBar.locator('.find-regex').isDisabled(), true, 'the Table has no keyword');
+    await speed.uncheck();
+    await until(async () => (await tableBar.locator('.find-count').innerText()) === '0 / 0', 'unchecking the last Signal clears the results');
+    await speed.check();
+    await until(async () => (await page.locator('.signal-grid-row.find-current.selected').count()) === 1, 'checking the Signal restores the selected match');
     await closeChoices(); await page.keyboard.press('Escape');
     await until(() => tableBar.isHidden(), 'Esc closes the Table bar');
     assert.deepEqual(await tableLayout(), closedTableLayout, 'closing Find leaves the Table layout in place');

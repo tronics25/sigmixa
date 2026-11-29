@@ -25,7 +25,8 @@ export type FindKeyAction = 'next' | 'previous' | 'close';
  * The action of a key pressed in the find bar's box (`inBox`) or anywhere on the view while the bar is open.
  * `choicesOpen`: the box's suggestions or its form take Enter and Esc first.
  */
-export function findKeyAction(event: { readonly key: string; readonly shiftKey: boolean; readonly metaKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean }, inBox: boolean, choicesOpen: boolean): FindKeyAction | undefined {
+export function findKeyAction(event: { readonly key: string; readonly shiftKey: boolean; readonly metaKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean; readonly isComposing?: boolean }, inBox: boolean, choicesOpen: boolean): FindKeyAction | undefined {
+  if (event.isComposing) return undefined;
   const modifier = event.metaKey || event.ctrlKey;
   if (event.key === 'F3' && !modifier && !event.altKey) return event.shiftKey ? 'previous' : 'next';
   // ⌘G / Ctrl+G and with Shift, as VS Code's Find Next / Previous on macOS.

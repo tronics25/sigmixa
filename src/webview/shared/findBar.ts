@@ -72,7 +72,7 @@ export class FindBar {
       if (action === 'close') this.close(); else options.go(action);
     }, true);
     window.addEventListener('keydown', (event) => {
-      if (!this.isOpen || !options.visible() || element.contains(event.target as Node)) return;
+      if (!this.isOpen || !options.visible() || event.isComposing || event.defaultPrevented || element.contains(event.target as Node)) return;
       // Esc on the grid closes the bar too, as in VS Code's editor (a menu or another box's Esc comes first).
       if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as HTMLElement | null)?.matches?.('input,select,textarea,[contenteditable=true]')) { this.close(); return; }
       const action = findKeyAction(event, false, false); if (action !== 'next' && action !== 'previous') return;
@@ -116,8 +116,12 @@ export class FindBar {
   private settled(): void { const form = this.options.form; if (!form || !this.isOpen) return; form.element().style.visibility = ''; form.reposition(); }
 
   setCount(count: FindCount | undefined): void { this.count.textContent = findCountText(count); }
-  /** The text is no condition the view can search by: the box turns red, as the filter's does. */
-  setInvalid(invalid: boolean): void { this.box.classList.toggle('invalid', invalid); this.box.classList.toggle('filtered', !invalid && Boolean(this.text)); }
+  setProblem(problem: string | undefined): void {
+    this.box.classList.toggle('invalid', Boolean(problem));
+    this.box.classList.toggle('filtered', !problem && Boolean(this.text));
+    this.input.setAttribute('aria-invalid', String(Boolean(problem)));
+    this.input.title = problem ?? '';
+  }
 
   refreshRegex(): void {
     const regex = this.options.regex; const active = Boolean(regex?.active());

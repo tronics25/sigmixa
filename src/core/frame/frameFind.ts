@@ -1,4 +1,5 @@
 import type { CanFrame } from './canFrame';
+import { frameRankAtTime } from './frameStore';
 
 /** A test of one frame (see `frameMatcher`); `frame` makes the frame only when it is needed. */
 export type FrameTest = (ordinal: number, frame: () => CanFrame | undefined) => boolean;
@@ -26,24 +27,25 @@ class RowList {
  * matches. Read in steps (`step`), so a large log keeps the extension free; frames read later (a log still being read)
  * are read on the next steps.
  *
- * `eventTimes`: the times of the bus events the filter lists among the frames (in their order); each is placed after the
- * frames the filter shows at or before its time, as the RAW Log places them (`mergedSlice`).
+ * When there are bus events, keep the filtered ordinals for the same time lookup the RAW Log uses to place them.
  */
 export class FrameFindScan {
   private next = 0;
   private shown = 0;
   private readonly rows = new RowList();
-  private readonly eventRanks: Int32Array;
-  /** Events before this one are placed. */
-  private placed = 0;
+  private readonly filteredOrdinals?: RowList;
 
-  /** `filter`: undefined when the filter shows every frame. */
-  constructor(private readonly source: { readonly size: number; frame(ordinal: number): CanFrame | undefined }, private readonly filter: FrameTest | undefined, private readonly search: FrameTest, private readonly eventTimes: ArrayLike<number> = []) {
-    this.eventRanks = new Int32Array(eventTimes.length);
+  constructor(private readonly source: { readonly size: number; frame(ordinal: number): CanFrame | undefined; timestampAt?(ordinal: number): number }, private readonly filter: FrameTest | undefined, private readonly search: FrameTest, withEvents = false) {
+    if (filter && withEvents) this.filteredOrdinals = new RowList();
   }
 
-  /** The frames the filter shows before event `index` (those read so far, until the scan passes its time), never fewer than before an earlier event. */
-  eventRank(index: number): number { return index < this.placed ? this.eventRanks[index] : this.shown; }
+  /** The event's frame rank in the scanned prefix, using the page's lookup even when timestamps are slightly out of order. */
+  eventRank(timestamp: number): number {
+    return frameRankAtTime(this.shown, timestamp, (row) => {
+      const ordinal = this.filteredOrdinals?.at(row) ?? row;
+      return this.source.timestampAt?.(ordinal) ?? this.source.frame(ordinal)?.timestamp ?? Infinity;
+    });
+  }
 
   /** Every frame there is now was read. */
   get complete(): boolean { return this.next >= this.source.size; }
@@ -63,7 +65,7 @@ export class FrameFindScan {
       const ordinal = this.next++; let made: CanFrame | undefined; let tried = false;
       const frame = () => { if (!tried) { tried = true; made = this.source.frame(ordinal); } return made; };
       if (!this.filter || this.filter(ordinal, frame)) {
-        if (this.placed < this.eventTimes.length) this.placeEvents(frame()?.timestamp ?? -Infinity);
+        this.filteredOrdinals?.push(ordinal);
         if (this.search(ordinal, frame)) this.rows.push(this.shown);
         this.shown++;
       }
@@ -72,10 +74,6 @@ export class FrameFindScan {
     return this.complete;
   }
 
-  /** Events before a frame at `timestamp` follow the frames counted so far. */
-  private placeEvents(timestamp: number): void {
-    while (this.placed < this.eventTimes.length && this.eventTimes[this.placed] < timestamp) this.eventRanks[this.placed++] = this.shown;
-  }
 }
 
 /** The rows a search matched, ascending: how many lie before a row, and (when it is quick) the row of a match. */

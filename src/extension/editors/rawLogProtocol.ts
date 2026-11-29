@@ -178,7 +178,7 @@ export interface SignalTableRowDto {
   readonly valueLabels?: Readonly<Record<string, string>>;
   readonly changes?: Readonly<Record<string, SignalCellChange>>;
   /** The find bar's search matches the row. */
-  readonly found?: true;
+  readonly found?: boolean;
 }
 
 export interface SignalSeriesDto {
@@ -280,7 +280,7 @@ export type ToExtensionMessage =
    */
   | { readonly type: 'findRequest'; readonly requestId: number; readonly view: 'raw' | 'table'; readonly text: string; readonly filter?: FrameFilter; readonly find?: FrameFilter; readonly selectedIds?: readonly string[]; readonly from?: number; readonly direction: 'first' | 'next' | 'previous' | 'count' }
   /** The find bar was closed. */
-  | { readonly type: 'findClose' }
+  | { readonly type: 'findClose'; readonly view: 'raw' | 'table' }
   | { readonly type: 'cancelParsing' }
   | { readonly type: 'busEventsRequest' }
   /** The RAW log row of a bus event under the filter. */

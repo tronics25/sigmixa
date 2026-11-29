@@ -34,10 +34,9 @@ export function rawFindTargets(text: string, names: readonly ConditionSignalName
     else if (field.field === 'ch') cells.add('channel');
     else if (field.field === 'from' || field.field === 'to') cells.add('time');
     else if (field.field === 'decoded') cells.add(field.value === 'true' || field.value === 'false' ? 'content' : 'name');
-    else if (field.field === 'keyword') {
-      try { keyword = new RegExp(field.regex ? field.value : field.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); } catch { keyword = undefined; }
-      // A pattern that matches nothing visible (an empty match) marks nothing.
-      if (keyword && keyword.test('')) keyword = undefined;
+    else if (field.field === 'keyword' && field.value.trim()) {
+      const value = field.regex ? field.value : field.value.trim();
+      try { keyword = new RegExp(field.regex ? value : value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); } catch { keyword = undefined; }
     }
   }
   const signals = names.filter((name) => !name.alias && ids.has(name.id)).map((name) => ({ ...(name.frame ? { frame: name.frame } : {}), name: name.name }));

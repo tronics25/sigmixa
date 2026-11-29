@@ -5,7 +5,7 @@
  */
 export function bindFindShortcut(root: ParentNode = document, open?: () => boolean): void {
   window.addEventListener('keydown', (event) => {
-    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return;
+    if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return;
     if (open) { if (open()) event.preventDefault(); return; }
     const box = Array.from(root.querySelectorAll<HTMLInputElement>('input[type="search"]')).find((input) => !input.disabled && input.getClientRects().length > 0);
     if (!box) return;

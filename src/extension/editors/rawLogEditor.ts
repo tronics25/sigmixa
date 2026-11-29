@@ -155,7 +155,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       void document.rebuildSignals(sourceProject(this.projectStore, document.uri), knownAnalysisRevision, true).then(() => send({ type: 'definitionsChanged' }));
     });
     // The condition search that is running (a newer one, a cancel or closing the editor stops it).
-    let conditionSearchId = 0; let panelDisposed = false; const disposed = () => panelDisposed;
+    let conditionSearchId = 0; let tableFindId = 0; let panelDisposed = false; const disposed = () => panelDisposed;
     panel.onDidDispose(() => { panelDisposed = true; if (reloadTimer !== undefined) clearTimeout(reloadTimer); subscription.dispose(); projectSubscription.dispose(); moveSubscription.dispose(); runtimeSubscription.dispose(); visibilitySubscription.dispose(); });
     panel.webview.onDidReceiveMessage((message: ToExtensionMessage) => {
       if (message.type === 'ready') {
@@ -197,12 +197,19 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
         const page = document.query({ offset: message.offset, limit: message.limit, filter: message.filter }, sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision, message.find);
         void send({ type: 'page', requestId: message.requestId, ...page });
       } else if (message.type === 'findRequest') {
-        const result = message.view === 'table'
-          ? document.signalTableFind(message.selectedIds ?? [], message.text, message.from, message.direction)
-          : document.rawFind({ filter: message.filter, find: message.find ?? {}, from: message.from, direction: message.direction }, sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision);
-        void send({ type: 'findResult', requestId: message.requestId, view: message.view, ...result });
+        if (message.view === 'table') {
+          const id = ++tableFindId;
+          const stopped = () => id !== tableFindId || disposed();
+          void document.signalTableFind(message.selectedIds ?? [], message.text, message.from, message.direction, stopped).then((result) => {
+            if (result && !stopped()) void send({ type: 'findResult', requestId: message.requestId, view: message.view, ...result });
+          });
+        } else {
+          const result = document.rawFind({ filter: message.filter, find: message.find ?? {}, from: message.from, direction: message.direction }, sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision);
+          void send({ type: 'findResult', requestId: message.requestId, view: message.view, ...result });
+        }
       } else if (message.type === 'findClose') {
-        document.closeFind();
+        if (message.view === 'table') tableFindId++;
+        else document.closeFind();
       } else if (message.type === 'cancelParsing') {
         document.cancel();
       } else if (message.type === 'autoFitSampleRequest') {
@@ -237,7 +244,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
         const page = document.signalTablePage(message.selectedIds, message.offset, message.limit, message.find);
         void send({
           type: 'signalTablePage', requestId: message.requestId, offset: page.offset, total: page.total, generation: page.generation, ...('unfiltered' in page ? { unfiltered: page.unfiltered } : {}),
-          rows: page.rows.map((row, index) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])), changes: row.changes, ...(page.found?.has(page.offset + index) ? { found: true as const } : {}) })),
+          rows: page.rows.map((row, index) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])), changes: row.changes, ...(page.found ? { found: page.found.has(page.offset + index) } : {}) })),
         });
       } else if (message.type === 'signalTableSampleRequest') {
         void document.signalTableWidthRows(message.selectedIds).then((rows) => send({ type: 'signalTableSample', requestId: message.requestId, rows: rows.map((row) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])) })) }));

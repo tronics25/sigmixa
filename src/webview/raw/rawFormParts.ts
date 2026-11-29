@@ -79,9 +79,9 @@ export interface RawBoxFilter {
 }
 
 /** The parts of the box's text, each with the form field it is (undefined: a condition part). */
-export function rawBoxParts(text: string): { readonly parts: readonly { readonly text: string; readonly start: number; readonly end: number; readonly field?: RawFormPart }[]; readonly or: boolean; readonly locked: boolean } {
-  const { parts, or } = splitConditionParts(text.trim());
-  if (or) return { parts: parts.map((part) => ({ ...part })), or, locked: false };
+export function rawBoxParts(text: string): { readonly parts: readonly { readonly text: string; readonly start: number; readonly end: number; readonly field?: RawFormPart }[]; readonly or: boolean; readonly locked: boolean; readonly complete: boolean } {
+  const { parts, or, complete } = splitConditionParts(text.trim());
+  if (or) return { parts: parts.map((part) => ({ ...part })), or, locked: false, complete };
   const read = parts.map((part) => rawFormPart(part.text, parts.length === 1));
   // A trailing `for` applies to the full condition, including direction, channel and time bounds.
   const conditions = parts.filter((_, index) => read[index]?.field !== 'decoded' && read[index]?.field !== 'keyword');
@@ -95,7 +95,7 @@ export function rawBoxParts(text: string): { readonly parts: readonly { readonly
         || (holds && (field.field === 'from' || field.field === 'to'))) return part;
       return { ...part, field };
     }),
-    or, locked,
+    or, locked, complete,
   };
 }
 
@@ -127,7 +127,9 @@ export function rawRangeInvalid(box: RawBoxFilter): boolean {
 
 /** The frame filter a box's text stands for (the RAW Log's filter, and its find bar's search); `contentMode`: the CONTENT a keyword is looked for in. */
 export function rawFrameFilter(box: RawBoxFilter, contentMode: 'raw' | 'decoded'): FrameFilter {
-  const { condition, keyword, direction, channel, timeStart, timeEnd, decoded } = box;
+  const { condition, direction, channel, timeStart, timeEnd, decoded } = box;
+  const trimmedKeyword = box.keyword?.trim();
+  const keyword = trimmedKeyword && box.regex ? box.keyword : trimmedKeyword;
   return {
     ...(condition ? { condition } : {}), ...(keyword ? { search: keyword, searchRegex: Boolean(box.regex), searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
     ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart, ...(box.timeStartExclusive ? { timeStartExclusive: true } : {}) } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd, ...(box.timeEndExclusive ? { timeEndExclusive: true } : {}) } : {}),

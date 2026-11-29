@@ -116,7 +116,7 @@ export class SignalTableView {
     this.updateActions();
   }
 
-  show(): void { this.visible = true; this.findBar.setViewVisible(true); if (!this.conditionNames) this.post({ type: 'conditionNamesRequest' }); if (!this.catalogRequested) { this.catalogRequested = true; this.latestCatalogRequest = ++this.counter; this.post({ type: 'signalCatalogRequest', requestId: this.latestCatalogRequest, view: 'table' }); } this.applyPane(); this.draw(); }
+  show(): void { this.visible = true; this.findBar.setViewVisible(true); if (!this.conditionNames) this.post({ type: 'conditionNamesRequest' }); if (!this.catalogRequested) { this.catalogRequested = true; this.latestCatalogRequest = ++this.counter; this.post({ type: 'signalCatalogRequest', requestId: this.latestCatalogRequest, view: 'table' }); } this.applyPane(); this.revealFindRow(); this.draw(); }
   hide(): void { this.visible = false; this.findBar.setViewVisible(false); this.contextMenu.hidden = true; closeActionMenu(); }
 
   private readonly conditionInput: ConditionInput;
@@ -130,6 +130,7 @@ export class SignalTableView {
   private findCells: { readonly ids: ReadonlySet<string>; readonly time: boolean } | undefined;
   /** The match gone to last: selected, and marked more strongly. */
   private findRow: number | undefined;
+  private pendingFindRow: number | undefined;
   private latestFindRequest = 0;
   /** A move that found nothing yet. */
   private findPending: { readonly direction: 'first' | 'next' | 'previous'; readonly from?: number } | undefined;
@@ -152,7 +153,7 @@ export class SignalTableView {
       this.sentCondition = text; this.post({ type: 'signalTableCondition', condition: text });
       this.rows.clear(); this.rowWindow.replaceChildren(); this.total = 0; this.clearSelection(); this.pagePending = this.shownIds().length > 0; this.requestPage(true);
       // The search looks in the rows the new condition shows, from the top.
-      if (this.findText) { this.findRow = undefined; this.requestFind('first', 0); }
+      if (this.findText) { this.findRow = undefined; this.pendingFindRow = undefined; this.requestFind('first', 0); }
     }, 180);
   }
 
@@ -164,13 +165,14 @@ export class SignalTableView {
       this.syncColumnOrder(); this.selector.setCatalog(message.definitions, message.groups, message); this.buildHeader(); this.updateActions(); this.pagePending = this.shownIds().length > 0; this.requestPage(true); this.requestMissingWidths(); this.updatePresentation();
     } else if (message.type === 'signalTablePage' && message.requestId === this.latestPageRequest) {
       if (this.rowsGeneration !== message.generation) { this.rows.clear(); this.clearSelection(); } this.rowsGeneration = message.generation; this.pagePending = false; this.total = message.total; this.unfiltered = message.unfiltered; for (let index = 0; index < message.rows.length; index++) this.rows.set(message.offset + index, message.rows[index]);
-      this.pruneRows(); this.draw();
+      this.pruneRows(); this.revealFindRow(); this.draw();
     } else if (message.type === 'signalTableSample' && message.requestId === this.latestSampleRequest) {
       const columns = this.sizingColumns(); const fitted = autoFitColumns(columns, message.rows, measureText);
       if (this.autoFitTargets) for (const id of this.autoFitTargets) { if (fitted[id] !== undefined) { this.widths[id] = fitted[id]; this.fittedWidths.add(id); } }
       else { Object.assign(this.widths, fitted); for (const id of Object.keys(fitted)) this.fittedWidths.add(id); }
       this.autoFitTargets = undefined; this.persistWidths(); this.applyWidths();
     } else if (message.type === 'definitionsChanged') {
+      this.resetFind();
       this.conditionNames = undefined; this.sentCondition = undefined;
       this.catalogRequested = false; this.selector.expectCatalog(); this.rows.clear(); this.rowWindow.replaceChildren(); this.total = 0; this.pagePending = this.shownIds().length > 0; this.clearSelection(); if (this.visible) this.show();
     } else if (message.type === 'progress') {
@@ -190,7 +192,7 @@ export class SignalTableView {
     this.syncColumnOrder(); this.rows.clear(); this.rowWindow.replaceChildren(); this.total = 0; this.pagePending = this.shownIds().length > 0; this.grid.scrollTop = 0; this.clearSelection(); this.buildHeader(); this.draw(); this.requestPage(true); this.requestMissingWidths();
     this.updateActions(); this.persist();
     // Other rows: searched again from the top.
-    if (this.findText) { this.findRow = undefined; this.findCells = tableFindCells(this.findText, this.conditionNames ?? [], this.shownIds()); this.requestFind('first', 0); }
+    if (this.findText) { this.findRow = undefined; this.pendingFindRow = undefined; this.findCells = tableFindCells(this.findText, this.conditionNames ?? [], this.shownIds()); this.requestFind('first', 0); }
   }
 
   /** Opens the find bar (⌘F, 検索). */
@@ -203,21 +205,27 @@ export class SignalTableView {
     window.clearTimeout(this.findTimer); this.findTimer = undefined;
     if (!this.findBar.isOpen) return;
     const text = this.findBar.text;
-    if (!text) { this.findBar.setInvalid(false); this.resetFind(); return; }
+    if (!text) { this.findBar.setProblem(undefined); this.resetFind(); return; }
     if (!this.conditionNames) return;
-    this.findInput.refresh(); const invalid = Boolean(this.findInput.problem);
-    this.findBar.setInvalid(invalid);
-    if (invalid) { this.resetFind(); return; }
+    this.findInput.refresh(); const problem = this.findInput.problem?.text;
+    this.findBar.setProblem(problem);
+    if (problem) { this.resetFind(); return; }
     const same = text === this.findText; this.findText = text; this.findCells = tableFindCells(text, this.conditionNames, this.shownIds());
     if (same && !force) return;
-    // Rows away from the screen were marked for the earlier search: they are asked again when shown.
-    const top = this.topRowIndex(); const kept = Math.floor(top / PAGE_SIZE) * PAGE_SIZE; for (const index of this.rows.keys()) if (index < kept || index >= kept + PAGE_SIZE * 2) this.rows.delete(index);
-    this.requestPage(true, top);
+    this.findRow = undefined; this.pendingFindRow = undefined; this.findBar.setCount({ total: 0, complete: false });
+    this.latestPageRequest = ++this.counter;
+    this.clearFindMarks();
+    this.draw();
     this.requestFind('first', this.focusedIndex ?? this.topRowIndex());
   }
 
+  private clearFindMarks(): void {
+    for (const [index, row] of this.rows) if (row.found !== undefined) this.rows.set(index, { ...row, found: undefined });
+  }
+
   private resetFind(): void {
-    this.findText = undefined; this.findCells = undefined; this.findRow = undefined; this.findPending = undefined; this.latestFindRequest = ++this.counter;
+    if (this.findText) this.post({ type: 'findClose', view: 'table' });
+    this.findText = undefined; this.findCells = undefined; this.findRow = undefined; this.pendingFindRow = undefined; this.findPending = undefined; this.latestFindRequest = ++this.counter;
     this.findBar.setCount(undefined); this.draw();
   }
 
@@ -227,23 +235,45 @@ export class SignalTableView {
   }
 
   private requestFind(direction: 'first' | 'next' | 'previous' | 'count', from?: number): void {
-    if (!this.findText || !this.shownIds().length) { if (this.findText) this.findBar.setCount({ total: 0, complete: true }); return; }
+    if (!this.findText) return;
+    const selectedIds = this.shownIds();
+    if (!selectedIds.length) {
+      this.latestFindRequest = ++this.counter; this.findPending = undefined;
+      this.post({ type: 'findClose', view: 'table' });
+      this.findBar.setCount({ total: 0, complete: true }); return;
+    }
     if (direction !== 'count') this.findPending = { direction, from };
     this.latestFindRequest = ++this.counter;
-    this.post({ type: 'findRequest', requestId: this.latestFindRequest, view: 'table', text: this.findText, selectedIds: this.shownIds(), from, direction });
+    this.post({ type: 'findRequest', requestId: this.latestFindRequest, view: 'table', text: this.findText, selectedIds, from, direction });
   }
 
-  private goFind(direction: 'next' | 'previous'): void { if (this.findTimer !== undefined) this.applyFind(); this.requestFind(direction, this.focusedIndex ?? this.findRow); }
+  private goFind(direction: 'next' | 'previous'): void {
+    if (this.findTimer !== undefined) {
+      const before = this.findText; this.applyFind();
+      if (direction === 'next' && before !== this.findText) return;
+    }
+    this.requestFind(direction, this.pendingFindRow ?? this.focusedIndex ?? this.findRow);
+  }
 
   /** The rows changed (read or analysed further): the count again. */
-  private refreshFind(): void { if (!this.findText) return; if (this.findPending) this.requestFind(this.findPending.direction, this.findPending.from); else this.requestFind('count', this.findRow); }
+  private refreshFind(): void { if (!this.findText) return; if (this.findPending) this.requestFind(this.findPending.direction, this.findPending.from); else this.requestFind('count', this.pendingFindRow ?? this.findRow); }
 
   private takeFindResult(result: Extract<ToWebviewMessage, { type: 'findResult' }>): void {
     if (result.requestId !== this.latestFindRequest || !this.findText) return;
     let index = result.index;
-    if (result.row !== undefined) { this.findPending = undefined; this.goToFindRow(result.row); }
+    if (result.row !== undefined) { this.findPending = undefined; this.pendingFindRow = result.row; }
     else if (this.findPending) { index = undefined; if (result.complete) this.findPending = undefined; }
     this.findBar.setCount({ total: result.total, complete: result.complete, index });
+    // Pages fetched while the search was running lacked match flags. Refresh them on demand.
+    const start = this.pendingFindRow ?? this.topRowIndex();
+    const offset = Math.floor(start / PAGE_SIZE) * PAGE_SIZE;
+    for (const [row, value] of this.rows) if (value.found === undefined && (row < offset || row >= offset + PAGE_SIZE * 2)) this.rows.delete(row);
+    this.requestPage(true, start);
+  }
+
+  private revealFindRow(): void {
+    if (!this.visible || this.pendingFindRow === undefined || this.pendingFindRow >= this.total) return;
+    const row = this.pendingFindRow; this.pendingFindRow = undefined; this.goToFindRow(row);
   }
 
   /** The match gone to is the only row selected, scrolled to the middle when it is off screen. */
@@ -252,7 +282,6 @@ export class SignalTableView {
     const map = this.scrollMap(); const height = this.viewportHeight(); const top = map.contentOffset(this.grid.scrollTop);
     const rowTop = row * ROW_HEIGHT;
     if (rowTop < top || rowTop + ROW_HEIGHT > top + height) this.grid.scrollTop = Math.max(0, Math.round(map.scrollTopFor(Math.max(0, rowTop - (height - ROW_HEIGHT) / 2))));
-    this.draw();
   }
 
   /** The selected Signals the Table can show (those shown checked), in column order. */
@@ -341,9 +370,10 @@ export class SignalTableView {
             cell.title += `\n${t('First measurement after missing or invalid data', '欠損・無効値からの復帰')}`;
           }
         }
-        if (found && (column.id === 'time' ? this.findCells?.time : this.findCells?.ids.has(column.id))) cell.classList.add('find-hit');
+        if (found && (column.id === 'time' ? this.findCells?.time : this.findCells?.ids.has(column.id) && data?.values[column.id] !== undefined)) cell.classList.add('find-hit');
         cell.dataset.columnId = column.id; cell.setAttribute('role', 'cell'); row.appendChild(cell);
       });
+      if (found && !row.querySelector('.find-hit')) row.firstElementChild?.classList.add('find-hit');
       if (data) {
         row.addEventListener('mousedown', (event) => this.beginRowDrag(index, event));
         row.addEventListener('click', (event) => { if (this.ignoreRowClick) { event.preventDefault(); return; } this.selectRow(index, event); row.focus({ preventScroll: true }); });

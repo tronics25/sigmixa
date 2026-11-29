@@ -152,6 +152,7 @@ export class ConditionInput {
   }
 
   private key(event: KeyboardEvent): void {
+    if (event.isComposing) return;
     if (!this.list || !this.choices) { if (event.key === 'ArrowDown' && this.enabled) { this.offer(false); if (this.list) event.preventDefault(); } return; }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const count = this.choices.items.length; this.active = (this.active + (event.key === 'ArrowDown' ? 1 : count - 1)) % count; this.render(); }
     else if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); this.choose(this.active); }

@@ -32,7 +32,15 @@ test('the condition search examples of the sample README find rows in the city d
   try {
     await doc.whenReady();
     for (const condition of CONDITIONS) {
-      const page = doc.query({ offset: 0, limit: 10, filter: { condition } }, project, 1);
+      const query = { offset: 0, limit: 10, filter: { condition } };
+      let page = doc.query(query, project, 1);
+      const deadline = Date.now() + 5000;
+      // An initial empty page can still be searching past its time slice.
+      while (page.total === 0 && page.complete === false) {
+        assert.ok(Date.now() < deadline, `${condition} finishes searching`);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        page = doc.query(query, project, 1);
+      }
       assert.ok(page.total > 0, `${condition} finds rows (found ${page.total})`);
     }
   } finally { doc.dispose(); }

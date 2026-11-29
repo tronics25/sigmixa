@@ -581,7 +581,7 @@ export class ChunkedFrameStore implements FrameStore {
     return Array.from(chosen.values());
   }
 
-  private timestampAt(ordinal: number): number { return this.chunks[Math.floor(ordinal / this.chunkSize)].timestamps[ordinal % this.chunkSize]; }
+  timestampAt(ordinal: number): number { return this.chunks[Math.floor(ordinal / this.chunkSize)].timestamps[ordinal % this.chunkSize]; }
 
   /**
    * How many frames the last page query matched (every frame after an unfiltered one) up to and including `timestamp`,
@@ -592,9 +592,7 @@ export class ChunkedFrameStore implements FrameStore {
     const filtered = this.cachedFilterKey !== undefined;
     const count = filtered ? this.cachedMatches.length : this.count;
     const at = (index: number) => this.timestampAt(filtered ? this.cachedMatches.at(index)! : index);
-    let low = 0; let high = count;
-    while (low < high) { const middle = (low + high) >>> 1; if (at(middle) <= timestamp) low = middle + 1; else high = middle; }
-    return low;
+    return frameRankAtTime(count, timestamp, at);
   }
 
   /**
@@ -737,6 +735,13 @@ export function nearestInSorted(timestamps: ArrayLike<number>, timestamp: number
 
 function lowerBound(values: ArrayLike<number>, target: number): number { let low = 0; let high = values.length; while (low < high) { const middle = (low + high) >>> 1; if (values[middle] < target) low = middle + 1; else high = middle; } return low; }
 function upperBound(values: ArrayLike<number>, target: number): number { let low = 0; let high = values.length; while (low < high) { const middle = (low + high) >>> 1; if (values[middle] <= target) low = middle + 1; else high = middle; } return low; }
+/** The insertion rank used to merge bus events into the RAW Log's frame order. */
+export function frameRankAtTime(count: number, timestamp: number, at: (index: number) => number): number {
+  let low = 0; let high = count;
+  while (low < high) { const middle = (low + high) >>> 1; if (at(middle) <= timestamp) low = middle + 1; else high = middle; }
+  return low;
+}
+
 /**
  * A test of one frame against a filter, as a page query applies it (`frame` makes the frame only when it is needed: a
  * condition decides from the ordinal alone). Undefined when the filter keeps every frame.
@@ -744,6 +749,8 @@ function upperBound(values: ArrayLike<number>, target: number): number { let low
 export function frameMatcher(filter: FrameFilter | undefined, context?: FrameQueryContext): ((ordinal: number, frame: () => CanFrame | undefined) => boolean) | undefined {
   if (!filter || JSON.stringify(filter) === '{}') return undefined;
   const pattern = compileSearchPattern(filter); const condition = Boolean(filter.condition?.trim());
+  if (condition && !context?.condition) return () => false;
+  if (condition && Object.keys(filter).length === 1) return (ordinal) => context!.condition!.matches(ordinal);
   return (ordinal, frame) => {
     if (condition && !context?.condition?.matches(ordinal)) return false;
     const made = frame(); return made !== undefined && matches(made, ordinal, filter, context, pattern);

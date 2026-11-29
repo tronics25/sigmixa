@@ -117,6 +117,7 @@ let findFilter: FrameFilter | undefined;
 let findTargets: RawFindTargets | undefined;
 /** The match gone to last: selected, and marked more strongly. */
 let findRow: number | undefined;
+let pendingFindRow: number | undefined;
 /** The newest find request; an older answer is dropped. */
 let latestFindRequest = 0;
 /** A move asked while the rows it needs were still being searched: asked again as more are searched. */
@@ -429,6 +430,7 @@ function draw(): void {
       if (found && row) markFound(cell, columns[columnIndex].id, row);
       rowEl.appendChild(cell);
     });
+    if (found && !rowEl.querySelector('.find-hit')) rowEl.firstElementChild?.classList.add('find-hit');
     if (row) {
       rowEl.addEventListener('mousedown', (event) => beginRowDrag(index, event));
       rowEl.addEventListener('click', (event) => { if (ignoreRowClick) { event.preventDefault(); return; } selectRow(index, row, event); rowEl.focus({ preventScroll: true }); });
@@ -439,7 +441,7 @@ function draw(): void {
     windowEl.appendChild(rowEl);
   }
   fitVisibleColumns();
-  requestRange(range.start, range.end);
+  if (pendingFindRow === undefined) requestRange(range.start, range.end);
 }
 
 /** No column cuts off what is on screen: widen any column whose header or loaded cells overflow. */
@@ -530,11 +532,11 @@ function updateFilter(): void {
     if (Number.isFinite(timeStart)) activeFilters.push({ label: startExclusive ? rawTimeBoundText(bounds.from!) : `${t('From', '開始')} ${timeLabel(timeStart!)}`, clear: clearing('from') });
     if (Number.isFinite(timeEnd)) activeFilters.push({ label: endExclusive ? rawTimeBoundText(bounds.to!) : `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clear: clearing('to') });
     renderActiveFilters(activeFilters);
-    if (!filterValid) { latestPageRequestId = ++requestId; selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; pagePending = false; rows.clear(); total = 0; lastRequested = ''; findRow = undefined; findPending = undefined; if (findFilter) findBar.setCount({ total: 0, complete: true }); updateSelectionStatus(); updateResultStatus(); updateEmptyState(); draw(); return; }
+    if (!filterValid) { latestPageRequestId = ++requestId; selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; pagePending = false; rows.clear(); total = 0; lastRequested = ''; findRow = undefined; pendingFindRow = undefined; findPending = undefined; latestFindRequest = ++requestId; vscode.postMessage({ type: 'findClose', view: 'raw' }); if (findFilter) findBar.setCount({ total: 0, complete: true }); updateSelectionStatus(); updateResultStatus(); updateEmptyState(); draw(); return; }
     filter = rawFrameFilter(box, contentMode);
     selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); total = 0; pagePending = true; lastRequested = ''; grid.scrollTop = 0; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); draw();
     // The search looks in the rows the new filter shows, from the top.
-    if (findFilter) { findRow = undefined; requestFind('first', 0); }
+    if (findFilter) { findRow = undefined; pendingFindRow = undefined; requestFind('first', 0); }
   }, 180);
 }
 
@@ -669,6 +671,9 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
       const center = topRowIndex();
       for (const index of rows.keys()) if (Math.abs(index - center) > PAGE_SIZE * 3) rows.delete(index);
     }
+    if (pendingFindRow !== undefined && pendingFindRow < total && !(searching && eventRows)) {
+      const row = pendingFindRow; pendingFindRow = undefined; goToFindRow(row);
+    }
     draw();
     showDiagnostics();
     updateResultStatus(); updateEmptyState();
@@ -677,7 +682,9 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   else if (message.type === 'conditionNames') { conditionNames = message.names; conditionInput.refresh(); rawForm.refresh(); if (conditionInput.value.trim()) updateFilter(); findInput.refresh(); findForm.refresh(); if (findBar.isOpen && findBar.text) applyFind(true); }
   else if (message.type === 'findResult') { if (message.view === 'raw') takeFindResult(message); }
   else if (message.type === 'findProgress') refreshFind();
-  else if (message.type === 'searchProgress') requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true);
+  else if (message.type === 'searchProgress') {
+    const top = pendingFindRow ?? topRowIndex(); requestRange(top, top + PAGE_SIZE, true);
+  }
   // The E2E check found more failed frames: rows away from the shown ones are dropped, the shown ones asked again.
   else if (message.type === 'e2eChanged') { const center = topRowIndex(); for (const index of rows.keys()) if (Math.abs(index - center) > PAGE_SIZE) rows.delete(index); requestRange(center, center + PAGE_SIZE, true); refreshFind(); }
   else if (message.type === 'progress') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = true; cancelButton.hidden = false; const percent = message.totalBytes ? Math.floor(message.bytesRead / message.totalBytes * 100) : 0; statusEl.textContent = `${t('Parsing', '解析中')} ${percent}%`; updateResultStatus(); updateEmptyState(); requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); refreshFind(); }
@@ -714,7 +721,7 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   }
   else if (message.type === 'rowsCopied') showCopyFeedback(message.count);
   else if (message.type === 'timeReference') setTimeReference(message.reference);
-  else if (message.type === 'definitionsChanged') { selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); pagePending = true; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); showDiagnostics(); lastRequested = ''; requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); vscode.postMessage({ type: 'conditionNamesRequest' }); }
+  else if (message.type === 'definitionsChanged') { resetFind(); selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); pagePending = true; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); showDiagnostics(); lastRequested = ''; requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); vscode.postMessage({ type: 'conditionNamesRequest' }); }
 });
 
 grid.addEventListener('scroll', scheduleDraw);
@@ -726,7 +733,11 @@ const findControls = createRawFormControls('find-');
 /** Each part of the box checked on its own (a keyword is no condition); with `or`, the whole box as one condition. */
 function rawProblem(text: string): ReturnType<typeof conditionProblem> {
   if (!conditionNames) return undefined;
-  const { parts, or } = rawBoxParts(text);
+  const { parts, or, complete } = rawBoxParts(text);
+  if (!complete) {
+    const message = 'Expected a condition or keyword'; const japanese = '条件またはキーワードが必要です';
+    return { message, japanese, start: Math.max(0, text.trimEnd().length - 1), end: text.trimEnd().length, text: t(message, japanese) };
+  }
   if (or) return conditionProblem(text, conditionNames);
   // The frame filter and the keyword are no conditions: written twice, they cannot be kept as written.
   const repeated = rawRepeatedPart(parts.map((part) => part.field));
@@ -741,6 +752,10 @@ function rawProblem(text: string): ReturnType<typeof conditionProblem> {
       if (keyword.field === 'from' || keyword.field === 'to') {
         const read = timestampOfTimeLiteral(keyword.bound.value, timeReference());
         if ('error' in read) return { ...read.error, start: part.start, end: part.end, text: t(read.error.message, read.error.japanese) };
+      }
+      if (keyword.field === 'ch' && Number(keyword.value) > 0xffffffff) {
+        const message = 'Channel number is out of range'; const japanese = 'チャネル番号が範囲外です';
+        return { message, japanese, start: part.start, end: part.end, text: t(message, japanese) };
       }
       if (keyword.field === 'keyword' && keyword.regex) try { void new RegExp(keyword.value, 'i'); } catch { return { message: 'Invalid Regular Expression', japanese: '正規表現が不正です', start: part.start, end: part.end, text: t('Invalid Regular Expression', '正規表現が不正です') }; }
       continue;
@@ -836,37 +851,47 @@ function applyFind(force = false): void {
   if (!findBar.isOpen) return;
   findBar.refreshRegex(); findInput.refresh();
   const text = findBar.text;
-  if (!text) { findBar.setInvalid(false); resetFind(); return; }
+  if (!text) { findBar.setProblem(undefined); resetFind(); return; }
   const box = rawBoxFilter(text, boxTimestamp);
   // A condition waits for the log's Signal names before it is checked (they come with `conditionNames`).
   if (box.condition && !conditionNames) return;
-  const invalid = Boolean(findInput.problem) || rawRangeInvalid(box);
-  findBar.setInvalid(invalid);
-  if (invalid) { resetFind(); return; }
+  const problem = findInput.problem?.text ?? (rawRangeInvalid(box) ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : undefined);
+  findBar.setProblem(problem);
+  if (problem) { resetFind(); return; }
   const next = rawFrameFilter(box, contentMode);
+  if (!Object.keys(next).length) { resetFind(); return; }
   const same = JSON.stringify(next) === JSON.stringify(findFilter);
-  findFilter = next; findTargets = rawFindTargets(text, conditionNames ?? []);
+  findTargets = rawFindTargets(text, conditionNames ?? []);
   if (same && !force) { scheduleDraw(); return; }
-  // Rows away from the screen were marked for the earlier search: they are asked again when shown.
-  const top = topRowIndex(); const kept = Math.floor(top / PAGE_SIZE) * PAGE_SIZE; for (const index of rows.keys()) if (index < kept || index >= kept + PAGE_SIZE * 2) rows.delete(index);
+  findFilter = next;
+  findRow = undefined; pendingFindRow = undefined; findBar.setCount({ total: 0, complete: false });
+  // Keep cached row text, clearing old marks until the host answers for the new search.
+  const top = topRowIndex(); const kept = Math.floor(top / PAGE_SIZE) * PAGE_SIZE;
+  for (const [index, row] of rows) {
+    if (index < kept || index >= kept + PAGE_SIZE * 2) rows.delete(index);
+    else if (row.found) rows.set(index, { ...row, found: undefined });
+  }
+  scheduleDraw();
   lastRequested = ''; requestRange(top, top + PAGE_SIZE, true);
   requestFind('first', focusedIndex ?? topRowIndex());
 }
 
 /** No search: nothing is marked and no answer is waited for (the bar keeps its text). */
 function resetFind(): void {
-  findFilter = undefined; findTargets = undefined; findRow = undefined; findPending = undefined; latestFindRequest = ++requestId;
+  if (findFilter) vscode.postMessage({ type: 'findClose', view: 'raw' });
+  findFilter = undefined; findTargets = undefined; findRow = undefined; pendingFindRow = undefined; findPending = undefined; latestFindRequest = ++requestId;
   findBar.setCount(undefined); scheduleDraw();
 }
 
 function closeFind(): void {
-  window.clearTimeout(findTimer); findTimer = undefined; resetFind(); vscode.postMessage({ type: 'findClose' });
+  window.clearTimeout(findTimer); findTimer = undefined; resetFind();
   // As VS Code's editor: the focus goes back to where the search went.
   const target = windowEl.querySelector<HTMLElement>(`.row[data-row-index="${focusedIndex}"]`) ?? grid; target.focus({ preventScroll: true });
 }
 
 function requestFind(direction: 'first' | 'next' | 'previous' | 'count', from?: number): void {
-  if (!findFilter || !filterValid) return;
+  if (!findFilter) return;
+  if (!filterValid) { findBar.setCount({ total: 0, complete: true }); return; }
   if (direction !== 'count') findPending = { direction, from };
   latestFindRequest = ++requestId;
   vscode.postMessage({ type: 'findRequest', requestId: latestFindRequest, view: 'raw', text: findBar.text, filter, find: findFilter, from, direction });
@@ -874,20 +899,29 @@ function requestFind(direction: 'first' | 'next' | 'previous' | 'count', from?: 
 
 /** ↑ / ↓, Enter, F3: the next or previous match from the selected row (wrapping around). */
 function goFind(direction: 'next' | 'previous'): void {
-  if (findTimer !== undefined) applyFind();
-  requestFind(direction, focusedIndex ?? findRow);
+  if (findTimer !== undefined) {
+    const before = findFilter; applyFind();
+    if (direction === 'next' && before !== findFilter) return;
+  }
+  requestFind(direction, pendingFindRow ?? focusedIndex ?? findRow);
 }
 
 /** More of the log was searched (or read): the count again, and a move that waited for matches is tried again. */
 function refreshFind(): void {
   if (!findFilter) return;
-  if (findPending) requestFind(findPending.direction, findPending.from); else requestFind('count', findRow);
+  if (findPending) requestFind(findPending.direction, findPending.from); else requestFind('count', pendingFindRow ?? findRow);
 }
 
 function takeFindResult(result: Extract<ToWebviewMessage, { type: 'findResult' }>): void {
   if (result.requestId !== latestFindRequest || !findFilter) return;
   let index = result.index;
-  if (result.row !== undefined) { findPending = undefined; goToFindRow(result.row); }
+  if (result.row !== undefined) {
+    findPending = undefined;
+    if (result.row >= total || (searching && eventRows)) {
+      pendingFindRow = result.row;
+      requestRange(result.row, result.row + PAGE_SIZE, true);
+    } else { pendingFindRow = undefined; goToFindRow(result.row); }
+  }
   else if (findPending) { index = undefined; if (result.complete) findPending = undefined; }
   findBar.setCount({ total: result.total, complete: result.complete, index });
 }
