@@ -5,7 +5,7 @@ import { SIGNAL_LEGEND_STYLES } from '../shared/signalLegend';
 import { CHART_LANES_STYLES } from '../shared/chartLanes';
 import { COMPONENT_STYLES, DESIGN_TOKENS } from '../shared/designTokens';
 import { CONDITION_INPUT_STYLES, ConditionInput, conditionProblem } from '../shared/conditionInput';
-import { CONDITION_FORM_STYLES, ConditionForm, splitConditionParts, type ConditionFormOwner } from '../shared/conditionForm';
+import { CONDITION_FORM_STYLES, ConditionForm, type ConditionFormOwner } from '../shared/conditionForm';
 import { CONDITION_SEARCH_STYLES } from './conditionSearchPanel';
 import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import { attachNumberStepper } from '../shared/numberStepper';
@@ -30,7 +30,7 @@ import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
 import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeMode, timeRangeLabel, timeReference, timestampFromShownSeconds, typedSecondsLabel, typedSecondsOf, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
 import { timestampFromDisplay } from '../../core/time/timeFormat';
 import { rawTimeBoundText } from './rawTimeBounds';
-import { plainKeyword, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
+import { plainKeyword, rawBoxFilter, rawBoxParts, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
 
 declare function acquireVsCodeApi(): { postMessage(message: ToExtensionMessage): void; getState(): unknown; setState(value: unknown): void };
 
@@ -497,26 +497,12 @@ function updateFilter(): void {
   window.clearTimeout(filterTimer);
   filterTimer = window.setTimeout(() => {
     const searchInput = document.getElementById('search') as HTMLInputElement; const text = searchInput.value.trim();
-    // The box holds the form's parts; the controls took theirs when it was read, the rest is the condition.
-    const condition = rawForm.conditionText();
-    // Edited in the box (the form cannot show it): its own parts are read from the text; `dir` and `ch` are in the condition.
-    const locked = rawLocked; const lockedRange = locked ? rawTimeRange(locked) : undefined;
-    const lockedPart = <F extends RawFormPart['field']>(field: F) => locked?.find((part): part is Extract<RawFormPart, { field: F }> => part?.field === field);
-    const lockedKeyword = lockedPart('keyword');
-    const keyword = locked ? lockedKeyword?.value.trim() ?? '' : keywordInput.value.trim(); const regex = locked ? Boolean(lockedKeyword?.regex) : regexEnabled;
-    const direction = locked ? '' : (document.getElementById('direction') as HTMLSelectElement).value as 'Rx' | 'Tx' | '';
-    const decodedText = locked ? lockedPart('decoded')?.value ?? '' : (document.getElementById('decoded') as HTMLSelectElement).value;
-    const channelText = locked ? '' : (document.getElementById('channel') as HTMLSelectElement).value;
-    const startText = locked ? lockedRange!.from?.value ?? '' : (document.getElementById('time-start') as HTMLInputElement).value;
-    const endText = locked ? lockedRange!.to?.value ?? '' : (document.getElementById('time-end') as HTMLInputElement).value;
-    const channel = channelText ? Number(channelText) : undefined;
-    // Typed in the shown base (seconds from the start, or Unix seconds); the filter takes the log's own timestamps.
-    const typedStart = startText ? Number(startText) : undefined;
-    const typedEnd = endText ? Number(endText) : undefined;
-    const timeStart = typedStart === undefined ? undefined : timestampFromShownSeconds(typedStart);
-    const timeEnd = typedEnd === undefined ? undefined : timestampFromShownSeconds(typedEnd);
-    // The form's fields are inclusive; `time > 10` and `time < 10` in the box leave out the row at exactly 10 s.
-    const startExclusive = Boolean(lockedRange?.from?.exclusive); const endExclusive = Boolean(lockedRange?.to?.exclusive);
+    // The box's text is all the filter: made from it alone each time, so nothing of an earlier text is left (the form only shows it).
+    const box = rawBoxFilter(text, timestampFromShownSeconds);
+    const { condition, keyword = '', direction, channel, timeStart, timeEnd } = box; const regex = Boolean(box.regex); const decodedText = box.decoded ?? '';
+    // `time > 10` and `time < 10` leave out the row at exactly 10 s; the form's fields (>=, <=) keep it.
+    const startExclusive = Boolean(box.timeStartExclusive); const endExclusive = Boolean(box.timeEndExclusive);
+    const bounds = startExclusive || endExclusive ? rawTimeRange(rawBoxParts(text).parts.map((part) => part.field)) : {};
     // A condition waits for the log's Signal names before it is checked and sent.
     conditionInput.refresh();
     if (condition && !conditionNames) return;
@@ -527,17 +513,15 @@ function updateFilter(): void {
     (document.getElementById('time-start') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange)); (document.getElementById('time-end') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange));
     const error = document.getElementById('filter-error')!; error.hidden = filterValid; error.textContent = problem ? problem : invalidRange ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : '';
     const activeFilters: ActiveFilter[] = [];
-    // Edited in the box, a filter is removed by taking its parts out of the text.
-    const clearing = (clear: () => void, ...fields: RawFormPart['field'][]) => () => {
-      if (locked) rawForm.removeParts((part, only) => fields.includes(rawFormPart(part, only)?.field as RawFormPart['field'])); else { clear(); rawForm.write(); }
-    };
+    // A filter is removed by taking its parts out of the text.
+    const clearing = (...fields: RawFormPart['field'][]) => () => rawForm.removeParts((part, only) => fields.includes(rawFormPart(part, only)?.field as RawFormPart['field']));
     if (condition && !problem) activeFilters.push({ label: ConditionInput.label(condition), clear: () => rawForm.clearConditions() });
-    if (keyword && !problem) activeFilters.push({ label: regex ? `/${keyword}/` : `${t('Keyword', 'キーワード')}: ${keyword}`, clear: clearing(() => { keywordInput.value = ''; }, 'keyword') });
-    if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clear: clearing(() => setDirection('')) });
-    if (decodedText) activeFilters.push({ label: decodedText === 'e2e' ? t('E2E errors', 'E2Eエラー') : decodedText === 'bus' ? t('Bus events', 'バスイベント') : decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clear: clearing(() => { (document.getElementById('decoded') as HTMLSelectElement).value = ''; }, 'decoded') });
-    if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clear: clearing(() => { (document.getElementById('channel') as HTMLSelectElement).value = ''; }) });
-    if (Number.isFinite(timeStart)) activeFilters.push({ label: startExclusive ? rawTimeBoundText(lockedRange!.from!) : `${t('From', '開始')} ${timeLabel(timeStart!)}`, clear: clearing(() => { (document.getElementById('time-start') as HTMLInputElement).value = ''; }, 'from') });
-    if (Number.isFinite(timeEnd)) activeFilters.push({ label: endExclusive ? rawTimeBoundText(lockedRange!.to!) : `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clear: clearing(() => { (document.getElementById('time-end') as HTMLInputElement).value = ''; }, 'to') });
+    if (keyword && !problem) activeFilters.push({ label: regex ? `/${keyword}/` : `${t('Keyword', 'キーワード')}: ${keyword}`, clear: clearing('keyword') });
+    if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clear: clearing('dir') });
+    if (decodedText) activeFilters.push({ label: decodedText === 'e2e' ? t('E2E errors', 'E2Eエラー') : decodedText === 'bus' ? t('Bus events', 'バスイベント') : decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clear: clearing('decoded') });
+    if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clear: clearing('ch') });
+    if (Number.isFinite(timeStart)) activeFilters.push({ label: startExclusive ? rawTimeBoundText(bounds.from!) : `${t('From', '開始')} ${timeLabel(timeStart!)}`, clear: clearing('from') });
+    if (Number.isFinite(timeEnd)) activeFilters.push({ label: endExclusive ? rawTimeBoundText(bounds.to!) : `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clear: clearing('to') });
     renderActiveFilters(activeFilters);
     if (!filterValid) { latestPageRequestId = ++requestId; selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; pagePending = false; rows.clear(); total = 0; lastRequested = ''; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); draw(); return; }
     filter = {
@@ -705,7 +689,7 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   else if (message.type === 'busEvents') { busEventRows = message.rows; busEventTotal = message.total; showBusEvents(); showDiagnosticStatus(); updateResultStatus(); if (!parsing || filter.busEvents) requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
   else if (message.type === 'busEventRow') {
     const pending = busEventRowRequest; if (!pending || pending.id !== message.requestId) return; busEventRowRequest = undefined;
-    if (message.row === undefined) { if (!pending.retried) { for (const id of ['search', 'direction', 'decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = ''; document.querySelectorAll<HTMLSelectElement>('#raw-view select').forEach((select) => syncChoiceSelect(select)); updateFilter(); window.setTimeout(() => showBusEventRow(pending.index, true), 250); } return; }
+    if (message.row === undefined) { if (!pending.retried) { conditionInput.value = ''; rawForm.read(); document.querySelectorAll<HTMLSelectElement>('#raw-view select').forEach((select) => syncChoiceSelect(select)); updateFilter(); window.setTimeout(() => showBusEventRow(pending.index, true), 250); } return; }
     moveRowFocus(message.row, false); refreshSelectionStyles();
   }
   else if (message.type === 'sourceDiagnostics') {
@@ -769,7 +753,8 @@ const rawOwner: ConditionFormOwner = {
     return !rawLocked;
   },
   reset() {
-    setDirection(''); keywordInput.value = ''; setRegex(false);
+    // Every field from scratch, also what an earlier text left (C189): the text read next is all there is.
+    rawLocked = undefined; setDirection(''); keywordInput.value = ''; setRegex(false);
     for (const id of ['decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = '';
   },
   leading() {
@@ -792,19 +777,19 @@ const rawOwner: ConditionFormOwner = {
 /** Each part of the box checked on its own (a keyword is no condition); with `or`, the whole box as one condition. */
 function rawProblem(text: string): ReturnType<typeof conditionProblem> {
   if (!conditionNames) return undefined;
-  const { parts, or } = splitConditionParts(text);
+  const { parts, or } = rawBoxParts(text);
   if (or) return conditionProblem(text, conditionNames);
   // The frame filter and the keyword are no conditions: written twice, they cannot be kept as written.
-  const repeated = rawRepeatedPart(parts.map((part) => rawFormPart(part.text, parts.length === 1)));
+  const repeated = rawRepeatedPart(parts.map((part) => part.field));
   if (repeated !== undefined) {
     const part = parts[repeated]; const keyword = rawFormPart(part.text, false)?.field === 'keyword';
     const [message, japanese] = keyword ? ['Write one keyword (a regular expression for several).', 'キーワードは1つだけ書いてください（複数なら正規表現で）'] : ['Write the frame filter once.', 'フレームの絞り込みは1つだけ書いてください'];
     return { message, japanese, start: part.start, end: part.end, text: t(message, japanese) };
   }
   for (const part of parts) {
-    if (rawOwner.claim(part.text, parts.length === 1, false)) {
-      const keyword = rawFormPart(part.text, parts.length === 1);
-      if (keyword?.field === 'keyword' && keyword.regex) try { void new RegExp(keyword.value, 'i'); } catch { return { message: 'Invalid Regular Expression', japanese: '正規表現が不正です', start: part.start, end: part.end, text: t('Invalid Regular Expression', '正規表現が不正です') }; }
+    if (part.field) {
+      const keyword = part.field;
+      if (keyword.field === 'keyword' && keyword.regex) try { void new RegExp(keyword.value, 'i'); } catch { return { message: 'Invalid Regular Expression', japanese: '正規表現が不正です', start: part.start, end: part.end, text: t('Invalid Regular Expression', '正規表現が不正です') }; }
       continue;
     }
     const problem = conditionProblem(part.text, conditionNames);

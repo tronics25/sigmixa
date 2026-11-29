@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange } from '../src/webview/raw/rawFormParts';
+import { rawBoxFilter, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange } from '../src/webview/raw/rawFormParts';
 import { parseCondition } from '../src/core/condition/conditionExpression';
 import { ConditionRunner, type ConditionFrame } from '../src/core/condition/conditionEngine';
 
@@ -44,3 +44,21 @@ test('a form field written twice is edited in the box: ch and dir stay condition
   assert.equal(repeated('"Door"', '"Lock"'), 1);
   assert.equal(repeated('ch == 1', 'ch == 2', 'decoded', '"Door"'), undefined, 'ch twice is a condition, not a mistake');
 });
+
+const seconds = (value: number) => value;
+
+test('C189: the box is the only source of the RAW filter: an expression replaced by another keeps nothing of the one before', () => {
+  assert.deepEqual(rawBoxFilter('time > 100', seconds), { condition: '', timeStart: 100, timeStartExclusive: true });
+  // Replaced by an expression with `or` (the form shows nothing of it): only the new expression filters.
+  assert.deepEqual(rawBoxFilter('ch == 1 or ch == 2', seconds), { condition: 'ch == 1 or ch == 2' });
+  assert.deepEqual(rawBoxFilter('dir == Rx and dir == Tx', seconds), { condition: 'dir == Rx and dir == Tx' });
+  assert.deepEqual(rawBoxFilter('[Speed] > 1 or "Door"', seconds), { condition: '[Speed] > 1 or "Door"' });
+  assert.deepEqual(rawBoxFilter('', seconds), { condition: '' });
+  // The form's own parts, when each is written once, are filters; the rest is the condition.
+  assert.deepEqual(rawBoxFilter('dir == Rx and ch == 2 and time >= 1 and time <= 3 and decoded and [Speed] > 1 and "Door"', seconds), {
+    condition: '[Speed] > 1', direction: 'Rx', channel: 2, timeStart: 1, timeEnd: 3, decoded: 'true', keyword: 'Door', regex: false,
+  });
+  // Edited in the box: dir and ch stay the condition, the time range is the strictest bound of each side.
+  assert.deepEqual(rawBoxFilter('dir == Rx and time > 10 and time >= 12 and /Lo+ck/', seconds), { condition: 'dir == Rx', timeStart: 12, keyword: 'Lo+ck', regex: true });
+});
+

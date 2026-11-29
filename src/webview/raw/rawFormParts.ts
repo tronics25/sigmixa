@@ -1,3 +1,4 @@
+import { splitConditionParts } from '../shared/conditionForm';
 import { rawTimeBound, stricterTimeBound, type RawTimeBound } from './rawTimeBounds';
 
 /** A keyword written alone, without quotes: words with nothing a condition is made of. */
@@ -60,4 +61,45 @@ export function rawRepeatedPart(parts: readonly (RawFormPart | undefined)[]): nu
     if (seen.has(field)) return index; seen.add(field);
   }
   return undefined;
+}
+
+/** What the RAW Log filters by: made from the box's text alone, each time, so nothing of an earlier text is left. */
+export interface RawBoxFilter {
+  /** The parts that are no form field (with `or`: the whole text), as one condition. */
+  readonly condition: string;
+  readonly direction?: 'Rx' | 'Tx'; readonly channel?: number; readonly decoded?: 'true' | 'false' | 'e2e' | 'bus';
+  readonly keyword?: string; readonly regex?: boolean;
+  /** Log timestamps (the box's seconds converted with `reference`); exclusive: `>` / `<`. */
+  readonly timeStart?: number; readonly timeStartExclusive?: true; readonly timeEnd?: number; readonly timeEndExclusive?: true;
+}
+
+/** The parts of the box's text, each with the form field it is (undefined: a condition part). */
+export function rawBoxParts(text: string): { readonly parts: readonly { readonly text: string; readonly start: number; readonly end: number; readonly field?: RawFormPart }[]; readonly or: boolean; readonly locked: boolean } {
+  const { parts, or } = splitConditionParts(text.trim());
+  if (or) return { parts: parts.map((part) => ({ ...part })), or, locked: false };
+  const read = parts.map((part) => rawFormPart(part.text, parts.length === 1));
+  // The form cannot show the text (a field twice, a strict time bound): `dir` and `ch` are then conditions as written.
+  const locked = !rawFormShows(read);
+  return { parts: parts.map((part, index) => { const field = read[index]; return field && !(locked && (field.field === 'dir' || field.field === 'ch')) ? { ...part, field } : { ...part }; }), or, locked };
+}
+
+/**
+ * The RAW Log's filter, from the box's text alone (the form only shows and edits that text). With `or` the whole text is
+ * the condition; else each form field's part filters and the rest is the condition. `toTimestamp`: the log timestamp of
+ * a time bound's seconds.
+ */
+export function rawBoxFilter(text: string, toTimestamp: (seconds: number) => number): RawBoxFilter {
+  const { parts, or } = rawBoxParts(text);
+  if (or) return { condition: text.trim() };
+  const fields = parts.map((part) => part.field);
+  const pick = <F extends RawFormPart['field']>(field: F) => fields.find((part): part is Extract<RawFormPart, { field: F }> => part?.field === field);
+  const { from, to } = rawTimeRange(fields);
+  const dir = pick('dir'); const ch = pick('ch'); const decoded = pick('decoded'); const keyword = pick('keyword');
+  return {
+    condition: parts.filter((part) => !part.field).map((part) => part.text).join(' and '),
+    ...(dir ? { direction: dir.value } : {}), ...(ch ? { channel: Number(ch.value) } : {}), ...(decoded ? { decoded: decoded.value } : {}),
+    ...(keyword ? { keyword: keyword.value, regex: keyword.regex } : {}),
+    ...(from ? { timeStart: toTimestamp(Number(from.value)), ...(from.exclusive ? { timeStartExclusive: true as const } : {}) } : {}),
+    ...(to ? { timeEnd: toTimestamp(Number(to.value)), ...(to.exclusive ? { timeEndExclusive: true as const } : {}) } : {}),
+  };
 }
