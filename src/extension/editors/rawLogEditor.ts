@@ -226,7 +226,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
           : allDefinitions;
         void send({ type: 'signalCatalog', requestId: message.requestId, definitions, groups: signalCatalogGroups(allDefinitions, sourceProject(this.projectStore, document.uri), true), measuredIds: document.measuredSignalIds(), unmeasuredOption: viewSettingsScope(this.projectStore.current, viewStateKey, currentGroup()) === 'group' });
       } else if (message.type === 'signalTablePageRequest') {
-        const page = document.signalTablePage(message.selectedIds, message.offset, message.limit);
+        const page = document.signalTablePage(message.selectedIds, message.offset, message.limit, message.columnIds);
         void send({
           type: 'signalTablePage', requestId: message.requestId, offset: page.offset, total: page.total, generation: page.generation, ...('unfiltered' in page ? { unfiltered: page.unfiltered } : {}),
           rows: page.rows.map((row) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])), changes: row.changes })),
@@ -260,7 +260,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'cancelAnalysis') {
         document.cancelAnalysis();
       } else if (message.type === 'exportSignalCsv') {
-        void this.exportSignals(document, message.selectedIds, message.timeDisplay, message.condition);
+        void this.exportSignals(document, message.selectedIds, message.columnIds, message.timeDisplay, message.condition);
       } else if (message.type === 'saveTimeSeriesImage') {
         void this.saveTimeSeriesImage(document, message);
       } else if (message.type === 'exportVisualize') {
@@ -311,7 +311,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
 
   private async transferSignalTableRows(document: RawLogDocument, message: Extract<ToExtensionMessage, { type: 'signalTableRowsRequest' }>, send: (message: ToWebviewMessage) => Thenable<boolean>): Promise<void> {
     try {
-      const result = document.selectedSignalRowsText(message.ranges, message.selectedIds, message.action === 'open', message.timeDisplay);
+      const result = document.selectedSignalRowsText(message.ranges, message.selectedIds, message.action === 'open', message.timeDisplay, message.columnIds);
       if (message.action === 'copy') { await vscode.env.clipboard.writeText(result.text); void send({ type: 'signalTableRowsCopied', count: result.count }); }
       else { const textDocument = await vscode.workspace.openTextDocument({ content: result.text, language: 'plaintext' }); await vscode.window.showTextDocument(textDocument, { viewColumn: vscode.ViewColumn.Beside, preview: false }); }
     } catch (error) { void vscode.window.showErrorMessage(t(`Could not ${message.action === 'copy' ? 'copy' : 'open'} Signal Table rows: ${errorText(error)}`, `シグナルテーブルの行を${message.action === 'copy' ? 'コピー' : '開くことが'}できませんでした: ${errorText(error)}`)); }
@@ -387,10 +387,10 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     } catch (error) { void vscode.window.showErrorMessage(t(`Could not create Clips: ${errorText(error)}`, `クリップを作成できませんでした: ${errorText(error)}`)); }
   }
 
-  private async exportSignals(document: RawLogDocument, selectedIds: readonly string[], timeDisplay: TimeDisplayMode | undefined, condition: string): Promise<void> {
-    if (!selectedIds.length) { void vscode.window.showWarningMessage(t('Select at least one Signal to export.', "エクスポートするシグナルを選択してください。")); return; }
+  private async exportSignals(document: RawLogDocument, selectedIds: readonly string[], columnIds: readonly string[], timeDisplay: TimeDisplayMode | undefined, condition: string): Promise<void> {
+    if (!columnIds.length) { void vscode.window.showWarningMessage(t('Select at least one Signal to export.', "エクスポートするシグナルを選択してください。")); return; }
     try {
-      const writeCsv = document.prepareSignalCsv(selectedIds, timeDisplay, condition);
+      const writeCsv = document.prepareSignalCsv(selectedIds, timeDisplay, condition, columnIds);
       const target = await vscode.window.showSaveDialog({ filters: { CSV: ['csv'] }, defaultUri: vscode.Uri.file(`${document.fileName.replace(/\.asc$/i, '')}-signals.csv`) });
       if (!target) return;
       if (target.scheme !== 'file') { void vscode.window.showErrorMessage(t('Signal CSV export currently requires a local file target.', "シグナルCSVの保存先にはローカルファイルを選択してください。")); return; }

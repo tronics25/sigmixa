@@ -30,6 +30,13 @@ test('a Table condition with "for" sees a referenced Signal change between the s
     assert.deepEqual(rows('[Speed] > 0 for 3s'), [], 'Speed was 0 at 1 s: it has held only since 2.5 s at the 3 s row');
     assert.deepEqual(rows('[Speed] > 0 for 0.5s'), [3], 'since 2.5 s it has held for 0.5 s at 3 s');
     assert.deepEqual(rows('[Speed] > 0'), [0, 3]);
+    const visible = ['speed', 'door'];
+    assert.deepEqual(doc.signalTablePage(['door'], 0, 100, visible).rows.map((row) => row.timestamp), [0, 3]);
+    const text = doc.selectedSignalRowsText([{ start: 0, end: 1 }], ['door'], true, 'relative', visible);
+    assert.equal(text.text, 'TIME(S)\tSpeed\tDoor\r\n0\t\t1\r\n3\t\t1\r\n');
+    const csv = path.join(root, 'visible.csv');
+    await doc.prepareSignalCsv(['door'], 'relative', '[Speed] > 0', visible)(csv);
+    assert.equal(fs.readFileSync(csv, 'utf8'), 'TIME(S),Speed,Door\n0,,1\n3,,1\n');
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

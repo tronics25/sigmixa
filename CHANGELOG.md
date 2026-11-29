@@ -10,6 +10,7 @@
 - A bracketed Signal name by itself matches rows carrying that Signal in RAW and Table. Choosing a Signal in either form defaults to presence. It can be combined with direction when rows have a CAN frame, for example `dir == Tx and [Brake Pressure]`.
 - Clicking the condition form dismisses the search box suggestions.
 - The condition form provides a minimum duration field in seconds (s) in RAW, Table, and Visualize. The field stays focused while Signal choices refresh, and a duration entered first applies when a Signal is added. In RAW, the form duration applies to the Signal expression.
+- Table shows the Signals used by the active condition so each matching row can be inspected. These columns are removed when the condition is cleared, and are included when copying or exporting the visible results.
 - Table CSV export includes the rows that match the active condition, in table order.
 - Visualize clears previous results and Clip actions when search inputs change. Graph markers follow the visible time range and always label the selected result, and short intervals show sub-millisecond times and durations.
 - RAW, Table, and Visualize use the same time comparison for condition durations and Clip boundaries. Visualize includes a result whose end falls exactly on its time limit.

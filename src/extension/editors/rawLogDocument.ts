@@ -647,9 +647,9 @@ export class RawLogDocument implements vscode.CustomDocument {
 
   signalCatalog(): readonly SignalDefinition[] { return this.signalStore.catalog(); }
   measuredSignalIds(): string[] { return this.signalStore.measuredSignalIds(); }
-  signalTablePage(selectedIds: readonly string[], offset: number, limit: number) {
+  signalTablePage(selectedIds: readonly string[], offset: number, limit: number, columnIds = selectedIds) {
     return this.serving(() => {
-      const positions = this.tablePositions(selectedIds); const page = this.signalStore.tableDisplayPage(selectedIds, offset, limit, this.scope, positions);
+      const positions = this.tablePositions(selectedIds); const page = this.signalStore.tableDisplayPage(selectedIds, offset, limit, this.scope, positions, columnIds);
       return positions ? { ...page, unfiltered: this.signalStore.tableRows(selectedIds, this.scope).length } : page;
     });
   }
@@ -988,9 +988,9 @@ export class RawLogDocument implements vscode.CustomDocument {
     return { text: `${lines.join('\r\n')}\r\n`, count };
   }
 
-  selectedSignalRowsText(ranges: readonly { readonly start: number; readonly end: number }[], selectedIds: readonly string[], includeHeader: boolean, timeDisplay?: TimeDisplayMode): { readonly text: string; readonly count: number } {
+  selectedSignalRowsText(ranges: readonly { readonly start: number; readonly end: number }[], selectedIds: readonly string[], includeHeader: boolean, timeDisplay?: TimeDisplayMode, columnIds = selectedIds): { readonly text: string; readonly count: number } {
     const definitions = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
-    const ids = [...new Set(selectedIds)].filter((id) => definitions.has(id));
+    const ids = [...new Set(columnIds)].filter((id) => definitions.has(id));
     const normalized = normalizeRanges(ranges); const selectedCount = normalized.reduce((sum, range) => sum + range.end - range.start + 1, 0);
     if (selectedCount > 100_000) throw new Error('Select at most 100,000 Signal Table rows at once.');
     const headers = [this.exportTimeLabel(timeDisplay), ...ids.map((id) => { const definition = definitions.get(id)!; return `${definition.name}${definition.unit ? ` (${definition.unit})` : ''}`; })];
@@ -999,7 +999,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     for (const range of normalized) {
       let offset = range.start;
       while (offset <= range.end) {
-        const page = this.signalStore.tablePage(ids, offset, Math.min(2000, range.end - offset + 1), this.scope, this.tablePositions(ids));
+        const page = this.signalStore.tablePage(selectedIds, offset, Math.min(2000, range.end - offset + 1), this.scope, this.tablePositions(selectedIds));
         if (!page.rows.length) break;
         for (const row of page.rows) {
           const line = [this.exportTime(row.timestamp, timeDisplay, this.csvSeconds), ...ids.map((id) => { const value = row.values.get(id)?.value; return value === undefined ? '' : formatCsvSignalValue(value); })].map(cleanTsvCell).join('\t');
@@ -1012,10 +1012,10 @@ export class RawLogDocument implements vscode.CustomDocument {
     return { text: `${lines.join('\r\n')}\r\n`, count };
   }
 
-  prepareSignalCsv(selectedIds: readonly string[], timeDisplay?: TimeDisplayMode, condition = this.tableCondition): (targetPath: string) => Promise<void> {
+  prepareSignalCsv(selectedIds: readonly string[], timeDisplay?: TimeDisplayMode, condition = this.tableCondition, columnIds = selectedIds): (targetPath: string) => Promise<void> {
     const definitions = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
-    const ids = [...new Set(selectedIds)].filter((id) => definitions.has(id));
-    const rows = this.signalStore.tableEventRows(ids, this.scope, this.tablePositions(ids, condition));
+    const ids = [...new Set(columnIds)].filter((id) => definitions.has(id));
+    const rows = this.signalStore.tableEventRows(selectedIds, this.scope, this.tablePositions(selectedIds, condition));
     const reference = this.reference;
     const mode = timeDisplay ?? 'datetime';
     const escape = (value: string) => /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;

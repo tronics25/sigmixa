@@ -287,9 +287,9 @@ export type ToExtensionMessage =
   /** The Table shows only rows matching this condition (empty: all rows). */
   | { readonly type: 'signalTableCondition'; readonly condition: string }
   | { readonly type: 'signalCatalogRequest'; readonly requestId: number; readonly view: 'table' | 'timeSeries' | 'trajectory' }
-  | { readonly type: 'signalTablePageRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly offset: number; readonly limit: number }
+  | { readonly type: 'signalTablePageRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly columnIds: readonly string[]; readonly offset: number; readonly limit: number }
   | { readonly type: 'signalTableSampleRequest'; readonly requestId: number; readonly selectedIds: readonly string[] }
-  | { readonly type: 'signalTableRowsRequest'; readonly action: 'copy' | 'open'; readonly ranges: readonly { readonly start: number; readonly end: number }[]; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
+  | { readonly type: 'signalTableRowsRequest'; readonly action: 'copy' | 'open'; readonly ranges: readonly { readonly start: number; readonly end: number }[]; readonly selectedIds: readonly string[]; readonly columnIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
   /** `joined`: the axes of a trajectory, put together by their times, so they are thinned together. */
   | { readonly type: 'frameTimingRequest'; readonly requestId: number; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number; readonly maxTimes: number }
   | { readonly type: 'frameIntervalRequest'; readonly requestId: number; readonly key?: string; readonly keys?: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly buckets: number; readonly maxPoints: number }
@@ -305,7 +305,7 @@ export type ToExtensionMessage =
   | { readonly type: 'openWholeLog' }
   /** A Clip's start or end was dragged on a graph. */
   | { readonly type: 'updateClipRange'; readonly clipId: string; readonly startTimestamp: number; readonly endTimestamp: number }
-  | { readonly type: 'exportSignalCsv'; readonly condition: string; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
+  | { readonly type: 'exportSignalCsv'; readonly condition: string; readonly selectedIds: readonly string[]; readonly columnIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
   | { readonly type: 'saveTimeSeriesImage'; readonly pngDataUrl: string; readonly svg: string }
   | { readonly type: 'saveTrajectoryImage'; readonly pngDataUrl: string; readonly svg: string }
   | { readonly type: 'exportVisualize'; readonly trajectoryCurrentTime?: number; readonly pngDataUrl?: string; readonly svg?: string }

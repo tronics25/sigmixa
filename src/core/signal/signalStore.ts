@@ -648,9 +648,9 @@ export class InMemorySignalStore {
   }
 
   /** Only bounded display pages carry metadata; stored rows and exports stay unchanged. */
-  tableDisplayPage(selectedIds: readonly string[], offset: number, limit: number, range?: TimeRange, positions?: ArrayLike<number>): SignalTablePage {
+  tableDisplayPage(selectedIds: readonly string[], offset: number, limit: number, range?: TimeRange, positions?: ArrayLike<number>, columnIds = selectedIds): SignalTablePage {
     const page = this.tablePage(selectedIds, offset, limit, range, positions);
-    const selected = new Set(selectedIds);
+    const selected = new Set(columnIds);
     // A sample's predecessor is the one before it in time, so the samples are put in time order first.
     for (const id of selected) { const index = this.seriesIndex.get(id); if (index !== undefined) this.ensureSeriesSorted(this.seriesList[index]); }
     const rows = page.rows.map((row, position) => {
