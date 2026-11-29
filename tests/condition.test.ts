@@ -111,6 +111,14 @@ test('with "within", an end pairs with the earliest start still inside it', () =
   assert.deepEqual(search('[Speed] > 100 for 1s', undefined, { speed: series([[0, 150], [0.5, 150], [1.2, 150], [2, 50]]) }).intervals, [{ start: 0, end: 2 }], 'a held start begins where it began to hold');
 });
 
+test('Visualize includes an end exactly at the within limit', () => {
+  const data = { speed: series([[0.1, 150]]), accel: series([[0.1, 0], [0.4, 1]]) };
+  assert.deepEqual(search('[Speed] > 100', '[Pedal].[Accel] == 1', data, { within: 0.3 }).intervals, [{ start: 0.1, end: 0.4 }]);
+  assert.deepEqual(search('[Speed] > 100', '[Pedal].[Accel] == 1', data, { within: 0.299999999 }).intervals, []);
+  assert.deepEqual(search('[Speed] > 100', '[Pedal].[Accel] == 1', data, { range: { start: 0, end: 0.3999999999 } }).intervals,
+    [{ start: 0.1, end: 0.3999999999 }], 'a Clip end is compared at the same resolution as a row time');
+});
+
 test('a long log is searched in steps, in time linear in its samples', () => {
   const count = 2_000_000; const times = new Float64Array(count); const values = new Float64Array(count);
   for (let index = 0; index < count; index++) { times[index] = index / 100; values[index] = (index % 1000) < 500 ? 150 : 50; }

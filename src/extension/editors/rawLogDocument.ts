@@ -662,7 +662,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    */
   private tablePositions(selectedIds: readonly string[]): Uint32Array | undefined {
     const text = this.tableCondition; if (!text) return undefined;
-    const key = JSON.stringify([text, selectedIds, this.scope, this.projectRevision, this.signalStore.generation, this.signalStore.layout]);
+    const key = JSON.stringify([text, selectedIds, this.scope, this.projectRevision, this.signalStoreEpoch, this.signalStore.generation, this.signalStore.layout, this.reference, this.timeEnd]);
     if (this.tablePositionCache?.key === key) return this.tablePositionCache.positions;
     const runner = this.conditionRunner(text)?.runner; const times = this.signalStore.tableRowTimes(selectedIds, this.scope);
     let positions = new Uint32Array(0);
@@ -1067,7 +1067,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     return { kinds: issue.kinds, counter: issue.counter, previous: issue.previous, crc: issue.crc, expectedCrc: issue.expectedCrc, crcBytes: issue.crcBytes, nibble: issue.nibble, expectedNibble: issue.expectedNibble, counterMax: issue.counterMax };
   }
 
-  private newSignalStore(): InMemorySignalStore { return new InMemorySignalStore({ frameId: (ordinal) => this.store.idAt(ordinal), frameBreaks: (definition) => this.frameBreaks(definition) }); }
+  private newSignalStore(): InMemorySignalStore { return new InMemorySignalStore({ frameId: (ordinal) => this.store.idAt(ordinal), frameBreaks: (definition) => this.frameBreaks(definition), timeReference: () => this.reference }); }
 
   /** How the Signal store and the Plugin tags name a frame: by its place in the frame store, which keeps no text per frame. */
   private frameRef(frame: CanFrame): SignalFrameRef { return this.store.ordinalOf(frame) ?? frame.id; }
@@ -1267,7 +1267,8 @@ export class RawLogDocument implements vscode.CustomDocument {
     const within = search.within !== undefined && Number.isFinite(search.within) && search.within >= 0 ? search.within : undefined;
     const margin = Number.isFinite(search.margin) && search.margin > 0 ? search.margin : 0;
     // Samples reordered or replaced while searching would be read at the wrong places: the search stops (and is asked again).
-    const store = this.signalStore; const layout = store.layout; const changed = () => this.signalStore !== store || store.layout !== layout;
+    const store = this.signalStore; const layout = store.layout; const reference = this.reference;
+    const changed = () => this.signalStore !== store || store.layout !== layout || this.reference !== reference;
     const result = await runScan(findIntervals({ start: start.runner, end: end?.runner, within, margin, range: this.scope, bounds, limit: CONDITION_SEARCH_LIMIT }), () => stopped() || changed());
     return changed() ? undefined : result;
   }

@@ -5,6 +5,8 @@ import { buildDistribution, valueExtent, type DistributionGrid } from './distrib
 import { signalCellChange, type SignalCellChange } from './tableChanges';
 import { finishScan, memoCells, SCAN_STEP, tagTextCells, TAG_SPACING, textCells, valueTextCells, WidestPicker } from '../frame/widestText';
 import type { TimeRange } from '../timeline/timeline';
+import type { TimeReference } from '../time/timeFormat';
+import { compareTimes } from '../time/timeLiteral';
 import { watchedSteps } from '../storage/steps';
 import { Column, F64Column, I32Column, mergedOrder, stableOrder, U16Column, U32Column, U8Column } from '../storage/column';
 import { dropoutLimit, estimateSendMode } from '../timing/sendingPattern';
@@ -49,6 +51,8 @@ export type SignalFrameRef = string | number;
 export interface SignalStoreOptions {
   /** The frame ID of a frame ordinal, for rows handed out. */
   readonly frameId?: (ordinal: number) => string | undefined;
+  /** The log's clock, which may become known after the store is created. */
+  readonly timeReference?: () => TimeReference | undefined;
   /**
    * Where the line of a Signal decoded from a CAN frame breaks: where its frame was not received (see `SignalBreaks`).
    * Undefined for a Signal without a frame in the log; its own receive times are read instead.
@@ -259,7 +263,7 @@ export class InMemorySignalStore {
 
   private endRow(row: number, timestamp: number): void {
     if (this.tableCacheSelection && this.rowMatches(row, this.tableCacheSelection)
-      && (!this.tableCacheRange || (timestamp >= this.tableCacheRange.start && timestamp <= this.tableCacheRange.end))) this.tableCache.push(row);
+      && (!this.tableCacheRange || this.inTableRange(timestamp, this.tableCacheRange, this.options.timeReference?.()))) this.tableCache.push(row);
     this.version++;
   }
 
@@ -536,13 +540,13 @@ export class InMemorySignalStore {
    * samples put in another order between steps (the log finished reading) change what row numbers mean: it starts again.
    */
   *tableWidthScan(selectedIds: readonly string[], range?: TimeRange): Generator<void, readonly SignalEventRow[]> {
-    return (yield* watchedSteps(() => [this.layoutVersion], () => this.tableWidthJob(selectedIds, range), 'restart')) ?? [];
+    return (yield* watchedSteps(() => [this.layoutVersion, range && this.options.timeReference?.()], () => this.tableWidthJob(selectedIds, range), 'restart')) ?? [];
   }
 
   private *tableWidthJob(selectedIds: readonly string[], range?: TimeRange): Generator<void, readonly SignalEventRow[]> {
     // Works from the Signals' own samples, not from the Table's row list, so another Table selection made between steps
     // does not disturb it: every row holding a sample of a selected Signal is a Table row, when it is in the range.
-    const ids = [...new Set(selectedIds)];
+    const ids = [...new Set(selectedIds)]; const reference = range && this.options.timeReference?.();
     const picker = new WidestPicker<number>();
     const valueCells = memoCells(tableValueText); const labelCells = memoCells((label: string) => label);
     // The earliest and the latest Table row; of rows with the same time, the first one, as the Table lists them.
@@ -564,7 +568,7 @@ export class InMemorySignalStore {
           if (steps && ++scanned >= SCAN_STEP) { scanned = 0; done.set(id, sample); yield; }
           // Read again after a step: the arrays grow while the log is read.
           const rows = target.rows!.a; const row = rows[sample]; if (row === NO_ROW) continue;
-          const time = this.rowTimes.a[row]; if (range && (time < range.start || time > range.end)) continue;
+          const time = this.rowTimes.a[row]; if (range && !this.inTableRange(time, range, reference)) continue;
           if (first < 0 || time < this.rowTimes.a[first] || (time === this.rowTimes.a[first] && row < first)) first = row;
           if (last < 0 || time > this.rowTimes.a[last] || (time === this.rowTimes.a[last] && row < last)) last = row;
           // A row shows the last sample of a Signal it holds twice; the next sample of the row may not be read yet.
@@ -909,7 +913,8 @@ export class InMemorySignalStore {
 
   private prepareTable(selectedIds: readonly string[], range?: TimeRange): void {
     const selected = [...new Set(selectedIds)].sort();
-    const key = JSON.stringify([selected, range]);
+    const reference = range && this.options.timeReference?.();
+    const key = JSON.stringify([selected, range, reference]);
     if (key === this.tableCacheKey) return;
     this.tableCacheKey = key;
     this.tableCacheRange = range ? { ...range } : undefined;
@@ -919,8 +924,12 @@ export class InMemorySignalStore {
     const mask = this.tableCacheSelection = this.selectionMask(selected);
     for (let row = 0; row < this.rowTimes.n; row++) {
       const time = this.rowTimes.a[row];
-      if (this.rowMatches(row, mask) && (!range || (time >= range.start && time <= range.end))) this.tableCache.push(row);
+      if (this.rowMatches(row, mask) && (!range || this.inTableRange(time, range, reference))) this.tableCache.push(row);
     }
+  }
+
+  private inTableRange(time: number, range: TimeRange, reference: TimeReference | undefined): boolean {
+    return compareTimes(time, range.start, reference) >= 0 && compareTimes(time, range.end, reference) <= 0;
   }
 
   private invalidateTableCache(): void {

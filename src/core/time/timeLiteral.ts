@@ -59,7 +59,19 @@ export function timestampOfTicks(ticks: number, reference: TimeReference | undef
 
 /** How two timestamps compare as times (`timeTicks`): negative, 0 (the same instant) or positive. */
 export function compareTimes(a: number, b: number, reference: TimeReference | undefined): number {
-  return Math.sign(timeTicks(a, reference) - timeTicks(b, reference));
+  if (a === b) return 0;
+  const left = timeTicks(a, reference); const right = timeTicks(b, reference);
+  return left === right && !Number.isSafeInteger(left) ? Math.sign(a - b) : Math.sign(left - right);
+}
+
+/** The first representable timestamp at or after the given ticks, for a condition's duration deadline. */
+export function timestampAtOrAfterTicks(ticks: number, reference: TimeReference | undefined): number {
+  const timestamp = timestampOfTicks(ticks, reference);
+  if (!Number.isFinite(timestamp) || timeTicks(timestamp, reference) >= ticks) return timestamp;
+  const bits = new DataView(new ArrayBuffer(8));
+  bits.setFloat64(0, timestamp);
+  bits.setBigUint64(0, bits.getBigUint64(0) + (timestamp < 0 ? -1n : 1n));
+  return bits.getFloat64(0);
 }
 
 /** Seconds from the measurement start at the log's time resolution: equal for the same instant, in order otherwise. */
@@ -101,7 +113,11 @@ function writtenTicks(text: string | number, reference: TimeReference | undefine
   if (seconds === undefined) return { error: { message: `Out of range for a time: ${written}`, japanese: `時刻として範囲外です: ${written}` } };
   if (kind === 'relative') return { ticks: Number(seconds) };
   if (!reference) return { error: { message: `${written}: this log has no measurement start time; write seconds from the start.`, japanese: `${written}: このログには計測開始の時刻がありません。開始からの秒で書いてください` } };
-  const start = clockTicks(reference.start, perSecond);
+  // A relative log stores its clock separately from the rows. Use its decimal start to avoid exposing the
+  // epoch double's rounding in those finer-grained row times (for example, an ASC start with milliseconds).
+  const start = reference.offset === reference.start
+    ? decimalTicks(numberText(reference.start), perSecond) ?? clockTicks(reference.start, perSecond)
+    : clockTicks(reference.start, perSecond);
   if (kind === 'unix') return { ticks: Number(seconds + BigInt(Math.round((reference.utcOffsetMinutes ?? 0) * 60)) * perSecond - start) };
   const dated = DATED.exec(written);
   const day = TIME_OF_DAY.exec(dated ? dated[4] : written);

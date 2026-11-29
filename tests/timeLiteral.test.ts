@@ -100,3 +100,10 @@ test('C194: a time with an extreme exponent or too many digits is read as a time
   assert.deepEqual(timeLiteralTicks('1e-10000000000', BLF), { ticks: 0 }, 'below a tick: the start');
   assert.ok('error' in timeLiteralTicks('1e300', ASC), 'past any log: an error');
 });
+
+test('a relative log keeps the decimal fraction of its measurement start', () => {
+  const start = START + 0.001;
+  const reference = { start, offset: start };
+  assert.equal(timestamp('10:00:00.001', reference), 0);
+  assert.equal(timestamp('10:00:00.101', reference), 0.1);
+});

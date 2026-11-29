@@ -1,6 +1,6 @@
 import type { CompareOperator, ConditionNode, ConditionOperand, SignalOperand } from './conditionExpression';
 import { conditionTimeValues } from './conditionTime';
-import { timeFromStart } from '../time/timeLiteral';
+import { compareTimes, timeFromStart, timeTicks, timestampAtOrAfterTicks } from '../time/timeLiteral';
 import type { TimeReference } from '../time/timeFormat';
 
 /** One Signal's samples in time order, as the condition reads them. */
@@ -29,15 +29,15 @@ class HeldValue {
   value = Number.NaN; label: string | undefined; has = false;
   /** The time the value last changed to a different value (not the first sample). */
   changedAt = Number.NaN;
-  constructor(readonly series: ConditionSeries) {}
+  constructor(readonly series: ConditionSeries, private readonly reference: TimeReference | undefined) {}
 
   nextTime(): number { return this.cursor < this.series.length ? this.series.time(this.cursor) : Infinity; }
 
   moveTo(time: number): void {
     const series = this.series;
-    if (time < this.at || (series.length - this.cursor > 64 && this.cursor < series.length && series.time(Math.min(series.length - 1, this.cursor + 64)) <= time)) { this.seek(time); return; }
+    if (compareTimes(time, this.at, this.reference) < 0 || (series.length - this.cursor > 64 && compareTimes(series.time(this.cursor + 64), time, this.reference) <= 0)) { this.seek(time); return; }
     this.at = time;
-    while (this.cursor < series.length && series.time(this.cursor) <= time) {
+    while (this.cursor < series.length && compareTimes(series.time(this.cursor), time, this.reference) <= 0) {
       const index = this.cursor++;
       if (!series.usable(index)) continue;
       const value = series.value(index);
@@ -49,7 +49,7 @@ class HeldValue {
   private seek(time: number): void {
     const series = this.series; this.at = time;
     let low = 0; let high = series.length;
-    while (low < high) { const middle = (low + high) >>> 1; if (series.time(middle) <= time) low = middle + 1; else high = middle; }
+    while (low < high) { const middle = (low + high) >>> 1; if (compareTimes(series.time(middle), time, this.reference) <= 0) low = middle + 1; else high = middle; }
     this.cursor = low; this.has = false; this.value = Number.NaN; this.label = undefined; this.changedAt = Number.NaN;
     let last = low - 1; while (last >= 0 && !series.usable(last)) last--;
     if (last < 0) return;
@@ -67,13 +67,13 @@ type Value = { readonly number?: number; readonly text?: string } | undefined;
  */
 export class ConditionRunner {
   private readonly held = new Map<string, HeldValue>();
-  private readonly holdSince = new Map<ConditionNode, number>();
+  private readonly holds = new Map<ConditionNode, { readonly since: number; readonly deadline: number }>();
   private lastTime = -Infinity;
   /** When the condition became true: the start of a `for` that holds, else the last evaluated time. */
   since = Number.NaN;
 
   /** The log's clock: `time` is seconds from its measurement start, at the log's time resolution (`timeFromStart`). */
-  private readonly timeReference: TimeReference | undefined;
+  readonly timeReference: TimeReference | undefined;
   /** The values compared with `time`, in seconds from the start, each read by how it is written (`conditionTimeValues`). */
   private readonly timeValues: ReadonlyMap<ConditionOperand, number>;
 
@@ -84,7 +84,7 @@ export class ConditionRunner {
   constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: { readonly timeReference?: TimeReference; readonly timeEnd?: number } = {}) {
     this.timeReference = options.timeReference;
     this.timeValues = conditionTimeValues(node, options.timeReference, options.timeEnd);
-    for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found)); }
+    for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found, this.timeReference)); }
   }
 
   /**
@@ -93,17 +93,17 @@ export class ConditionRunner {
    */
   nextTime(): number {
     let next = Infinity; for (const value of this.held.values()) next = Math.min(next, value.nextTime());
-    for (const [node, since] of this.holdSince) if (node.kind === 'hold') { const met = holdMet(since, node.seconds); if (met > this.lastTime) next = Math.min(next, met); }
+    for (const { deadline } of this.holds.values()) if (compareTimes(deadline, this.lastTime, this.timeReference) > 0) next = Math.min(next, deadline);
     return next;
   }
 
   evaluate(time: number, frame?: ConditionFrame): boolean {
-    if (time < this.lastTime) this.holdSince.clear();
+    if (compareTimes(time, this.lastTime, this.timeReference) < 0) this.holds.clear();
     this.lastTime = time;
     for (const value of this.held.values()) value.moveTo(time);
     this.since = time;
     const result = this.test(this.node, time, frame);
-    if (this.node.kind === 'hold' && result) this.since = this.holdSince.get(this.node) ?? time;
+    if (this.node.kind === 'hold' && result) this.since = this.holds.get(this.node)?.since ?? time;
     return result;
   }
 
@@ -113,7 +113,7 @@ export class ConditionRunner {
    * that stopped holding in between starts again.
    */
   advanceBefore(time: number): void {
-    for (let next = this.nextTime(); next < time; next = this.nextTime()) this.evaluate(next);
+    for (let next = this.nextTime(); compareTimes(next, time, this.timeReference) < 0; next = this.nextTime()) this.evaluate(next);
   }
 
   /** True when the frame carries a sample of a Signal the condition reads (its value is taken from that frame). */
@@ -124,14 +124,18 @@ export class ConditionRunner {
       case 'and': { let all = true; for (const item of node.items) if (!this.test(item, time, frame)) all = false; return all; }
       case 'or': { let any = false; for (const item of node.items) if (this.test(item, time, frame)) any = true; return any; }
       case 'not': return !this.test(node.item, time, frame);
-      case 'changes': { const held = this.heldOf(node.signal); return Boolean(held && held.changedAt === time); }
+      case 'changes': { const held = this.heldOf(node.signal); return Boolean(held && compareTimes(held.changedAt, time, this.timeReference) === 0); }
       case 'hold': {
         // Every part is evaluated each time (not short-circuited), so each `for` sees every time.
         const inner = this.test(node.item, time, frame);
-        if (!inner) { this.holdSince.delete(node); return false; }
-        let since = this.holdSince.get(node); if (since === undefined) { since = time; this.holdSince.set(node, since); }
-        const met = holdMet(since, node.seconds);
-        return time >= met - 4 * Number.EPSILON * Math.max(1, Math.abs(met));
+        if (!inner) { this.holds.delete(node); return false; }
+        let hold = this.holds.get(node);
+        if (!hold) {
+          const ticks = timeTicks(time, this.timeReference) + timeTicks(node.seconds, undefined);
+          hold = { since: time, deadline: timestampAtOrAfterTicks(ticks, this.timeReference) };
+          this.holds.set(node, hold);
+        }
+        return compareTimes(time, hold.deadline, this.timeReference) >= 0;
       }
       case 'compare': return compare(this.value(node.left, frame), node.operator, this.value(node.right, frame));
     }
@@ -164,9 +168,6 @@ export class ConditionRunner {
     }
   }
 }
-
-/** When a `for` that began holding at `since` is met; `nextTime` offers exactly this time, so the test meets it there. */
-function holdMet(since: number, seconds: number): number { return since + seconds; }
 
 function bitAnd(a: number, b: number): number {
   if (a < 0 || b < 0) return a & b;
@@ -218,24 +219,28 @@ export const CONDITION_STEP = 50_000;
 export function* findIntervals(search: IntervalSearch): Generator<void, IntervalResult> {
   const intervals: ConditionInterval[] = []; let truncated = false;
   const { start, end, within, range } = search;
+  const reference = start.timeReference;
+  const withinTicks = within === undefined ? Infinity : timeTicks(within, undefined);
   let startWas = false; let endWas = false; let open = Number.NaN; let lastTime = Number.NaN;
   const pending: number[] = []; let head = 0;
   const lower = search.range?.start ?? search.bounds?.start ?? -Infinity; const upper = search.range?.end ?? search.bounds?.end ?? Infinity;
   const push = (from: number, to: number): boolean => {
     if (intervals.length >= search.limit) { truncated = true; return false; }
-    intervals.push({ start: Math.max(lower, from - search.margin), end: Math.min(upper, to + search.margin) }); return true;
+    const first = Math.min(upper, Math.max(lower, from - search.margin));
+    const last = Math.max(first, Math.min(upper, to + search.margin));
+    intervals.push({ start: first, end: last }); return true;
   };
   let steps = 0;
   for (;;) {
     const time = Math.min(start.nextTime(), end?.nextTime() ?? Infinity);
     // Nothing after the end of the range or of the log is looked at: a `for` met only then never holds.
-    if (!Number.isFinite(time) || time > upper) break;
-    const inRange = !range || time >= range.start;
+    if (!Number.isFinite(time) || compareTimes(time, upper, reference) > 0) break;
+    const inRange = !range || compareTimes(time, range.start, reference) >= 0;
     const endNow = end ? end.evaluate(time) : false;
     const startNow = start.evaluate(time);
     if (end) {
       if (endNow && !endWas && inRange) {
-        while (head < pending.length && within !== undefined && time - pending[head] > within + 1e-12) head++;
+        while (head < pending.length && timeTicks(time, reference) - timeTicks(pending[head], reference) > withinTicks) head++;
         if (head < pending.length) { if (!push(pending[head], time)) break; pending.length = 0; head = 0; }
       }
       if (startNow && !startWas && inRange) pending.push(start.since);

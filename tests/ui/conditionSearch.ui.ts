@@ -201,3 +201,29 @@ test('Visualize finds intervals by a start and an end condition, marks them, and
     assert.deepEqual(screen.errors, []);
   } finally { host.answer = undefined; await harness.close(); }
 });
+
+test('Table and Visualize preserve the order of neighbouring rows on an absolute clock', async () => {
+  const harness = await start();
+  try {
+    const file = 'condition-clock.csv';
+    fs.writeFileSync(harness.file(file), 'Time,Speed,Brake\n1788084000,1,0\n1788084000.0000003,1,1\n1788084000.0000005,1,1\n');
+    const { page, errors } = await harness.openLog(file);
+    await page.locator('[data-view="table-view"]').first().click();
+    await page.locator('.table-selector .selector-signal', { hasText: 'Speed' }).locator('input').check();
+    await until(async () => /^3 event rows$/.test(await page.locator('.table-status').innerText()), 'all three Table rows');
+    await page.locator('.table-condition-input').fill('[Speed] > 0 for 0.0000004s');
+    await until(async () => /^1 \/ 3 event rows$/.test(await page.locator('.table-status').innerText()), 'the row after the hold deadline');
+
+    await page.locator('[data-view="visualize-view"]').first().click();
+    await page.locator('.condition-search-toggle').click();
+    await page.locator('#condition-start').fill('[Speed] > 0');
+    await page.locator('#condition-end').fill('[Brake] > 0');
+    await page.locator('.condition-within').fill('0.000000238');
+    await page.locator('.condition-run').click();
+    await until(async () => await page.locator('.condition-results tbody tr').count() === 1, 'the result on the time limit');
+    await page.locator('.condition-within').fill('0.000000237');
+    await page.locator('.condition-run').click();
+    await until(async () => /^0 results/.test(await page.locator('.condition-status').innerText()), 'no result before the time limit');
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
+});

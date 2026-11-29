@@ -32,3 +32,48 @@ test('a Table condition with "for" sees a referenced Signal change between the s
     assert.deepEqual(rows('[Speed] > 0'), [0, 3]);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('the Table waits for the full duration on a log with absolute timestamps', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-epoch-table-'));
+  const file = path.join(root, 'run.csv');
+  const start = 1_788_084_000;
+  const times = [start, start + 0.0000003, start + 0.0000005];
+  fs.writeFileSync(file, ['Time,Speed,Brake', ...times.map((timestamp, index) => `${timestamp},1,${index === 0 ? 0 : 1}`), ''].join('\n'));
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const speed = doc.conditionNames().find((name) => name.name === 'Speed')!;
+    const rows = () => doc.signalTablePage([speed.id], 0, 100).rows.map((row) => row.timestamp);
+    assert.deepEqual(rows(), times);
+    doc.setTableCondition('[Speed] > 0 for 0.0000004s');
+    assert.deepEqual(rows(), [times[2]]);
+    assert.deepEqual((await doc.findConditionIntervals({ start: '[Speed] > 0', end: '[Speed] > 0 for 0.0000004s', margin: 0 }, () => false))?.intervals,
+      [{ start, end: times[2] }], 'a scheduled end falls on the first representable time at or after the deadline');
+    const intervals = async (within: number) => (await doc.findConditionIntervals({ start: '[Speed] > 0', end: '[Brake] > 0', within, margin: 0 }, () => false))?.intervals;
+    assert.deepEqual(await intervals(0.000000238), [{ start, end: times[1] }]);
+    assert.deepEqual(await intervals(0.000000237), []);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('an open Clip includes the same boundary rows in the Table and the RAW Log', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-clip-table-'));
+  const file = path.join(root, 'run.asc');
+  fs.writeFileSync(file, [
+    'base hex timestamps absolute',
+    '0.1 1 100 Rx d 1 01',
+    '0.2 1 100 Rx d 1 02',
+    '0.3 1 100 Rx d 1 03',
+    '',
+  ].join('\n'));
+  const project = { ...emptyProject(), frames: [
+    { id: 'engine', name: 'Engine', canId: 0x100, extended: false, frameLength: 1, origin: { type: 'manual' }, signals: [signal('speed', 'Speed')] },
+  ] } as never;
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry(), { start: 0.1000000001, end: 0.2999999999 });
+  try {
+    await doc.whenReady();
+    assert.deepEqual(doc.query({ offset: 0, limit: 100 }, project, 1).rows.map((row) => row.time), [0.1, 0.2, 0.3]);
+    assert.deepEqual(doc.signalTablePage(['speed'], 0, 100).rows.map((row) => row.timestamp), [0.1, 0.2, 0.3]);
+    const samples = await doc.signalTableWidthRows(['speed']);
+    assert.ok(samples.some((row) => row.timestamp === 0.1) && samples.some((row) => row.timestamp === 0.3));
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
