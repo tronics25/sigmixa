@@ -21,9 +21,12 @@ test('the find bar searches the RAW Log and the Table inside their filters, movi
     assert.equal(await bar.isVisible(), true);
     assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('find-input')), true, 'the box has the focus');
     assert.equal(await page.locator('#raw-find-form').isVisible(), true, 'the form opens under the box');
-    // Hangs from the grid's top edge, left of the scroll bar.
+    // Where VS Code puts its find widget: 4 px below the grid's top edge, 2 × 14 px (the scroll bar) from its right edge.
+    await harness.settle(300);
     const [barBox, gridBox] = await Promise.all([bar.boundingBox(), page.locator('#grid').boundingBox()]);
-    assert.ok(barBox && gridBox && Math.abs(barBox.y - gridBox.y) < 1 && Math.abs(gridBox.x + gridBox.width - 14 - (barBox.x + barBox.width)) < 1, JSON.stringify([barBox, gridBox]));
+    assert.ok(barBox && gridBox && Math.abs(barBox.y - gridBox.y - 4) < 1 && Math.abs(gridBox.x + gridBox.width - 28 - (barBox.x + barBox.width)) < 1 && barBox.height === 34, JSON.stringify([barBox, gridBox]));
+    const formBox = await page.locator('#raw-find-form').boundingBox(); const boxBox = await bar.locator('.search-box').boundingBox();
+    assert.ok(formBox && boxBox && Math.abs(formBox.y - (boxBox.y + boxBox.height)) < 1, 'the form opens right under the box');
     await page.keyboard.type(`${SPEED} > 50`);
     const count = bar.locator('.find-count');
     await until(async () => /^1 \/ \d/.test(await count.innerText()), 'the first match');

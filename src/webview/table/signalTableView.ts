@@ -85,6 +85,7 @@ export class SignalTableView {
     // The find bar: the same condition box and form as the filter's, searching in the rows it shows.
     this.findBar = new FindBar(host.querySelector('.table-find-host')!, {
       placeholder: t('Condition', '条件'), changed: () => this.scheduleFind(), go: (direction) => this.goFind(direction), closed: () => this.closeFind(), visible: () => this.visible,
+      form: { element: (): HTMLElement => this.findForm.element, reposition: () => this.findForm.reposition() },
     });
     this.findInput = new ConditionInput(this.findBar.input, () => this.conditionNames ?? [], () => { /* the bar's own listener searches again */ }, { frameFields: 'direction', signalPresence: true });
     this.findForm = new ConditionForm(this.findInput, () => this.conditionNames ?? [], () => this.scheduleFind());

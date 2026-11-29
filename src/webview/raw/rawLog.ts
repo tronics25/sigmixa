@@ -813,13 +813,14 @@ onTimeDisplayChange(() => {
 });
 
 // The find bar: searches inside the filter without hiding rows; each match is gone to (selected) and marked.
-const findBar = new FindBar(document.getElementById('raw-find-host')!, {
+const findBar: FindBar = new FindBar(document.getElementById('raw-find-host')!, {
   placeholder: t('Condition or keyword', '条件・キーワード'),
   changed: () => scheduleFind(),
   go: (direction) => goFind(direction),
   closed: () => closeFind(),
   regex: { active: () => findControls.regex, disabled: () => findControls.regexDisabled, toggle: () => findControls.toggleRegex() },
   visible: () => !(document.getElementById('raw-view') as HTMLElement).hidden,
+  form: { element: (): HTMLElement => findForm.element, reposition: () => findForm.reposition() },
 });
 const findInput = new ConditionInput(findBar.input, () => conditionNames ?? [], () => { /* the bar's own listener searches again */ }, RAW_INPUT_OPTIONS);
 const findForm = new ConditionForm(findInput, () => conditionNames ?? [], () => scheduleFind(), { owner: findControls.owner }); findForm.element.id = 'raw-find-form'; findControls.bind(findForm);

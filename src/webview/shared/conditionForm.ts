@@ -191,6 +191,8 @@ export class ConditionForm {
 
   open(): void { if (!this.element.hidden) return; this.read(); this.element.hidden = false; if (!this.options.inline) this.place(); }
   close(): void { this.element.hidden = true; this.draftHold = undefined; }
+  /** Its box moved (a find bar slid into place): the form goes under it again. */
+  reposition(): void { if (!this.element.hidden && !this.options.inline) this.place(); }
 
   /** The Signals changed: the form's choices again. */
   refresh(): void { this.render(); }
