@@ -167,6 +167,38 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
   } finally { await harness.close(); }
 });
 
+test('the RAW form can be clicked while condition suggestions are open', async () => {
+  const harness = await start();
+  try {
+    const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
+    const search = page.locator('#search');
+    await search.fill('dir == Rx');
+    // Reopen completions by clicking the Rx token as in the main search box.
+    const rx = page.locator('#search-box .condition-mirror-text span').filter({ hasText: /^Rx$/ });
+    const rect = await rx.boundingBox();
+    assert.ok(rect);
+    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    const suggestions = page.locator('.condition-choices');
+    await until(() => suggestions.isVisible(), 'suggestions beside the editable form');
+    const controls = page.locator('#raw-condition-form .condition-form-grid');
+    const formRect = await controls.boundingBox(); const listRect = await suggestions.boundingBox();
+    assert.ok(formRect && listRect && listRect.y >= formRect.y + formRect.height, 'suggestions do not cover the controls');
+    const keyword = controls.locator('#keyword');
+    await keyword.click();
+    assert.equal(await suggestions.count(), 0);
+    assert.equal(await keyword.evaluate((input) => document.activeElement === input), true);
+    assert.equal(await page.locator('#raw-condition-form').isVisible(), true);
+    await page.keyboard.type('Powertrain');
+    assert.equal(await search.inputValue(), 'dir == Rx and "Powertrain"');
+
+    await search.fill('dir == ');
+    await until(() => suggestions.isVisible(), 'direction value suggestions');
+    await suggestions.getByRole('option', { name: /Rx/ }).click();
+    assert.equal((await search.inputValue()).trim(), 'dir == Rx', 'suggestions remain selectable');
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
+});
+
 test('clicking the duration field keeps the RAW form open during Signal updates', async () => {
   const harness = await start();
   try {

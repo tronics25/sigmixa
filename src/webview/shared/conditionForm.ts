@@ -121,7 +121,9 @@ function groupedSignalRows(text: string): { readonly rows: Row[]; readonly hold?
 }
 
 /** Styles of the form under a condition box; added once per page. */
-export const CONDITION_FORM_STYLES = `.condition-form{position:fixed;z-index:35;box-sizing:border-box;padding:var(--sm-space-md) var(--sm-space-lg);border:1px solid var(--vscode-editorSuggestWidget-border,var(--vscode-panel-border));border-top:0;border-radius:0 0 var(--sm-radius-menu) var(--sm-radius-menu);background:var(--vscode-editorSuggestWidget-background,var(--vscode-editor-background,Canvas));box-shadow:0 6px 14px #0006;font-size:var(--sm-font-small)}
+export const CONDITION_FORM_STYLES = `.condition-form{position:fixed;display:flex;flex-direction:column;z-index:35;box-sizing:border-box;padding:var(--sm-space-md) var(--sm-space-lg);border:1px solid var(--vscode-editorSuggestWidget-border,var(--vscode-panel-border));border-top:0;border-radius:0 0 var(--sm-radius-menu) var(--sm-radius-menu);background:var(--vscode-editorSuggestWidget-background,var(--vscode-editor-background,Canvas));box-shadow:0 6px 14px #0006;font-size:var(--sm-font-small)}
+.condition-form[hidden]{display:none}.condition-form:not(.inline) .condition-form-grid{overflow:auto;min-height:0}
+.condition-choices.in-condition-form{position:relative;flex:none;max-height:min(260px,35vh,var(--condition-choice-space,260px));min-width:0;max-width:none;margin-top:var(--sm-space-md);box-shadow:none}
 .condition-form-grid{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--sm-space-sm) var(--sm-space-lg);align-items:center}.condition-form-grid .condition-form-label{color:var(--vscode-descriptionForeground);white-space:nowrap}
 .condition-form-rows{display:contents}.condition-form-line{display:flex;flex-wrap:wrap;gap:var(--sm-space-sm);align-items:center;min-width:0}.condition-form-line select,.condition-form-line input{height:var(--sm-control-height,26px);font-size:var(--sm-font-small)}
 .condition-form-line .condition-form-signal{min-width:0;max-width:260px}.condition-form-line .condition-form-value{width:90px}.condition-form-line .condition-form-seconds{width:70px}
@@ -170,6 +172,7 @@ export class ConditionForm {
     element.append(this.notice, grid); this.element = element;
     // Inline (a side panel): in the flow under the box, so it covers none of the panel's other controls.
     if (options.inline) { element.classList.add('inline'); const anchor = box.input.closest<HTMLElement>('.search-box') ?? box.input; anchor.after(element); } else document.body.appendChild(element);
+    box.setChoiceHost(element, () => this.open());
     const input = box.input;
     input.addEventListener('focus', () => this.open());
     input.addEventListener('pointerdown', () => { if (document.activeElement === input) this.open(); });
@@ -179,7 +182,18 @@ export class ConditionForm {
       target.addEventListener('focusout', () => window.setTimeout(() => { const active = document.activeElement; if (active !== input && !element.contains(active)) this.close(); }));
     }
     // A press on the form's own background keeps the focus where it is (the form stays open).
-    element.addEventListener('pointerdown', (event) => { if (!(event.target as HTMLElement).closest('input,select,button,textarea')) event.preventDefault(); });
+    element.addEventListener('pointerdown', (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('.condition-choices')) return;
+      const scrollbar = target === grid && event.clientX >= grid.getBoundingClientRect().left + grid.clientWidth;
+      if (!scrollbar && !target.closest('input,select,button,textarea')) {
+        this.box.close(); event.preventDefault();
+      }
+    });
+    // Let the click land before removing the list, which can resize a scrolled form.
+    element.addEventListener('click', (event) => {
+      if ((event.target as HTMLElement).closest('input,select,button,textarea')) this.box.close();
+    });
     window.addEventListener('resize', () => { if (!element.hidden && !options.inline) this.place(); });
     this.read();
   }
@@ -187,7 +201,7 @@ export class ConditionForm {
   get isOpen(): boolean { return !this.element.hidden; }
 
   open(): void { if (!this.element.hidden) return; this.read(); this.element.hidden = false; if (!this.options.inline) this.place(); }
-  close(): void { this.element.hidden = true; this.draftHold = undefined; }
+  close(): void { this.box.close(); this.element.hidden = true; this.draftHold = undefined; }
 
   /** The Signals changed: the form's choices again. */
   refresh(): void { this.render(); }
@@ -251,7 +265,15 @@ export class ConditionForm {
   private place(): void {
     const anchor = this.box.input.closest<HTMLElement>('.search-box') ?? this.box.input; const rect = anchor.getBoundingClientRect();
     const width = Math.min(Math.max(rect.width, 360), 760, window.innerWidth - 8);
-    this.element.style.width = `${width}px`; this.element.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - width - 4))}px`; this.element.style.top = `${rect.bottom}px`;
+    const below = window.innerHeight - rect.bottom - 4; const above = rect.top - 4;
+    const opensAbove = below < 220 && above > below;
+    const style = this.element.style;
+    style.width = `${width}px`; style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - width - 4))}px`;
+    style.top = opensAbove ? 'auto' : `${rect.bottom}px`;
+    style.bottom = opensAbove ? `${window.innerHeight - rect.top}px` : 'auto';
+    const available = Math.max(0, opensAbove ? above : below);
+    style.maxHeight = `${available}px`;
+    style.setProperty('--condition-choice-space', `${available / 2}px`);
   }
 
   private render(): void {

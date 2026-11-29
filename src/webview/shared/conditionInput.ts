@@ -45,6 +45,7 @@ export class ConditionInput {
   /** The coloured text inside the mirror, moved by as much as the input has scrolled. */
   private readonly text: HTMLElement;
   private list?: HTMLElement;
+  private choiceHost?: { readonly element: HTMLElement; readonly open: () => void };
   private choices?: ConditionChoices; private active = 0;
   private enabled = true;
   problem: (ConditionError & { readonly text: string }) | undefined;
@@ -63,14 +64,20 @@ export class ConditionInput {
     // A long condition scrolls inside the input; the mirror (overflow hidden) cannot scroll as far, so its text moves.
     for (const type of ['scroll', 'keyup', 'select', 'pointerup', 'focus']) input.addEventListener(type, () => this.follow());
     // After the click has placed the caret; not when typing has already begun (its own choices are shown then).
-    input.addEventListener('click', () => { const clicked = input.value; if (this.enabled) window.setTimeout(() => { if (input.value === clicked) this.offer(true); }); });
+    input.addEventListener('click', () => { const clicked = input.value; if (this.enabled) window.setTimeout(() => { if (document.activeElement === input && input.value === clicked) this.offer(true); }); });
     input.addEventListener('keydown', (event) => this.key(event));
-    input.addEventListener('blur', () => window.setTimeout(() => { if (document.activeElement !== input) this.close(); }, 120));
+    input.addEventListener('blur', () => window.setTimeout(() => {
+      const active = document.activeElement;
+      if (active !== input && !this.list?.contains(active)) this.close();
+    }, 120));
     this.refresh();
   }
 
   /** Off: a plain text box (the RAW Log's keyword search uses the same input). */
   setEnabled(enabled: boolean): void { this.enabled = enabled; this.field.classList.toggle('coloured', enabled); if (!enabled) this.close(); this.refresh(); }
+
+  /** Keep suggestions in a separate row of the same panel as the form controls. */
+  setChoiceHost(element: HTMLElement, open: () => void): void { this.choiceHost = { element, open }; }
 
   get value(): string { return this.input.value; }
   set value(text: string) { this.input.value = text; this.refresh(); }
@@ -119,8 +126,9 @@ export class ConditionInput {
   }
 
   private render(): void {
+    this.choiceHost?.open();
     const choices = this.choices!; const list = this.list ?? document.createElement('div');
-    list.className = 'condition-choices'; list.setAttribute('role', 'listbox'); list.id ||= `condition-choices-${Math.random().toString(36).slice(2)}`;
+    list.className = this.choiceHost ? 'condition-choices in-condition-form' : 'condition-choices'; list.setAttribute('role', 'listbox'); list.id ||= `condition-choices-${Math.random().toString(36).slice(2)}`;
     list.replaceChildren(...choices.items.map((item, index) => {
       const row = document.createElement('div'); row.className = `condition-choice${index === this.active ? ' active' : ''}`; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(index === this.active));
       const label = document.createElement('span'); label.textContent = item.label; row.appendChild(label);
@@ -128,11 +136,18 @@ export class ConditionInput {
       row.addEventListener('pointerdown', (event) => { event.preventDefault(); this.choose(index); });
       return row;
     }));
-    if (!this.list) { document.body.appendChild(list); this.list = list; }
-    const rect = this.input.getBoundingClientRect();
-    list.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - 230))}px`; list.style.top = `${rect.bottom + 2}px`;
+    if (!this.list) { (this.choiceHost?.element ?? document.body).appendChild(list); this.list = list; }
+    if (!this.choiceHost) {
+      const rect = this.input.getBoundingClientRect();
+      list.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - 230))}px`; list.style.top = `${rect.bottom + 2}px`;
+    }
     this.input.setAttribute('aria-expanded', 'true'); this.input.setAttribute('aria-controls', list.id);
-    list.children[this.active]?.scrollIntoView({ block: 'nearest' });
+    // Move only the list's scroll position. Scrolling the side panel would move the search box away from the user.
+    const row = list.children[this.active] as HTMLElement | undefined;
+    if (row && row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+    if (row && row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+    }
   }
 
   private choose(index: number): void {
@@ -155,7 +170,7 @@ export class ConditionInput {
     else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.close(); }
   }
 
-  close(): void { this.list?.remove(); this.list = undefined; this.choices = undefined; this.input.setAttribute('aria-expanded', 'false'); }
+  close(): void { this.list?.remove(); this.list = undefined; this.choices = undefined; this.input.setAttribute('aria-expanded', 'false'); this.input.removeAttribute('aria-controls'); }
 
   /** The label a screen shows for a condition (chips, errors). */
   static label(text: string): string { return `${t('Condition', '条件')}: ${text}`; }
