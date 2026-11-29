@@ -112,6 +112,26 @@ test('the sample ASC log: bus events are listed, placed among the frames, filter
   } finally { document.dispose(); }
 });
 
+test('the sample ASC log: a condition or the E2E errors filter lists no bus event it cannot apply to', async () => {
+  const { document, project } = await open(sample('bus-errors.asc'));
+  try {
+    const query = (filter: object) => document.query({ offset: 0, limit: 2000, filter }, project, 1);
+    // Frame fields, Signals and E2E errors are of frames only: no event is listed with them.
+    const none = query({ condition: 'id == 0x7FF' });
+    assert.deepEqual([none.total, none.events], [0, 0], 'no frame has 0x7FF, and no event is left over');
+    const frames = query({ condition: 'id == 0x300' });
+    assert.equal(frames.events, 0); assert.ok(frames.total > 0 && frames.rows.every((row) => !row.busEvent));
+    assert.equal(query({ condition: 'data[0] >= 0' }).events, 0);
+    const e2e = query({ e2eFailures: true });
+    assert.deepEqual([e2e.total, e2e.events], [0, 0], 'no frame failed an E2E check (none is set up), and no event is listed');
+    // Time and channel apply to events too.
+    const late = query({ condition: 'time >= 5 or ch == 9' });
+    assert.ok(late.events > 0 && late.rows.filter((row) => row.busEvent).every((row) => row.time >= 5), 'the events from 5 s');
+    assert.equal(query({ condition: 'time >= 5 or ch == 9' }).events, query({ timeStart: 5 }).events);
+    assert.equal(query({ condition: 'ch == 9 or time > 1000' }).events, 0);
+  } finally { document.dispose(); }
+});
+
 test('the sample BLF log: error frames with their CAN ID and error, error states from the driver counters, an overload frame', async () => {
   const { document } = await open(sample('bus-errors.blf'));
   try {
