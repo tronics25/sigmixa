@@ -1,4 +1,4 @@
-// Condition search as a user does it: the RAW Log's ƒx filter, the Table's condition box, and Visualize's condition
+// Condition search as a user does it: the RAW Log's condition box and the form under it, the Table's condition box, and Visualize's condition
 // search from the conditions to Clips.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,8 +32,6 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
     const screen = await harness.openLog('basic/sigmixa-basic.asc'); const page = screen.page;
     await page.locator('[data-view="raw-view"]').first().click(); await harness.settle(400);
     const all = await page.locator('#result-status').innerText();
-    await page.locator('#search-condition').click();
-    assert.equal(await page.locator('#search-condition').getAttribute('aria-pressed'), 'true');
     // A name typed with its spaces and no brackets: Tab puts the whole name in, alone as no other frame has it, and
     // the comparisons are offered next; the condition filters as soon as it is whole.
     await page.locator('#search').click(); await page.keyboard.type('Vehicle Sp');
@@ -42,7 +40,7 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
     await page.keyboard.press('Tab');
     assert.equal(await page.locator('#search').inputValue(), `${SPEED} `);
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'search', 'Tab stays in the box');
-    assert.ok((await page.locator('.condition-choice').allInnerTexts()).some((text) => text.startsWith('>')), 'comparisons offered after a Signal');
+    await until(async () => (await page.locator('.condition-choice').allInnerTexts()).some((text) => text.startsWith('>')), 'comparisons offered after a Signal');
     await page.keyboard.press('Tab'); await page.keyboard.type('50'); await harness.settle(800);
     assert.equal(await page.locator('#search').inputValue(), `${SPEED} > 50`);
     assert.match(await page.locator('#active-filters').innerText(), /Condition: \[Vehicle Speed\] > 50/);
@@ -64,7 +62,7 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
     // The coloured text lies on the input's own text, so the caret falls between the letters seen.
     for (const gap of await misalignment(page, '#search')) assert.ok(gap < 1, `coloured text off by ${gap}px`);
     // Also when a long condition scrolls inside the box, to its end.
-    const long = `${SPEED} > 50 and ${SPEED} < 120 and ${SPEED} != 77 and ${SPEED} != 78 and ${SPEED} != 79`;
+    const long = `${SPEED} > 50 and ${SPEED} < 120 and ${SPEED} != 77 and ${SPEED} != 78 and ${SPEED} != 79 and ${SPEED} != 80 and ${SPEED} != 81 and ${SPEED} != 82`;
     await page.locator('#search').fill(long); await page.keyboard.press('End'); await harness.settle(300);
     assert.ok(await page.locator('#search').evaluate((input) => input.scrollLeft > 0), 'the long condition scrolls');
     for (const gap of await misalignment(page, '#search')) assert.ok(gap < 1, `scrolled coloured text off by ${gap}px`);
@@ -72,9 +70,55 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
     await page.locator('#search').fill('[Body].[Door] == 1'); await harness.settle(600);
     assert.equal(await page.locator('#filter-error').innerText(), '[Body].[Door]: not in this log');
     assert.equal(await page.locator('#search').getAttribute('aria-invalid'), 'true');
-    // Back to keywords: the same box searches text again.
-    await page.locator('#search').fill(''); await page.locator('#search-condition').click(); await harness.settle(400);
-    assert.equal(await page.locator('#search-regex').isDisabled(), false);
+    // Words with no comparison are a keyword, in the same box.
+    await page.locator('#search').fill('Powertrain'); await harness.settle(800);
+    assert.match(await page.locator('#active-filters').innerText(), /Keyword: Powertrain/); assert.equal(await page.locator('#filter-error').isHidden(), true);
+    assert.deepEqual(screen.errors, []);
+  } finally { await harness.close(); }
+});
+
+test('the form under the RAW Log\'s box writes the condition, and the condition fills the form', async () => {
+  const harness = await start();
+  try {
+    const screen = await harness.openLog('basic/sigmixa-basic.asc'); const page = screen.page;
+    await page.locator('[data-view="raw-view"]').first().click(); await harness.settle(400);
+    const search = page.locator('#search'); const form = page.locator('#raw-condition-form');
+    assert.equal(await page.locator('#direction').count() + await page.locator('#channel').count(), 2);
+    assert.equal(await page.locator('#raw-view > .toolbar #channel, #raw-view > .toolbar #time-start').count(), 0, 'the toolbar has one box; the form holds the rest');
+    // Focus opens the form under the box.
+    await search.click(); assert.equal(await form.isVisible(), true);
+    await page.locator('#direction-chips [data-direction="Rx"]').click();
+    await page.locator('#channel').selectOption({ index: 1 });
+    await page.locator('#time-start').fill('10'); await page.locator('#time-end').fill('40');
+    await form.locator('.condition-form-add').selectOption({ label: 'Vehicle Speed' });
+    assert.equal(await form.locator('.condition-form-value').evaluate((input) => input === document.activeElement), true, 'the new row\'s value is typed next');
+    await page.keyboard.type('50'); await page.locator('#keyword').fill('Powertrain'); await harness.settle(900);
+    assert.equal(await search.inputValue(), 'dir == Rx and ch == 1 and time >= 10 and time <= 40 and [Vehicle Speed] > 50 and "Powertrain"');
+    assert.equal(await form.isVisible(), true, 'the form stays open while it is used');
+    const chips = await page.locator('#active-filters').innerText();
+    for (const chip of ['Condition: [Vehicle Speed] > 50', 'Keyword: Powertrain', 'Rx only', 'CH 1']) assert.ok(chips.includes(chip), chips);
+    assert.ok(await page.locator('#grid .row').count() > 0, 'rows match');
+    // Typing fills the form again.
+    await search.fill('dir == Tx and [Vehicle Speed] changes'); await harness.settle(600);
+    assert.equal(await page.locator('#direction-chips [data-direction="Tx"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#channel').inputValue(), ''); assert.equal(await page.locator('#keyword').inputValue(), '');
+    assert.equal(await form.locator('.condition-form-operator').inputValue(), 'changes');
+    // A row removed from the form leaves the condition.
+    await form.locator('.condition-form-remove').click(); await harness.settle(400);
+    assert.equal(await search.inputValue(), 'dir == Tx');
+    // With "or" the box holds the whole condition; the form says so and waits.
+    await search.fill('[Vehicle Speed] > 50 or dir == Rx'); await harness.settle(600);
+    assert.equal(await form.locator('.condition-form-notice').isVisible(), true); assert.equal(await page.locator('#channel').isDisabled(), true);
+    assert.match(await page.locator('#active-filters').innerText(), /Condition: \[Vehicle Speed\] > 50 or dir == Rx/);
+    // A field's values are offered after its comparison.
+    await search.fill(''); await page.keyboard.type('dir == '); await until(async () => await page.locator('.condition-choice').count() > 0, 'direction choices');
+    assert.deepEqual((await page.locator('.condition-choice span').allInnerTexts()).slice(0, 2), ['Tx', 'Rx']);
+    // Esc closes the form; a regular expression is written between slashes.
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); assert.equal(await form.isHidden(), true);
+    await search.fill('/Power.*Status/'); await harness.settle(600);
+    assert.match(await page.locator('#active-filters').innerText(), /\/Power\.\*Status\//);
+    await search.fill('/Power(/'); await harness.settle(600);
+    assert.equal(await page.locator('#filter-error').innerText(), 'Invalid Regular Expression');
     assert.deepEqual(screen.errors, []);
   } finally { await harness.close(); }
 });
@@ -106,6 +150,12 @@ test('Visualize finds intervals by a start and an end condition, marks them, and
     assert.equal(await page.locator('.condition-run').isDisabled(), true, 'nothing to search yet');
     await page.locator('#condition-start').fill(`${SPEED} > 10`); await page.locator('#condition-end').fill(`${SPEED} > 40`); await page.locator('.condition-within').fill('60');
     await harness.settle(300); for (const gap of await misalignment(page, '#condition-start')) assert.ok(gap < 1, `coloured text off by ${gap}px`);
+    // The start box's form: its Signal row, and how long it lasts written as "for".
+    await page.locator('#condition-start').focus(); const startForm = page.locator('.condition-form:visible');
+    assert.equal(await startForm.locator('.condition-form-value').inputValue(), '10');
+    assert.equal(await startForm.locator('.condition-form-label').filter({ hasText: /Lasting/ }).count(), 1);
+    await startForm.locator('.condition-form-seconds').fill('2'); assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10 for 2s`);
+    await startForm.locator('.condition-form-seconds').fill(''); assert.equal(await page.locator('#condition-start').inputValue(), `${SPEED} > 10`);
     await page.locator('.condition-run').click();
     await until(async () => await page.locator('.condition-results tbody tr').count() > 0, 'results');
     assert.match(await page.locator('.condition-status').innerText(), /^\d+ results \(/);

@@ -135,3 +135,31 @@ test('the condition box offers Signals while a name is typed, comparisons after 
   const word = conditionChoices('[Gear] > 1 and Vehicle ', 23, spaced)!;
   assert.equal(word.kind, 'signal'); assert.ok(word.items.some((item) => item.insert === '[Vehicle Speed]')); assert.equal(word.from, 15);
 });
+
+test('the condition box splits into the parts the form shows: its top-level "and", a final "for", and Signal comparisons', async () => {
+  const { splitConditionParts, splitConditionHold, parseSignalPart } = await import('../src/webview/shared/conditionForm');
+  const split = splitConditionParts('dir == Tx and [A and B].[Speed] > 1 && "x and y" and /a and b/ and ([Gear] == 1 or [Gear] == 2)');
+  assert.equal(split.or, false);
+  assert.deepEqual(split.parts.map((part) => part.text), ['dir == Tx', '[A and B].[Speed] > 1', '"x and y"', '/a and b/', '([Gear] == 1 or [Gear] == 2)'], 'nothing splits inside brackets, quotes, slashes or parentheses');
+  const text = 'ch == 1 and  [Speed] > 3'; const second = splitConditionParts(text).parts[1];
+  assert.equal(text.slice(second.start, second.end), '[Speed] > 3', 'where each part is in the text');
+  assert.equal(splitConditionParts('[Speed] > 1 or dir == Rx').or, true, 'an "or" at the top level');
+  assert.deepEqual(splitConditionHold('[Speed] > 100 and [Gear] == 3 for 2.5s'), { body: '[Speed] > 100 and [Gear] == 3', hold: { value: '2.5', unit: 's' } });
+  assert.deepEqual(splitConditionHold('[Speed] > 1 for 500ms').hold, { value: '500', unit: 'ms' });
+  assert.equal(splitConditionHold('[Speed] > 1 or [Gear] == 1 for 3s').hold, undefined, 'a "for" after an "or" is not the whole condition\'s');
+  assert.deepEqual(parseSignalPart('[Powertrain].[Vehicle Speed] >= 50.5'), { signal: '[Powertrain].[Vehicle Speed]', operator: '>=', value: '50.5' });
+  assert.deepEqual(parseSignalPart('[Gear] == "D"'), { signal: '[Gear]', operator: '==', value: '"D"' });
+  assert.deepEqual(parseSignalPart('[Gear] changes'), { signal: '[Gear]', operator: 'changes', value: '' });
+  assert.equal(parseSignalPart('not [Gear] == 1'), undefined); assert.equal(parseSignalPart('[Gear] == 1 for 3s'), undefined); assert.equal(parseSignalPart('id == 1'), undefined);
+});
+
+test('the RAW Log\'s box offers its frame fields with the Signals, and a field\'s values after its comparison', async () => {
+  const { conditionChoices } = await import('../src/webview/shared/conditionCompletion');
+  const extras = { fields: [{ label: 'dir', insert: 'dir' }, { label: 'ch', insert: 'ch' }], values: (field: string) => field === 'dir' ? [{ label: 'Tx', insert: 'Tx' }, { label: 'Rx', insert: 'Rx' }] : [] };
+  assert.deepEqual(conditionChoices('', 0, names, false, extras)!.items.slice(0, 3).map((item) => item.insert), ['dir', 'ch', '[Speed]']);
+  assert.deepEqual(conditionChoices('d', 1, names, false, extras)!.items.map((item) => item.insert)[0], 'dir', 'fields that fit what is typed');
+  const values = conditionChoices('dir == ', 7, names, false, extras)!;
+  assert.equal(values.kind, 'value'); assert.deepEqual(values.items.map((item) => item.insert), ['Tx', 'Rx']);
+  assert.equal(conditionChoices('[Speed] > ', 10, names, false, extras), undefined, 'a Signal\'s value is typed');
+  assert.equal(conditionChoices('dir == Tx ', 10, names, false, extras)?.kind, 'joiner', 'after a field\'s value: and, or');
+});

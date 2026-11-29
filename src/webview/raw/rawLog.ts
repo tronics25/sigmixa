@@ -3,7 +3,8 @@ import { FRAME_TIMING_STYLES } from '../timing/frameTimingStyle';
 import { SIGNAL_LEGEND_STYLES } from '../shared/signalLegend';
 import { CHART_LANES_STYLES } from '../shared/chartLanes';
 import { COMPONENT_STYLES, DESIGN_TOKENS } from '../shared/designTokens';
-import { CONDITION_INPUT_STYLES, ConditionInput } from '../shared/conditionInput';
+import { CONDITION_INPUT_STYLES, ConditionInput, conditionProblem } from '../shared/conditionInput';
+import { CONDITION_FORM_STYLES, ConditionForm, splitConditionParts, type ConditionFormOwner } from '../shared/conditionForm';
 import { CONDITION_SEARCH_STYLES } from './conditionSearchPanel';
 import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import { attachNumberStepper } from '../shared/numberStepper';
@@ -55,7 +56,7 @@ const columns: readonly SizingColumn<RawRowDto>[] = [
   { id: 'content', label: FRAME_TABLE_LABELS.content, minWidth: 180, maxWidth: 6000, flex: 5, value: contentSizingValue },
 ];
 
-interface SavedState { readonly regexEnabled?: boolean; readonly conditionEnabled?: boolean; readonly contentMode?: ContentMode; }
+interface SavedState { readonly contentMode?: ContentMode; }
 const saved = (vscode.getState() ?? {}) as SavedState;
 let contentMode: ContentMode = saved.contentMode === 'raw' ? 'raw' : 'decoded';
 let widths: Record<string, number> = { time: 112, direction: 68, canId: 96, name: 130, channel: 52, dlc: 54, length: 74, content: 360 };
@@ -86,8 +87,8 @@ let shownScope: 'file' | 'group' | undefined;
 let saveTimer: number | undefined;
 let drawFrame: number | undefined;
 let filterValid = true;
-let regexEnabled = saved.regexEnabled === true;
-let conditionEnabled = saved.conditionEnabled === true;
+/** The keyword is a regular expression (written `/…/` in the condition box). */
+let regexEnabled = false;
 /** The names a condition may use; undefined until the log's Signals are known. */
 let conditionNames: readonly ConditionSignalName[] | undefined;
 /** Column widths are not saved: every column is fitted to the content each time the log opens. */
@@ -183,15 +184,17 @@ ${FRAME_TIMING_STYLES}
 
 .range-edge{display:inline-flex;align-items:center;gap:var(--sm-space-2xs);white-space:nowrap}.range-controls{border-left:0;background:transparent;gap:var(--sm-space-sm)}.visualize-card-actions .range-controls{padding:0}.visualize-card-actions .range-controls>strong,.visualize-card-actions .range-controls>.clip-range{display:none}.range-actions,.range-edge>.segmented{gap:var(--sm-space-2xs)}.visualize-card{position:relative}.visualize-card-nodata{display:none;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}.visualize-card.view-no-data .visualize-card-nodata{display:inline}.visualize-card.view-no-data .visualize-card-body,.visualize-card.view-no-data .view-resizer{display:none}.visualize-card.view-no-data{height:auto!important;min-height:0}.visualize-card.view-no-data .visualize-card-header{border-bottom:0}.visualize-card.view-no-data .visualize-card-header input{flex:0 0 auto;width:var(--title-width,120px);max-width:60%}.visualize-card .visualize-card-actions{visibility:hidden}.visualize-card:hover .visualize-card-actions,.visualize-card-actions:has(:focus-visible){visibility:visible}/* Like a notebook cell's toolbar: the actions sit on the card's top edge, outside the legend, and show on hover. */.visualize-card.title-inline{overflow:visible}.visualize-card.title-inline>.visualize-card-body{overflow:hidden;border-radius:var(--sm-radius-card)}.visualize-card.title-inline .visualize-card-header{position:absolute;top:-17px;right:var(--sm-space-lg);z-index:7;padding:0;border:0;background:transparent;flex-wrap:nowrap;pointer-events:none}.visualize-list{padding-top:var(--sm-space-md)}.visualize-card.title-inline .visualize-card-actions{pointer-events:auto;flex-wrap:nowrap;padding:0 var(--sm-space-xs);border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-card);background:var(--vscode-editorWidget-background,var(--vscode-editor-background));box-shadow:0 2px 8px rgba(0,0,0,.28)}.chart-legend .visualize-card-title,.trajectory-legend .visualize-card-title,.frame-timing-legend .visualize-card-title{flex:0 0 auto;width:var(--title-width,120px);max-width:100%;margin:0 var(--sm-space-sm) 0 0;padding:var(--sm-space-2xs) var(--sm-space-xs);text-align:left;font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold);background:transparent;border:0;color:var(--vscode-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.visualize-view>.view-toolbar .icon-text-button,.view-toolbar .visualize-range .icon-text-button{margin:0}.visualize-range{padding:0;flex-wrap:nowrap}.visualize-range .clip-range{flex:0 0 auto}.visualize-range[hidden],.visualize-zoom-all[hidden],.range-zoom-own[hidden],.zoom-in[hidden],.zoom-out[hidden],.zoom-all-in[hidden],.zoom-all-out[hidden]{display:none}.visualize-range .clip-range{white-space:nowrap}.visualize-context-menu{max-height:calc(100vh - 8px);max-width:calc(100vw - 8px);min-width:210px;overflow:auto;border-radius:var(--sm-radius-menu)}.visualize-context-menu button{display:flex;align-items:center;gap:var(--sm-space-md);min-height:28px;padding:var(--sm-space-xs) var(--sm-space-md);font-size:var(--sm-font-small);border:0;border-radius:var(--sm-radius-legacy-3)}.visualize-context-menu button .codicon{flex:0 0 16px;font-size:var(--sm-font-heading)}.visualize-context-menu button:disabled{opacity:.4;background:transparent;cursor:default}.visualize-context-menu button:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px;background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}.visualize-context-menu [role=separator]{height:1px;background:var(--vscode-menu-separatorBackground,var(--vscode-panel-border));margin:var(--sm-space-xs) var(--sm-space-sm)}
 ${ICON_BUTTON_STYLES}
-${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${COMPONENT_STYLES}${CONDITION_INPUT_STYLES}${CONDITION_SEARCH_STYLES}.search-box .condition-field>input{border:0;outline:0;background:transparent}.table-condition{display:flex;align-items:center;gap:var(--sm-space-md);padding:var(--sm-space-xs) var(--sm-space-md);border-bottom:1px solid var(--vscode-panel-border)}.table-condition .search-box{flex:1;min-width:200px}.table-condition .search-box button{cursor:default;opacity:1}#search-condition{font-style:italic}</style>
+${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${COMPONENT_STYLES}${CONDITION_INPUT_STYLES}${CONDITION_FORM_STYLES}${CONDITION_SEARCH_STYLES}.search-box .condition-field>input{border:0;outline:0;background:transparent}.table-condition{display:flex;align-items:center;gap:var(--sm-space-md);padding:var(--sm-space-xs) var(--sm-space-md);border-bottom:1px solid var(--vscode-panel-border)}.table-condition .search-box{flex:1;min-width:200px}.table-condition .search-box button{cursor:default;opacity:1}#raw-form-holder{display:none}.condition-form .content-mode button{padding:var(--sm-space-2xs) var(--sm-space-md)}#keyword{width:260px}</style>
 <div id="source-breadcrumb" style="display:none"></div><nav class="tabs" aria-label="${t('Log views', 'ログ表示')}"><button class="tab active" data-view="raw-view">${t('Raw Log', 'RAWログ')}</button><button class="tab" data-view="table-view">${t('Table', 'テーブル')}</button><button class="tab" data-view="visualize-view">Visualize</button><span class="spacer"></span><label class="view-scope-control" hidden>${t('View settings', '表示設定')} <select id="view-settings-scope" aria-label="${t('Where view settings are saved', '表示設定の保存先')}"><option value="file">${t('This file', 'ファイル個別')}</option><option value="group">${t('Shared in group', 'グループ共通')}</option></select></label></nav><div id="clip-scope" class="toolbar muted" hidden></div>
 <section id="raw-view" class="view"><div class="toolbar">
-  <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Keyword', 'キーワード')}" aria-label="${t('Filter RAW Log by Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワードでRAWログを絞り込み')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button><button id="search-condition" type="button" title="${t('Use Condition, e.g. [Frame].[Signal] > 10', '条件を使用（例 [Frame].[Signal] > 10）')}" aria-label="${t('Use Condition', '条件を使用')}" aria-pressed="false">ƒx</button></div>
-  <select id="direction" aria-label="${t('Filter by direction', '送受信方向で絞り込み')}"><option value="">${t('All directions', 'すべての方向')}</option><option value="Rx">${t('Rx only', 'Rxのみ')}</option><option value="Tx">${t('Tx only', 'Txのみ')}</option></select>
-  <select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option></select>
-  <select id="channel" aria-label="${t('Filter by channel', 'チャンネルで絞り込み')}"><option value="">${t('All channels', 'すべてのCH')}</option></select>
-  <input id="time-start" type="number" step="any" size="8" placeholder="${t('From (s)', '開始 (秒)')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">
-  <input id="time-end" type="number" step="any" size="8" placeholder="${t('To (s)', '終了 (秒)')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}">
+  <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Condition or keyword', '条件・キーワード')}" aria-label="${t('Filter RAW Log by a condition or a keyword', '条件またはキーワードでRAWログを絞り込み')}"></div>
+  <div id="raw-form-holder">
+    <span class="condition-form-label">${t('Direction', '方向')}</span><div class="condition-form-line"><div id="direction-chips" class="content-mode" role="group" aria-label="${t('Filter by direction', '送受信方向で絞り込み')}"><button type="button" data-direction="">${t('All', 'すべて')}</button><button type="button" data-direction="Tx">Tx</button><button type="button" data-direction="Rx">Rx</button></div><select id="direction" hidden aria-hidden="true"><option value=""></option><option value="Rx">Rx</option><option value="Tx">Tx</option></select></div>
+    <span class="condition-form-label">${t('Frames', 'フレーム')}</span><div class="condition-form-line"><select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option></select></div>
+    <span class="condition-form-label">${t('Channel', 'チャネル')}</span><div class="condition-form-line"><select id="channel" aria-label="${t('Filter by channel', 'チャンネルで絞り込み')}"><option value="">${t('All channels', 'すべてのCH')}</option></select></div>
+    <span class="condition-form-label">${t('Time (s)', '時刻 (s)')}</span><div class="condition-form-line"><input id="time-start" type="number" step="any" size="8" placeholder="${t('From', '開始')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">〜<input id="time-end" type="number" step="any" size="8" placeholder="${t('To', '終了')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}"></div>
+    <span class="condition-form-label">${t('Keyword', 'キーワード')}</span><div class="condition-form-line"><input id="keyword" type="text" placeholder="${t('Name or content', '名前・内容')}" aria-label="${t('Keyword in Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワード')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button></div>
+  </div>
   <div id="content-mode" class="content-mode" role="group" aria-label="${t('CONTENT display', 'CONTENT表示')}"><button type="button" data-content-mode="raw">RAW</button><button type="button" data-content-mode="decoded">Decoded</button></div>
   <button id="cancel">${t('Cancel parsing', '解析を中止')}</button>
   <span id="selection-status" class="status selection-status" hidden></span><span id="result-status" class="status"></span><span id="filter-error" class="status" style="color:var(--vscode-errorForeground)" hidden></span><span id="status" class="status">${t('Opening…', '読み込み中…')}</span>
@@ -214,7 +217,7 @@ const cancelButton = document.getElementById('cancel') as HTMLButtonElement;
 function displayWidths(): Readonly<Record<string, number>> { return fitColumnsToView(columns, widths, grid.clientWidth); }
 function template(): string { const visible = displayWidths(); return columns.map((column) => `${Math.round(visible[column.id])}px`).join(' '); }
 function totalWidth(): number { const visible = displayWidths(); return columns.reduce((sum, column) => sum + visible[column.id], 0); }
-function persist(): void { vscode.setState({ regexEnabled, conditionEnabled, contentMode }); }
+function persist(): void { vscode.setState({ contentMode }); }
 
 function applyWidths(): void {
   const value = template();
@@ -442,11 +445,8 @@ function requestRange(start: number, end: number, force = false): void {
 }
 
 let filterTimer: number | undefined;
-type ActiveFilter = { readonly label: string; readonly clearIds: readonly string[] };
-function clearAllFilters(): void {
-  for (const id of ['search', 'direction', 'decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = '';
-  updateFilter();
-}
+type ActiveFilter = { readonly label: string; clear(): void };
+function clearAllFilters(): void { conditionInput.value = ''; rawForm.read(); updateFilter(); }
 /** The filter is still being applied to the rest of the log; the count shown so far grows. */
 let searching = false;
 function updateResultStatus(): void {
@@ -470,7 +470,7 @@ function renderActiveFilters(filters: readonly ActiveFilter[]): void {
   for (const filter of filters) {
     const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'filter-chip'; chip.title = `${filter.label} · ${t('Click to remove', 'クリックして解除')}`;
     const label = document.createElement('span'); label.textContent = filter.label; const close = document.createElement('b'); close.textContent = '×'; close.setAttribute('aria-hidden', 'true'); chip.append(label, close);
-    chip.addEventListener('click', () => { for (const id of filter.clearIds) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = ''; updateFilter(); }); host.appendChild(chip);
+    chip.addEventListener('click', () => filter.clear()); host.appendChild(chip);
   }
   if (filters.length > 1) {
     const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'clear-filters'; clear.textContent = t('Clear all', 'すべて解除');
@@ -480,7 +480,9 @@ function renderActiveFilters(filters: readonly ActiveFilter[]): void {
 function updateFilter(): void {
   window.clearTimeout(filterTimer);
   filterTimer = window.setTimeout(() => {
-    const searchInput = document.getElementById('search') as HTMLInputElement; const search = searchInput.value.trim();
+    const searchInput = document.getElementById('search') as HTMLInputElement; const text = searchInput.value.trim();
+    // The box holds the form's parts; the controls took theirs when it was read, the rest is the condition.
+    const keyword = keywordInput.value.trim(); const condition = rawForm.conditionText();
     const direction = (document.getElementById('direction') as HTMLSelectElement).value as 'Rx' | 'Tx' | '';
     const decodedText = (document.getElementById('decoded') as HTMLSelectElement).value;
     const channelText = (document.getElementById('channel') as HTMLSelectElement).value;
@@ -492,28 +494,28 @@ function updateFilter(): void {
     const typedEnd = endText ? Number(endText) : undefined;
     const timeStart = typedStart === undefined ? undefined : timestampFromShownSeconds(typedStart);
     const timeEnd = typedEnd === undefined ? undefined : timestampFromShownSeconds(typedEnd);
-    let invalidRegex = false; if (search && regexEnabled && !conditionEnabled) try { void new RegExp(search, 'i'); } catch { invalidRegex = true; }
     // A condition waits for the log's Signal names before it is checked and sent.
     conditionInput.refresh();
-    if (search && conditionEnabled && !conditionNames) return;
-    const conditionError = search && conditionEnabled ? conditionInput.problem?.text : undefined; if (conditionError) invalidRegex = true;
+    if (condition && !conditionNames) return;
+    const problem = text ? conditionInput.problem?.text : undefined;
     const invalidRange = timeStart !== undefined && timeEnd !== undefined && timeStart > timeEnd;
-    filterValid = !invalidRegex && !invalidRange; searchInput.setAttribute('aria-invalid', String(invalidRegex)); document.getElementById('search-box')!.classList.toggle('invalid', invalidRegex);
-    document.getElementById('search-box')!.classList.toggle('filtered', Boolean(search));
-    for (const [id, active] of [['direction', Boolean(direction)], ['decoded', Boolean(decodedText)], ['channel', Number.isFinite(channel)], ['time-start', Number.isFinite(timeStart)], ['time-end', Number.isFinite(timeEnd)]] as const) document.getElementById(id)!.classList.toggle('filtered', active);
+    filterValid = !problem && !invalidRange; searchInput.setAttribute('aria-invalid', String(Boolean(problem))); document.getElementById('search-box')!.classList.toggle('invalid', Boolean(problem || invalidRange));
+    document.getElementById('search-box')!.classList.toggle('filtered', Boolean(text));
     (document.getElementById('time-start') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange)); (document.getElementById('time-end') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange));
-    const error = document.getElementById('filter-error')!; error.hidden = filterValid; error.textContent = conditionError ? conditionError : invalidRegex ? t('Invalid Regular Expression', '正規表現が不正です') : invalidRange ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : '';
+    const error = document.getElementById('filter-error')!; error.hidden = filterValid; error.textContent = problem ? problem : invalidRange ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : '';
     const activeFilters: ActiveFilter[] = [];
-    if (search && !invalidRegex) activeFilters.push({ label: conditionEnabled ? ConditionInput.label(search) : regexEnabled ? `/${search}/` : `${t('Keyword', 'キーワード')}: ${search}`, clearIds: ['search'] });
-    if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clearIds: ['direction'] });
-    if (decodedText) activeFilters.push({ label: decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clearIds: ['decoded'] });
-    if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clearIds: ['channel'] });
-    if (Number.isFinite(timeStart)) activeFilters.push({ label: `${t('From', '開始')} ${timeLabel(timeStart!)}`, clearIds: ['time-start'] });
-    if (Number.isFinite(timeEnd)) activeFilters.push({ label: `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clearIds: ['time-end'] });
+    const clearing = (clear: () => void) => () => { clear(); rawForm.write(); };
+    if (condition && !problem) activeFilters.push({ label: ConditionInput.label(condition), clear: () => rawForm.clearConditions() });
+    if (keyword && !problem) activeFilters.push({ label: regexEnabled ? `/${keyword}/` : `${t('Keyword', 'キーワード')}: ${keyword}`, clear: clearing(() => { keywordInput.value = ''; }) });
+    if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clear: clearing(() => setDirection('')) });
+    if (decodedText) activeFilters.push({ label: decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clear: clearing(() => { (document.getElementById('decoded') as HTMLSelectElement).value = ''; }) });
+    if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clear: clearing(() => { (document.getElementById('channel') as HTMLSelectElement).value = ''; }) });
+    if (Number.isFinite(timeStart)) activeFilters.push({ label: `${t('From', '開始')} ${timeLabel(timeStart!)}`, clear: clearing(() => { (document.getElementById('time-start') as HTMLInputElement).value = ''; }) });
+    if (Number.isFinite(timeEnd)) activeFilters.push({ label: `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clear: clearing(() => { (document.getElementById('time-end') as HTMLInputElement).value = ''; }) });
     renderActiveFilters(activeFilters);
     if (!filterValid) { latestPageRequestId = ++requestId; selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; pagePending = false; rows.clear(); total = 0; lastRequested = ''; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); draw(); return; }
     filter = {
-      ...(search && conditionEnabled ? { condition: search } : search ? { search, searchRegex: regexEnabled, searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
+      ...(condition ? { condition } : {}), ...(keyword ? { search: keyword, searchRegex: regexEnabled, searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
       ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd } : {}),
       ...(decodedText ? { decoded: decodedText === 'true' } : {}),
     };
@@ -637,7 +639,7 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
     updateResultStatus(); updateEmptyState();
   }
   // A filter over a large log is read in the background: ask for the shown rows again as matches come in.
-  else if (message.type === 'conditionNames') { conditionNames = message.names; conditionInput.refresh(); if (conditionEnabled && conditionInput.value.trim()) updateFilter(); }
+  else if (message.type === 'conditionNames') { conditionNames = message.names; conditionInput.refresh(); rawForm.refresh(); if (conditionInput.value.trim()) updateFilter(); }
   else if (message.type === 'searchProgress') requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true);
   else if (message.type === 'progress') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = true; cancelButton.hidden = false; const percent = message.totalBytes ? Math.floor(message.bytesRead / message.totalBytes * 100) : 0; statusEl.textContent = `${t('Parsing', '解析中')} ${percent}%`; updateResultStatus(); updateEmptyState(); requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
   else if (message.type === 'parseComplete') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = false; pagePending = true; cancelButton.hidden = true; parseCancelled = message.cancelled; showDiagnosticStatus(); showDiagnostics(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); requestAutomaticWidths(message.frames); vscode.postMessage({ type: 'conditionNamesRequest' }); }
@@ -669,22 +671,96 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
 grid.addEventListener('scroll', scheduleDraw);
 window.addEventListener('resize', () => { applyWidths(); scheduleDraw(); });
 document.getElementById('search')!.addEventListener('input', updateFilter);
-const conditionButton = document.getElementById('search-condition') as HTMLButtonElement;
-const conditionInput = new ConditionInput(document.getElementById('search') as HTMLInputElement, () => conditionNames ?? [], () => { /* the search input's own listener updates the filter */ });
-function syncConditionMode(): void {
-  conditionButton.classList.toggle('active', conditionEnabled); conditionButton.setAttribute('aria-pressed', String(conditionEnabled));
-  (document.getElementById('search-regex') as HTMLButtonElement).disabled = conditionEnabled; conditionInput.setEnabled(conditionEnabled);
-  (document.getElementById('search') as HTMLInputElement).placeholder = conditionEnabled ? t('Condition', '条件') : t('Keyword', 'キーワード');
+const keywordInput = document.getElementById('keyword') as HTMLInputElement;
+const directionSelect = document.getElementById('direction') as HTMLSelectElement;
+function setDirection(direction: string): void {
+  directionSelect.value = direction;
+  document.querySelectorAll<HTMLButtonElement>('#direction-chips [data-direction]').forEach((button) => { const active = button.dataset.direction === direction; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
 }
-conditionButton.addEventListener('click', () => { conditionEnabled = !conditionEnabled; syncConditionMode(); persist(); updateFilter(); });
-syncConditionMode();
-const regexButton = document.getElementById('search-regex')!; regexButton.classList.toggle('active', regexEnabled); regexButton.setAttribute('aria-pressed', String(regexEnabled)); regexButton.addEventListener('click', () => { regexEnabled = !regexEnabled; regexButton.classList.toggle('active', regexEnabled); regexButton.setAttribute('aria-pressed', String(regexEnabled)); persist(); updateFilter(); });
-document.getElementById('direction')!.addEventListener('change', updateFilter);
-document.getElementById('decoded')!.addEventListener('change', updateFilter);
-document.getElementById('channel')!.addEventListener('change', updateFilter);
+const regexButton = document.getElementById('search-regex') as HTMLButtonElement;
+function setRegex(enabled: boolean): void { regexEnabled = enabled; regexButton.classList.toggle('active', enabled); regexButton.setAttribute('aria-pressed', String(enabled)); }
+/** A keyword written alone, without quotes: words with nothing a condition is made of. */
+const plainKeyword = (text: string) => !/[[\]<>=!()&|"/]/.test(text) && !/(^|\s)(and|or|not|for|changes)(\s|$)/i.test(text);
+const number = '(-?\\d+(?:\\.\\d+)?)';
+const RAW_PARTS = { dir: /^dir\s*==\s*"?(rx|tx)"?$/i, ch: /^ch\s*==\s*(\d+)$/i, from: new RegExp(`^time\\s*>=?\\s*${number}$`, 'i'), to: new RegExp(`^time\\s*<=?\\s*${number}$`, 'i'), decoded: /^(not\s+)?decoded$/i, quoted: /^"((?:[^"\\]|\\.)*)"$/, regex: /^\/(.+)\/$/ };
+const formCells = (from: number, to: number) => Array.from(document.getElementById('raw-form-holder')!.children).slice(from, to) as HTMLElement[];
+/** The RAW Log's own parts of the condition box: direction, decoded results, channel, time and keyword. */
+const rawOwner: ConditionFormOwner = {
+  before: formCells(0, 8), after: formCells(8, 10),
+  claim(part, only, apply) {
+    let match: RegExpExecArray | null;
+    if ((match = RAW_PARTS.dir.exec(part))) { if (apply) setDirection(match[1].toLowerCase() === 'rx' ? 'Rx' : 'Tx'); return true; }
+    if ((match = RAW_PARTS.ch.exec(part))) {
+      if (apply) { const select = document.getElementById('channel') as HTMLSelectElement; if (!Array.from(select.options).some((option) => option.value === match![1])) select.add(new Option(`CH ${match[1]}`, match[1])); select.value = match[1]; }
+      return true;
+    }
+    if ((match = RAW_PARTS.from.exec(part))) { if (apply) (document.getElementById('time-start') as HTMLInputElement).value = match[1]; return true; }
+    if ((match = RAW_PARTS.to.exec(part))) { if (apply) (document.getElementById('time-end') as HTMLInputElement).value = match[1]; return true; }
+    if ((match = RAW_PARTS.decoded.exec(part))) { if (apply) (document.getElementById('decoded') as HTMLSelectElement).value = match[1] ? 'false' : 'true'; return true; }
+    if ((match = RAW_PARTS.quoted.exec(part))) { if (apply) { keywordInput.value = match[1].replace(/\\(.)/g, '$1'); setRegex(false); } return true; }
+    if ((match = RAW_PARTS.regex.exec(part))) { if (apply) { keywordInput.value = match[1]; setRegex(true); } return true; }
+    if (only && plainKeyword(part)) { if (apply) { keywordInput.value = part; setRegex(false); } return true; }
+    return false;
+  },
+  reset() {
+    setDirection(''); keywordInput.value = ''; setRegex(false);
+    for (const id of ['decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = '';
+  },
+  leading() {
+    const value = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value.trim();
+    const parts: string[] = [];
+    if (directionSelect.value) parts.push(`dir == ${directionSelect.value}`);
+    if (value('channel')) parts.push(`ch == ${value('channel')}`);
+    if (value('time-start') && Number.isFinite(Number(value('time-start')))) parts.push(`time >= ${value('time-start')}`);
+    if (value('time-end') && Number.isFinite(Number(value('time-end')))) parts.push(`time <= ${value('time-end')}`);
+    if (value('decoded')) parts.push(value('decoded') === 'true' ? 'decoded' : 'not decoded');
+    return parts;
+  },
+  trailing(onlyPart) {
+    const keyword = keywordInput.value.trim(); if (!keyword) return [];
+    if (regexEnabled) return [`/${keyword}/`];
+    return [onlyPart && plainKeyword(keyword) ? keyword : `"${keyword.replace(/["\\]/g, '\\$&')}"`];
+  },
+  setDisabled(disabled) { for (const cell of [...rawOwner.before!, ...rawOwner.after!]) cell.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input,select,button').forEach((control) => { control.disabled = disabled; }); },
+};
+/** Each part of the box checked on its own (a keyword is no condition); with `or`, the whole box as one condition. */
+function rawProblem(text: string): ReturnType<typeof conditionProblem> {
+  if (!conditionNames) return undefined;
+  const { parts, or } = splitConditionParts(text);
+  if (or) return conditionProblem(text, conditionNames);
+  for (const part of parts) {
+    if (rawOwner.claim(part.text, parts.length === 1, false)) {
+      const regex = RAW_PARTS.regex.exec(part.text);
+      if (regex) try { void new RegExp(regex[1], 'i'); } catch { return { message: 'Invalid Regular Expression', japanese: '正規表現が不正です', start: part.start, end: part.end, text: t('Invalid Regular Expression', '正規表現が不正です') }; }
+      continue;
+    }
+    const problem = conditionProblem(part.text, conditionNames);
+    if (problem) return { ...problem, start: problem.start + part.start, end: problem.end + part.start };
+  }
+  return undefined;
+}
+const RAW_FIELDS = [
+  { label: 'dir', detail: t('direction · Tx, Rx', '方向 · Tx, Rx'), insert: 'dir' }, { label: 'ch', detail: t('channel', 'チャネル'), insert: 'ch' },
+  { label: 'time', detail: t('time (s)', '時刻 (s)'), insert: 'time' }, { label: 'id', detail: 'CAN ID', insert: 'id' },
+];
+const conditionInput = new ConditionInput(document.getElementById('search') as HTMLInputElement, () => conditionNames ?? [], () => { /* the search input's own listener updates the filter */ }, {
+  problemOf: rawProblem,
+  extras: {
+    fields: RAW_FIELDS,
+    values: (field) => field === 'dir' ? [{ label: 'Tx', detail: t('sent', '送信'), insert: 'Tx' }, { label: 'Rx', detail: t('received', '受信'), insert: 'Rx' }]
+      : field === 'ch' ? Array.from((document.getElementById('channel') as HTMLSelectElement).options).slice(1).map((option) => ({ label: option.value, detail: option.text, insert: option.value })) : [],
+  },
+});
+const rawForm = new ConditionForm(conditionInput, () => conditionNames ?? [], updateFilter, { owner: rawOwner }); rawForm.element.id = 'raw-condition-form';
+document.querySelectorAll<HTMLButtonElement>('#direction-chips [data-direction]').forEach((button) => button.addEventListener('click', () => { setDirection(button.dataset.direction ?? ''); rawForm.write(false); }));
+setDirection('');
+regexButton.addEventListener('click', () => { setRegex(!regexEnabled); rawForm.write(false); });
+keywordInput.addEventListener('input', () => rawForm.write(false));
+document.getElementById('decoded')!.addEventListener('change', () => rawForm.write(false));
+document.getElementById('channel')!.addEventListener('change', () => rawForm.write(false));
 for (const id of ['time-start', 'time-end']) attachNumberStepper(document.getElementById(id) as HTMLInputElement);
-document.getElementById('time-start')!.addEventListener('input', updateFilter);
-document.getElementById('time-end')!.addEventListener('input', updateFilter);
+document.getElementById('time-start')!.addEventListener('input', () => rawForm.write(false));
+document.getElementById('time-end')!.addEventListener('input', () => rawForm.write(false));
 document.getElementById('raw-empty-clear')!.addEventListener('click', clearAllFilters);
 function updateContentModeButtons(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-content-mode]').forEach((button) => { const active = button.dataset.contentMode === contentMode; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
@@ -734,7 +810,7 @@ onTimeDisplayChange(() => {
     const timestamp = timestampFromDisplay(typed, previous.mode === 'datetime' ? 'relative' : previous.mode, previous.reference);
     input.value = String(Number(typedSecondsOf(timestamp).toFixed(6))); rewritten = true;
   }
-  if (rewritten) updateFilter();
+  if (rewritten) rawForm.write(false);
 });
 
 updateContentModeButtons(); buildHeader(); draw(); bindFindShortcut(); vscode.postMessage({ type: 'ready' });

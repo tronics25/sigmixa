@@ -1,6 +1,7 @@
 import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import type { ToExtensionMessage, ToWebviewMessage } from '../../extension/editors/rawLogProtocol';
 import { ConditionInput } from '../shared/conditionInput';
+import { ConditionForm } from '../shared/conditionForm';
 import { iconButton } from '../shared/iconButton';
 import { t } from '../shared/i18n';
 import { timeLabel } from '../shared/timeDisplay';
@@ -32,6 +33,7 @@ export class ConditionSearchPanel {
   private readonly body: HTMLTableSectionElement;
   private readonly results: HTMLElement;
   private names: readonly ConditionSignalName[] | undefined;
+  private readonly forms: readonly ConditionForm[];
   private requestId = 0; private running = false;
   private hits: readonly { readonly start: number; readonly end: number }[] = [];
   private selected: number | undefined;
@@ -47,6 +49,8 @@ export class ConditionSearchPanel {
     const names = () => this.names ?? [];
     this.startInput = new ConditionInput(panel.querySelector<HTMLInputElement>('#condition-start')!, names, () => this.validate(), { frameFields: false });
     this.endInput = new ConditionInput(panel.querySelector<HTMLInputElement>('#condition-end')!, names, () => this.validate(), { frameFields: false });
+    // Under each box while it has focus: its Signal rows and how long the condition lasts.
+    this.forms = [new ConditionForm(this.startInput, names, () => this.validate(), { hold: true, inline: true }), new ConditionForm(this.endInput, names, () => this.validate(), { hold: true, inline: true })];
     this.within = panel.querySelector<HTMLInputElement>('.condition-within')!; this.margin = panel.querySelector<HTMLInputElement>('.condition-margin')!;
     this.searchButton = panel.querySelector<HTMLButtonElement>('.condition-run')!; this.status = panel.querySelector<HTMLElement>('.condition-status')!;
     this.body = panel.querySelector<HTMLTableSectionElement>('.condition-results tbody')!; this.results = panel.querySelector<HTMLElement>('.condition-result-list')!;
@@ -62,10 +66,10 @@ export class ConditionSearchPanel {
 
   get isOpen(): boolean { return !this.panel.hidden; }
   open(): void { this.panel.hidden = false; if (!this.names) this.post({ type: 'conditionNamesRequest' }); this.startInput.input.focus({ preventScroll: true }); }
-  close(): void { if (this.panel.hidden) return; this.cancel(); this.panel.hidden = true; this.startInput.close(); this.endInput.close(); this.closed(); }
+  close(): void { if (this.panel.hidden) return; this.cancel(); this.panel.hidden = true; this.startInput.close(); this.endInput.close(); for (const form of this.forms) form.close(); this.closed(); }
 
   handle(message: ToWebviewMessage): boolean {
-    if (message.type === 'conditionNames') { this.names = message.names; this.startInput.refresh(); this.endInput.refresh(); this.validate(); return false; }
+    if (message.type === 'conditionNames') { this.names = message.names; this.startInput.refresh(); this.endInput.refresh(); for (const form of this.forms) form.refresh(); this.validate(); return false; }
     if (message.type === 'definitionsChanged') { this.names = undefined; if (this.isOpen) this.post({ type: 'conditionNamesRequest' }); return false; }
     if (message.type === 'conditionSearchResult') {
       if (message.requestId !== this.requestId) return true;

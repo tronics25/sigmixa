@@ -1,5 +1,5 @@
 import { parseCondition, resolveConditionSignals, type ConditionError, type ConditionSignalName } from '../../core/condition/conditionExpression';
-import { conditionChoices, type ConditionChoices } from './conditionCompletion';
+import { conditionChoices, type ConditionChoiceExtras, type ConditionChoices } from './conditionCompletion';
 import { t } from './i18n';
 
 /** Styles of the condition box (coloured parts, the choice list); added once per page. */
@@ -40,7 +40,11 @@ export class ConditionInput {
   private enabled = true;
   problem: (ConditionError & { readonly text: string }) | undefined;
 
-  constructor(readonly input: HTMLInputElement, private readonly names: () => readonly ConditionSignalName[], private readonly changed: () => void, private readonly options: { readonly frameFields?: boolean } = {}) {
+  /**
+   * `extras`: frame fields and their values offered while typing; `problemOf`: how the screen checks its text (the RAW
+   * Log's box also holds a keyword and its form's parts), instead of as one condition.
+   */
+  constructor(readonly input: HTMLInputElement, private readonly names: () => readonly ConditionSignalName[], private readonly changed: () => void, private readonly options: { readonly frameFields?: boolean; readonly extras?: ConditionChoiceExtras; readonly problemOf?: (text: string) => (ConditionError & { readonly text: string }) | undefined } = {}) {
     const field = document.createElement('span'); field.className = 'condition-field coloured';
     input.parentElement!.insertBefore(field, input); this.mirror = document.createElement('span'); this.mirror.className = 'condition-mirror'; this.mirror.setAttribute('aria-hidden', 'true');
     this.text = document.createElement('span'); this.text.className = 'condition-mirror-text'; this.mirror.appendChild(this.text);
@@ -49,7 +53,8 @@ export class ConditionInput {
     input.addEventListener('input', () => { this.refresh(); if (this.enabled) this.offer(false); this.changed(); });
     // A long condition scrolls inside the input; the mirror (overflow hidden) cannot scroll as far, so its text moves.
     for (const type of ['scroll', 'keyup', 'select', 'pointerup', 'focus']) input.addEventListener(type, () => this.follow());
-    input.addEventListener('click', () => { if (this.enabled) window.setTimeout(() => this.offer(true)); });
+    // After the click has placed the caret; not when typing has already begun (its own choices are shown then).
+    input.addEventListener('click', () => { const clicked = input.value; if (this.enabled) window.setTimeout(() => { if (input.value === clicked) this.offer(true); }); });
     input.addEventListener('keydown', (event) => this.key(event));
     input.addEventListener('blur', () => window.setTimeout(() => { if (document.activeElement !== input) this.close(); }, 120));
     this.refresh();
@@ -64,7 +69,7 @@ export class ConditionInput {
   /** Colours the parts again and checks the condition (call when the Signals change). */
   refresh(): void {
     const text = this.input.value;
-    this.problem = this.enabled && text.trim() ? conditionProblem(text, this.names(), this.options) : undefined;
+    this.problem = this.enabled && text.trim() ? (this.options.problemOf ? this.options.problemOf(text) : conditionProblem(text, this.names(), this.options)) : undefined;
     this.input.setAttribute('aria-invalid', String(Boolean(this.problem)));
     if (!this.enabled) { this.text.textContent = ''; return; }
     this.align();
@@ -97,7 +102,9 @@ export class ConditionInput {
   private offer(picked: boolean): void {
     const caret = this.input.selectionStart ?? this.input.value.length;
     if (picked && this.input.selectionEnd !== this.input.selectionStart) { this.close(); return; }
-    const choices = conditionChoices(this.input.value, caret, this.names(), picked);
+    // A click offers choices only on a part (to change it); a click elsewhere leaves the form under the box in view.
+    if (picked && !parseCondition(this.input.value).tokens.some((token) => caret >= token.start && caret <= token.end && token.kind !== 'paren')) { this.close(); return; }
+    const choices = conditionChoices(this.input.value, caret, this.names(), picked, this.options.extras);
     if (!choices?.items.length) { this.close(); return; }
     this.choices = choices; this.active = 0; this.render();
   }

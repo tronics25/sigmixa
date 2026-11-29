@@ -53,10 +53,14 @@ test('changing how RAW shows times keeps the time filter on the same span, also 
     await harness.settle(300);
     const status = () => page.locator('#result-status').innerText();
     const showAs = async (label: string) => {
+      // The form under the box (where the time filter is) covers the table head while it is open: focus leaves it first.
+      await page.locator('#grid').focus(); await harness.settle(100);
       await page.locator('#grid .head[data-column-index]').filter({ hasText: /TIME|時刻/ }).first().click({ button: 'right' });
       await page.locator('[role=menu] [role=menuitem], [role=menu] button').filter({ hasText: label }).first().click();
     };
     const seconds = async () => [await page.locator('#time-start').inputValue(), await page.locator('#time-end').inputValue()].map(Number);
+    // The time filter is in the form under the RAW Log's box.
+    await page.locator('#search').click();
     await page.locator('#time-start').fill('10'); await page.locator('#time-end').fill('20');
     await harness.settle(400);
     const filtered = await status(); assert.ok(filtered, 'the filter shows how many rows it keeps');
@@ -65,6 +69,7 @@ test('changing how RAW shows times keeps the time filter on the same span, also 
     await showAs('Show as seconds from start'); await harness.settle(400);
     assert.deepEqual(await seconds(), [10, 20], 'and the filter reads the same seconds again');
     // Typed and switched at once, before the filter is applied.
+    await page.locator('#search').click();
     await page.locator('#time-start').fill('12'); await page.locator('#time-end').fill('18');
     await showAs('Show as date and time'); await harness.settle(400);
     await showAs('Show as seconds from start'); await harness.settle(400);
