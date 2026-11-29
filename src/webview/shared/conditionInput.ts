@@ -19,8 +19,8 @@ export const CONDITION_INPUT_STYLES = `.condition-field{position:relative;displa
  * compared with `time` is read on the log's clock (`timeReference`, by default the screen's): a clock time or Unix
  * seconds in a log without a measurement start is a problem.
  */
-export function conditionProblem(text: string, names: readonly ConditionSignalName[], options: { readonly frameFields?: boolean; readonly timeReference?: TimeReference } = {}): (ConditionError & { readonly text: string }) | undefined {
-  const parsed = parseCondition(text);
+export function conditionProblem(text: string, names: readonly ConditionSignalName[], options: { readonly frameFields?: boolean | 'direction'; readonly signalPresence?: boolean; readonly timeReference?: TimeReference } = {}): (ConditionError & { readonly text: string }) | undefined {
+  const parsed = parseCondition(text, { signalPresence: options.signalPresence ?? options.frameFields !== false });
   const shown = (error: ConditionError) => ({ ...error, text: t(error.message, error.japanese) });
   if (parsed.error) return shown(parsed.error);
   if (!parsed.node) return undefined;
@@ -28,8 +28,9 @@ export function conditionProblem(text: string, names: readonly ConditionSignalNa
   if ('error' in resolved) return shown(resolved.error);
   const timeError = conditionTimeError(parsed.node, 'timeReference' in options ? options.timeReference : timeReference());
   if (timeError) return shown(timeError);
-  if (options.frameFields === false) {
-    const field = parsed.tokens.find((token) => token.kind === 'field' && token.text.toLowerCase() !== 'time');
+  if (options.frameFields === false || options.frameFields === 'direction') {
+    const field = parsed.tokens.find((token) => token.kind === 'field' && token.text.toLowerCase() !== 'time'
+      && !(options.frameFields === 'direction' && token.text.toLowerCase() === 'dir'));
     if (field) return shown({ message: `${field.text}: frame fields are for RAW Log rows`, japanese: `${field.text}: フレームの項目は RAW ログでだけ使えます`, start: field.start, end: field.end });
   }
   return undefined;
@@ -53,7 +54,7 @@ export class ConditionInput {
    * `extras`: frame fields and their values offered while typing; `problemOf`: how the screen checks its text (the RAW
    * Log's box also holds a keyword and its form's parts), instead of as one condition.
    */
-  constructor(readonly input: HTMLInputElement, private readonly names: () => readonly ConditionSignalName[], private readonly changed: () => void, private readonly options: { readonly frameFields?: boolean; readonly extras?: ConditionChoiceExtras; readonly problemOf?: (text: string) => (ConditionError & { readonly text: string }) | undefined } = {}) {
+  constructor(readonly input: HTMLInputElement, private readonly names: () => readonly ConditionSignalName[], private readonly changed: () => void, private readonly options: { readonly frameFields?: boolean | 'direction'; readonly signalPresence?: boolean; readonly extras?: ConditionChoiceExtras; readonly problemOf?: (text: string) => (ConditionError & { readonly text: string }) | undefined } = {}) {
     const field = document.createElement('span'); field.className = 'condition-field coloured';
     input.parentElement!.insertBefore(field, input); this.mirror = document.createElement('span'); this.mirror.className = 'condition-mirror'; this.mirror.setAttribute('aria-hidden', 'true');
     this.text = document.createElement('span'); this.text.className = 'condition-mirror-text'; this.mirror.appendChild(this.text);

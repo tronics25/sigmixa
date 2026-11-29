@@ -85,7 +85,7 @@ export function rawBoxParts(text: string): { readonly parts: readonly { readonly
   // A trailing `for` applies to the full condition, including direction, channel and time bounds.
   const conditions = parts.filter((_, index) => read[index]?.field !== 'decoded' && read[index]?.field !== 'keyword');
   const wrapped = conditions.length === 1 && conditions[0].text.startsWith('(') && conditions[0].text.endsWith(')');
-  const holds = !wrapped && /\bfor\b/i.test(text) && parseCondition(conditions.map((part) => part.text).join(' and ')).node?.kind === 'hold';
+  const holds = !wrapped && /\bfor\b/i.test(text) && parseCondition(conditions.map((part) => part.text).join(' and '), { signalPresence: true }).node?.kind === 'hold';
   const locked = holds || !rawFormShows(read);
   return {
     parts: parts.map((part, index) => {

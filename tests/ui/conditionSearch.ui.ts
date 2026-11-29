@@ -77,6 +77,39 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
   } finally { await harness.close(); }
 });
 
+test('RAW and Table filter by a bracketed Signal name and direction', async () => {
+  const harness = await start();
+  try {
+    const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
+    await page.locator('[data-view="raw-view"]').first().click();
+    const search = page.locator('#search');
+    const rawStatus = page.locator('#result-status');
+    const tableStatus = page.locator('.table-status');
+    const count = async (status: typeof rawStatus, expected: number) => {
+      await until(async () => {
+        const match = /^([\d,]+) \/ [\d,]+ (?:event rows|frames)$/.exec(await status.innerText());
+        return Boolean(match && Number(match[1].replace(/,/g, '')) === expected);
+      }, `${expected} matching rows`);
+    };
+    const pressure = '[Brake Pressure]';
+    await search.fill(pressure);
+    await count(rawStatus, 241);
+    await search.fill(`dir == Tx and ${pressure}`);
+    await count(rawStatus, 0);
+    assert.equal(await page.locator('#filter-error').isHidden(), true);
+
+    await page.locator('[data-view="table-view"]').first().click();
+    await page.locator('.table-selector .selector-signal', { hasText: 'Brake Pressure' }).locator('input').check();
+    const tableSearch = page.locator('.table-condition-input');
+    await tableSearch.fill(`dir == Rx and ${pressure}`);
+    await count(tableStatus, 241);
+    await tableSearch.fill(`dir == Tx and ${pressure}`);
+    await count(tableStatus, 0);
+    assert.equal(await page.locator('.table-condition .condition-error').isHidden(), true);
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
+});
+
 test('the form under the RAW Log\'s box writes the condition, and the condition fills the form', async () => {
   const harness = await start();
   try {

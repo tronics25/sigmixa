@@ -122,3 +122,21 @@ test('C200: Table CSV uses the displayed condition and columns captured before s
     assert.equal(fs.readFileSync(output, 'utf8'), 'TIME(S),Speed\n');
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('Table treats zero as present and a blank CSV cell as absent', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-table-presence-'));
+  const file = path.join(root, 'run.csv');
+  fs.writeFileSync(file, 'Time,Speed,Brake Pressure\n0,12,\n1,13,0\n2,14,2\n');
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const ids = doc.conditionNames().map(({ id }) => id);
+    const times = (text: string) => {
+      doc.setTableCondition(text);
+      return doc.signalTablePage(ids, 0, 100).rows.map((row) => row.timestamp);
+    };
+    assert.deepEqual(times('[Brake Pressure]'), [1, 2]);
+    assert.deepEqual(times('not [Brake Pressure]'), [0]);
+    assert.deepEqual(times('dir == Rx and [Brake Pressure]'), [], 'CSV rows have no CAN direction');
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});

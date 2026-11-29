@@ -267,6 +267,21 @@ export class InMemorySignalStore {
     this.version++;
   }
 
+  /** Whether a received frame carries this Signal, regardless of its value or the samples on other frames. */
+  frameHasSignal(ordinal: number, signalId: string): boolean {
+    const series = this.seriesIndex.get(signalId);
+    if (series === undefined || ordinal < 0 || ordinal >= this.rowOfOrdinal.n) return false;
+    const first = this.rowOfOrdinal.a[ordinal] - 1;
+    if (first >= 0 && this.rowHasSeries(first, series)) return true;
+    return this.moreRows.get(ordinal)?.some((row) => this.rowHasSeries(row, series)) ?? false;
+  }
+
+  private rowHasSeries(row: number, series: number): boolean {
+    const end = this.refEnd(row);
+    for (let ref = this.refStart.a[row]; ref < end; ref++) if (this.refSeries.a[ref] === series) return true;
+    return false;
+  }
+
   samplesForFrame(frame: SignalFrameRef): readonly { signalId: string; sample: SignalSample }[] {
     const key = this.existingKey(frame); if (key === undefined) return [];
     return this.rowsOfKey(key).flatMap((row) => this.rowEntries(row).map((entry) => ({ signalId: this.seriesList[entry.series].definition.id, sample: this.sampleAt(this.seriesList[entry.series], entry.sample) })));
@@ -518,10 +533,22 @@ export class InMemorySignalStore {
     return { offset: safeOffset, total, rows, generation: this.version };
   }
 
-  /** The times of the Table's rows, in its order (for a condition to pick rows by). */
-  tableRowTimes(selectedIds: readonly string[], range?: TimeRange): { readonly length: number; time(position: number): number } {
+  /** The rows of the Table in display order, for condition filtering. */
+  tableRows(selectedIds: readonly string[], range?: TimeRange): { readonly length: number; time(position: number): number; index(position: number): number; frameOrdinal(position: number): number } {
     this.prepareTable(selectedIds, range); const cache = this.tableCache; const times = this.rowTimes;
-    return { length: cache.n, time: (position) => times.a[cache.a[position]] };
+    return {
+      length: cache.n, time: (position) => times.a[cache.a[position]], index: (position) => cache.a[position],
+      frameOrdinal: (position) => this.rowKeys.a[cache.a[position]],
+    };
+  }
+
+  /** Whether this Table row contains a usable sample of the Signal. */
+  tableRowHasSignal(row: number, signalId: string): boolean {
+    const series = this.seriesIndex.get(signalId);
+    if (series === undefined || !this.rowHasSeries(row, series)) return false;
+    const target = this.seriesList[series];
+    const sample = this.lastSampleOfRow(target, row);
+    return sample >= 0 && this.usable(target, sample);
   }
 
   tableSample(selectedIds: readonly string[], limit = 300, range?: TimeRange): readonly SignalEventRow[] {

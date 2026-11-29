@@ -3,6 +3,7 @@
  * `[EngineData].[EngSpeed] > 3000 and [Gear] == "D" for 3s`.
  *
  * - Signals: `[Frame].[Signal]`, `[Signal]` when the name is unique in the log, or the same without brackets.
+ * - In RAW and Table, a bracketed Signal alone tests whether the row carries it.
  * - Frame fields (RAW Log rows): `id`, `ch`, `dir`, `dlc`, `data[n]` (byte n), `time`.
  * - `time` is compared with a time read by how it is written (see `timestampOfTimeLiteral`): `10:00:00.123` is the
  *   wall-clock time, a number from 1e9 on Unix seconds, any other number seconds from the measurement start.
@@ -34,6 +35,7 @@ export type ConditionOperand =
 export type ConditionNode =
   | { readonly kind: 'compare'; readonly left: ConditionOperand; readonly operator: CompareOperator; readonly right: ConditionOperand }
   | { readonly kind: 'changes'; readonly signal: SignalOperand }
+  | { readonly kind: 'present'; readonly signal: SignalOperand }
   | { readonly kind: 'and' | 'or'; readonly items: readonly ConditionNode[] }
   | { readonly kind: 'not'; readonly item: ConditionNode }
   | { readonly kind: 'hold'; readonly item: ConditionNode; readonly seconds: number };
@@ -103,7 +105,7 @@ function expectsOperand(tokens: readonly ConditionToken[]): boolean {
 }
 
 /** Reads a condition. An empty text gives neither a node nor an error. */
-export function parseCondition(text: string): ParsedCondition {
+export function parseCondition(text: string, options: { readonly signalPresence?: boolean } = {}): ParsedCondition {
   if (text.length > CONDITION_MAX_LENGTH) return { tokens: [], error: fail(`The condition is longer than ${CONDITION_MAX_LENGTH} characters.`, `条件が ${CONDITION_MAX_LENGTH} 文字を超えています`, 0, text.length) };
   const { tokens, error } = tokenizeCondition(text);
   if (error) return { tokens, error };
@@ -156,6 +158,10 @@ export function parseCondition(text: string): ParsedCondition {
     if (next?.kind === 'keyword' && word(next) === 'changes') {
       at++; if (left.kind !== 'signal') errorAt(next, '"changes" needs a Signal before it.', '「changes」の前にはシグナルを書いてください');
       return { kind: 'changes', signal: left as SignalOperand };
+    }
+    if (options.signalPresence && left.kind === 'signal' && left.bracketed
+      && (!next || isAnd(next) || isOr(next) || word(next) === 'for' || (next.kind === 'paren' && next.text === ')'))) {
+      return { kind: 'present', signal: left };
     }
     if (next?.kind !== 'operator' || next.text === '&') errorAt(next, next ? `Expected a comparison (> >= < <= == !=) before "${next.text}".` : 'Add a comparison, e.g. > 100.', next ? `「${next.text}」の前に比較（> >= < <= == !=）が必要です` : '比較を書いてください（例 > 100）');
     at++; const operator = (next!.text === '=' ? '==' : next!.text) as CompareOperator;
@@ -217,26 +223,34 @@ function durationSeconds(text: string): number {
 }
 
 /** Every Signal the condition reads, in order of appearance. */
-export function conditionSignals(node: ConditionNode | undefined): SignalOperand[] {
+export function conditionSignals(node: ConditionNode | undefined, includePresence = true): SignalOperand[] {
   const result: SignalOperand[] = [];
   const operand = (item: ConditionOperand) => { if (item.kind === 'signal') result.push(item); else if (item.kind === 'mask') { operand(item.value); operand(item.mask); } };
   const visit = (item: ConditionNode | undefined) => {
     if (!item) return;
     if (item.kind === 'compare') { operand(item.left); operand(item.right); }
     else if (item.kind === 'changes') result.push(item.signal);
+    else if (item.kind === 'present') { if (includePresence) result.push(item.signal); }
     else if ('items' in item) item.items.forEach(visit);
     else visit(item.item);
   };
   visit(node); return result;
 }
 
-/** True when the condition reads a frame field (`id`, `ch`, `dir`, `dlc`, `data[n]`, `time`). */
+export function conditionUsesSignalPresence(node: ConditionNode): boolean {
+  if (node.kind === 'present') return true;
+  if ('items' in node) return node.items.some(conditionUsesSignalPresence);
+  return (node.kind === 'hold' || node.kind === 'not') && conditionUsesSignalPresence(node.item);
+}
+
+/** True when the condition reads frame fields or tests whether a frame carries a Signal. */
 export function conditionUsesFrameFields(node: ConditionNode | undefined, includeTime = true): boolean {
   const operand = (item: ConditionOperand): boolean => (item.kind === 'field' && (includeTime || item.field !== 'time'))
     || item.kind === 'data' || (item.kind === 'mask' && (operand(item.value) || operand(item.mask)));
   const visit = (item: ConditionNode | undefined): boolean => {
     if (!item) return false;
     if (item.kind === 'compare') return operand(item.left) || operand(item.right);
+    if (item.kind === 'present') return true;
     if (item.kind === 'changes') return false;
     if ('items' in item) return item.items.some(visit);
     return visit(item.item);
@@ -294,7 +308,7 @@ function directionNames(node: ConditionNode): ReadonlySet<SignalOperand> {
   const visit = (item: ConditionNode) => {
     if (item.kind === 'compare') { if (isDir(item.left) && bare(item.right)) result.add(item.right); if (isDir(item.right) && bare(item.left)) result.add(item.left); }
     else if ('items' in item) item.items.forEach(visit);
-    else if (item.kind !== 'changes') visit(item.item);
+    else if (item.kind === 'hold' || item.kind === 'not') visit(item.item);
   };
   visit(node); return result;
 }

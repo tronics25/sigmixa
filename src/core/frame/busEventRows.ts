@@ -28,7 +28,7 @@ function appliesToEvents(node: ConditionNode, ids: ReadonlyMap<SignalOperand, st
     case 'and': case 'or': return node.items.every((item) => appliesToEvents(item, ids));
     case 'not': return appliesToEvents(node.item, ids);
     // `changes` reads a Signal; `for` needs a condition that lasts, which an event (a moment) has not.
-    case 'changes': case 'hold': return false;
+    case 'present': case 'changes': case 'hold': return false;
   }
 }
 
@@ -41,7 +41,7 @@ let eventCondition: { readonly text: string; readonly names: readonly ConditionS
  */
 function eventConditionOf(text: string, names: readonly ConditionSignalName[], reference: TimeReference | undefined, end: number | undefined): ((event: BusEvent) => boolean) | undefined {
   if (eventCondition?.text === text && eventCondition.names === names && eventCondition.reference === reference && eventCondition.end === end) return eventCondition.test;
-  const node = parseCondition(text).node;
+  const node = parseCondition(text, { signalPresence: true }).node;
   const resolved = node ? resolveConditionSignals(node, names) : undefined;
   let test: ((event: BusEvent) => boolean) | undefined;
   if (node && resolved && 'ids' in resolved && appliesToEvents(node, resolved.ids)) {

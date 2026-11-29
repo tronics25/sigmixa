@@ -1,4 +1,4 @@
-import { conditionUsesFrameFields, type CompareOperator, type ConditionNode, type ConditionOperand, type SignalOperand } from './conditionExpression';
+import { conditionSignals, conditionUsesFrameFields, type CompareOperator, type ConditionNode, type ConditionOperand, type SignalOperand } from './conditionExpression';
 import { conditionClockComparisons, conditionTimeValues } from './conditionTime';
 import { compareTimes, timeFromStart, timeTicks, timestampAtOrAfterTicks } from '../time/timeLiteral';
 import type { TimeReference } from '../time/timeFormat';
@@ -76,6 +76,7 @@ export class ConditionRunner {
 
   /** The log's clock: `time` is seconds from its measurement start, at the log's time resolution (`timeFromStart`). */
   readonly timeReference: TimeReference | undefined;
+  private readonly rowHasSignal?: (rowIndex: number, signalId: string) => boolean;
   /** The values compared with `time`, in seconds from the start, each read by how it is written (`conditionTimeValues`). */
   private readonly timeValues: ReadonlyMap<ConditionOperand, number>;
 
@@ -83,10 +84,20 @@ export class ConditionRunner {
    * `timeReference`: the log's clock, by which `time` and the times compared with it are read (none: the log's seconds);
    * `timeEnd`: the log's last timestamp, by which a time of day past midnight is read (see `timestampOfTimeLiteral`).
    */
-  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: { readonly timeReference?: TimeReference; readonly timeEnd?: number } = {}) {
+  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: {
+    readonly timeReference?: TimeReference;
+    readonly timeEnd?: number;
+    readonly rowHasSignal?: (rowIndex: number, signalId: string) => boolean;
+  } = {}) {
+    this.rowHasSignal = options.rowHasSignal;
     this.timeReference = options.timeReference;
     this.timeValues = conditionTimeValues(node, options.timeReference, options.timeEnd);
-    for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found, this.timeReference)); }
+    for (const operand of conditionSignals(node, false)) {
+      const id = signalIds.get(operand);
+      if (id === undefined || this.held.has(id)) continue;
+      const found = series(id);
+      if (found) this.held.set(id, new HeldValue(found, this.timeReference));
+    }
   }
 
   /**
@@ -110,12 +121,12 @@ export class ConditionRunner {
     return next;
   }
 
-  evaluate(time: number, frame?: ConditionFrame): boolean {
+  evaluate(time: number, frame?: ConditionFrame, rowIndex?: number): boolean {
     if (compareTimes(time, this.lastTime, this.timeReference) < 0) this.holds.clear();
     this.lastTime = time;
     for (const value of this.held.values()) value.moveTo(time);
     this.since = time;
-    const result = this.test(this.node, time, frame);
+    const result = this.test(this.node, time, frame, rowIndex);
     if (this.clockComparisons?.length) this.nextClockTime = this.clockChangeAfter(time, this.clockComparisons, frame);
     if (this.node.kind === 'hold' && result) this.since = this.holds.get(this.node)?.since ?? time;
     return result;
@@ -126,8 +137,8 @@ export class ConditionRunner {
    * moment a holding `for` is met), so a row asked for afterwards at `time` sees what happened between rows: a `for`
    * that stopped holding in between starts again.
    */
-  advanceBefore(time: number, previousFrame?: ConditionFrame): void {
-    for (let next = this.nextTime(); compareTimes(next, time, this.timeReference) < 0; next = this.nextTime()) this.evaluate(next, previousFrame);
+  advanceBefore(time: number, previousFrame?: ConditionFrame, previousRowIndex?: number): void {
+    for (let next = this.nextTime(); compareTimes(next, time, this.timeReference) < 0; next = this.nextTime()) this.evaluate(next, previousFrame, previousRowIndex);
   }
 
   private clockChangeAfter(time: number, comparisons: ReturnType<typeof conditionClockComparisons>, frame?: ConditionFrame): number {
@@ -166,15 +177,19 @@ export class ConditionRunner {
   /** True when the frame carries a sample of a Signal the condition reads (its value is taken from that frame). */
   readsSignal(signalId: string): boolean { return this.held.has(signalId); }
 
-  private test(node: ConditionNode, time: number, frame?: ConditionFrame): boolean {
+  private test(node: ConditionNode, time: number, frame?: ConditionFrame, rowIndex?: number): boolean {
     switch (node.kind) {
-      case 'and': { let all = true; for (const item of node.items) if (!this.test(item, time, frame)) all = false; return all; }
-      case 'or': { let any = false; for (const item of node.items) if (this.test(item, time, frame)) any = true; return any; }
-      case 'not': return !this.test(node.item, time, frame);
+      case 'and': { let all = true; for (const item of node.items) if (!this.test(item, time, frame, rowIndex)) all = false; return all; }
+      case 'or': { let any = false; for (const item of node.items) if (this.test(item, time, frame, rowIndex)) any = true; return any; }
+      case 'not': return !this.test(node.item, time, frame, rowIndex);
+      case 'present': {
+        const id = this.signalIds.get(node.signal);
+        return id !== undefined && rowIndex !== undefined && this.rowHasSignal?.(rowIndex, id) === true;
+      }
       case 'changes': { const held = this.heldOf(node.signal); return Boolean(held && compareTimes(held.changedAt, time, this.timeReference) === 0); }
       case 'hold': {
         // Every part is evaluated each time (not short-circuited), so each `for` sees every time.
-        const inner = this.test(node.item, time, frame);
+        const inner = this.test(node.item, time, frame, rowIndex);
         if (!inner) { this.holds.delete(node); return false; }
         let hold = this.holds.get(node);
         if (!hold) {

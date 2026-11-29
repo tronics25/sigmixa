@@ -13,6 +13,7 @@ export class ConditionFrameMatcher {
   private next = 0; private decidedThrough = -1;
   private advanceClock?: boolean;
   private previousFrame?: ConditionFrame;
+  private previousOrdinal?: number;
 
   constructor(
     private readonly runner: ConditionRunner,
@@ -43,10 +44,10 @@ export class ConditionFrameMatcher {
       if (!frame) continue;
       this.advanceClock ??= this.runner.scheduleClockFrom(Math.min(this.logStart ?? frame.timestamp, frame.timestamp), frame);
       if (this.advanceClock) {
-        this.runner.advanceBefore(frame.timestamp, this.previousFrame);
-        this.previousFrame = frame;
+        this.runner.advanceBefore(frame.timestamp, this.previousFrame, this.previousOrdinal);
+        this.previousFrame = frame; this.previousOrdinal = candidate;
       }
-      if (this.runner.evaluate(frame.timestamp, frame)) this.found[candidate >> 3] |= 1 << (candidate & 7);
+      if (this.runner.evaluate(frame.timestamp, frame, candidate)) this.found[candidate >> 3] |= 1 << (candidate & 7);
     }
     this.decidedThrough = ordinal;
   }

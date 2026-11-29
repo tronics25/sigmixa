@@ -63,6 +63,51 @@ test('the RAW Log keeps the rows a condition matches, reading other frames\' Sig
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a bracketed Signal alone matches the RAW frame that carries it, even if its value is zero', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-presence-'));
+  const file = path.join(root, 'presence.asc');
+  fs.writeFileSync(file, [
+    'base hex timestamps absolute',
+    '0 1 100 Tx d 2 00 00',
+    '1 1 200 Tx d 2 00 00',
+    '1 1 100 Tx d 2 00 00',
+    '2 1 200 Rx d 2 00 01',
+    '3 1 200 Tx d 1 00',
+    '4 1 200 Tx d 2 00 02',
+    '',
+  ].join('\n'));
+  const project = { ...emptyProject(), frames: [
+    { id: 'engine', name: 'Engine', canId: 0x100, extended: false, frameLength: 2, origin: { type: 'manual' }, signals: [signal('speed', 'Speed', 0)] },
+    { id: 'brake', name: 'Brake', canId: 0x200, extended: false, frameLength: 2, origin: { type: 'manual' }, signals: [signal('pressure', 'Brake Pressure', 1)] },
+  ] } as never;
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const names = doc.conditionNames();
+    const text = 'dir == Tx and [Brake Pressure]';
+    const box = rawBoxFilter(text, Number);
+    assert.deepEqual(box, { condition: '[Brake Pressure]', direction: 'Tx' });
+    assert.equal(conditionProblem(box.condition, names), undefined);
+    assert.equal(conditionProblem(text, names, { frameFields: 'direction', signalPresence: true }), undefined);
+    assert.ok(conditionProblem(box.condition, names, { frameFields: false }));
+    const rows = (filter: { condition: string }) => doc.query({ offset: 0, limit: 100, filter }, project, 1).rows.map(({ time, canId }) => [time, canId]);
+    assert.deepEqual(rows(box), [[1, '200'], [4, '200']], 'zero counts, and another frame at the same timestamp does not');
+    assert.deepEqual(rows({ condition: text }), rows(box), 'same result when the direction is in the expression');
+    assert.deepEqual(rows({ condition: '[Brake].[Brake Pressure]' }), [[1, '200'], [2, '200'], [4, '200']]);
+    assert.deepEqual(rows({ condition: 'not [Brake Pressure]' }), [[0, '100'], [1, '100'], [3, '200']], 'no sample on the short frame');
+    assert.deepEqual(rows({ condition: '[Brake Pressure] and [Brake Pressure] > 0' }), [[2, '200'], [4, '200']]);
+    assert.deepEqual(rows({ condition: '[Brake Pressure] or id == 0x100' }), [[0, '100'], [1, '200'], [1, '100'], [2, '200'], [4, '200']]);
+    const table = (expression: string) => {
+      doc.setTableCondition(expression);
+      return doc.signalTablePage(['speed', 'pressure'], 0, 100).rows.map((row) => row.timestamp);
+    };
+    assert.deepEqual(table('[Brake Pressure]'), [1, 2, 4]);
+    assert.deepEqual(table(text), [1, 4], 'Table reads direction from each row’s frame');
+    assert.deepEqual(table('not [Brake Pressure]'), [0, 1], 'the other row at the same timestamp stays separate');
+    assert.equal(await doc.findConditionIntervals({ start: '[Brake Pressure]', margin: 0 }, () => false), undefined);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('C191: in a log with a Signal named Rx, `dir == Rx` keeps the Rx rows as the direction filter does, also beside a time bound', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-dir-'));
   (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];

@@ -19,7 +19,7 @@ export function conditionClockComparisons(node: ConditionNode): ClockComparison[
       if (isTime(item.left)) found.push({ other: item.right, operator: item.operator, timeOnLeft: true });
       else if (isTime(item.right)) found.push({ other: item.left, operator: item.operator, timeOnLeft: false });
     } else if ('items' in item) item.items.forEach(visit);
-    else if (item.kind !== 'changes') visit(item.item);
+    else if (item.kind === 'hold' || item.kind === 'not') visit(item.item);
   };
   visit(node);
   return found;
