@@ -172,3 +172,16 @@ test('the RAW Log\'s box offers its frame fields with the Signals, and a field\'
   assert.equal(conditionChoices('[Speed] > ', 10, names, false, extras), undefined, 'a Signal\'s value is typed');
   assert.equal(conditionChoices('dir == Tx ', 10, names, false, extras)?.kind, 'joiner', 'after a field\'s value: and, or');
 });
+
+test('a name in brackets is always a Signal: [Rx] and [Tx] are not direction names', () => {
+  for (const text of ['[Rx] != "Tx"', '[Tx] != "Rx"', 'dir == [Tx]']) {
+    const resolved = resolveConditionSignals(parseCondition(text).node!, names);
+    assert.ok('error' in resolved && /not in this log/.test(resolved.error.message), `${text}: ${JSON.stringify(resolved)}`);
+  }
+  const withLink = [...names, { id: 'rx', frame: 'Link', name: 'Rx' }];
+  const resolved = resolveConditionSignals(parseCondition('[Rx] != "Tx"').node!, withLink);
+  assert.ok('ids' in resolved && [...resolved.ids.values()].includes('rx'));
+  // Bare Rx / Tx beside `dir` stay direction names when the log has no such Signal.
+  const bare = resolveConditionSignals(parseCondition('dir == Tx').node!, names);
+  assert.ok('ids' in bare && bare.ids.size === 0);
+});

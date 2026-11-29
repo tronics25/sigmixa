@@ -331,13 +331,15 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** The indexes (in `busEvents.all()`) of the events the RAW filter shows. */
   private listedBusEvents(filter: BusEventFilter | undefined): number[] {
     const all = this.busEvents.all(); const listed: number[] = [];
-    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter)) listed.push(index);
+    // The condition's Signals are resolved as for the frames, so a Signal named Rx or Tx is not read as a direction.
+    const names = filter?.condition?.trim() ? this.conditionNames() : undefined;
+    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter, names)) listed.push(index);
     return listed;
   }
 
   /** The events the filter shows and, for each, the frames it shows at or before its time (the last page query's filter). */
   private busEventPlaces(scoped: BusEventFilter | undefined, matched: number): { readonly indexes: readonly number[]; readonly ranks: Int32Array } {
-    const key = JSON.stringify([scoped ?? {}, this.store.generation, this.busEvents.generation, matched]);
+    const key = JSON.stringify([scoped ?? {}, this.store.generation, this.busEvents.generation, matched, this.projectRevision, this.signalStore.generation]);
     if (this.busEventRanks?.key === key) return this.busEventRanks;
     const all = this.busEvents.all(); const indexes = this.listedBusEvents(scoped);
     const ranks = new Int32Array(indexes.length);

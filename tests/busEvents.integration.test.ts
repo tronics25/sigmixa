@@ -40,6 +40,22 @@ test('bus events follow the RAW filter: channel, time, direction, CAN ID, keywor
   assert.ok(!busEventMatches(event, { search: '(', searchRegex: true }));
 });
 
+test('a Signal named Rx or Tx in brackets is a Signal, so a condition on it lists no bus event', () => {
+  const event = { timestamp: 2, channel: 1, kind: 'errorFrame' as const, direction: 'Rx' as const };
+  const names = [{ id: 'rx', frame: 'Link', name: 'Rx' }, { id: 'tx', frame: 'Link', name: 'Tx' }];
+  for (const condition of ['[Rx] != "Tx"', '[Tx] != "Rx"', '[Link].[Rx] != "Tx"']) {
+    assert.ok(!busEventMatches(event, { condition }, names), `${condition}: reads a Signal`);
+    assert.ok(!busEventMatches(event, { condition }), `${condition}: a Signal even when the log has none of that name`);
+  }
+  // Bare Rx / Tx are Signals too when the log has Signals of those names (as on frames).
+  assert.ok(!busEventMatches(event, { condition: 'Rx != "Tx"' }, names));
+  assert.ok(!busEventMatches(event, { condition: 'dir == Rx' }, names));
+  // Without such Signals they are direction names, beside `dir`.
+  assert.ok(busEventMatches(event, { condition: 'dir == Rx' }));
+  assert.ok(!busEventMatches(event, { condition: 'dir == Tx' }));
+  assert.ok(busEventMatches(event, { condition: 'dir == "Rx" and time >= 2' }, names));
+});
+
 test('error states: thresholds, and a channel reports only changes', () => {
   assert.deepEqual([stateFromCounters(0, 0), stateFromCounters(96, 0), stateFromCounters(0, 127), stateFromCounters(0, 128), stateFromCounters(255, 0), stateFromCounters(256, 0)], ['errorActive', 'errorWarning', 'errorWarning', 'errorPassive', 'errorPassive', 'busOff']);
   const list = new BusEventList();

@@ -16,7 +16,8 @@ export interface ConditionError { readonly message: string; readonly japanese: s
 
 export type CompareOperator = '>' | '>=' | '<' | '<=' | '==' | '!=';
 export type FrameField = 'id' | 'ch' | 'dir' | 'dlc' | 'time';
-export interface SignalOperand { readonly kind: 'signal'; readonly frame?: string; readonly name: string; readonly start: number; readonly end: number }
+/** `bracketed`: written in brackets (`[Rx]`), so always a Signal, never a direction name. */
+export interface SignalOperand { readonly kind: 'signal'; readonly frame?: string; readonly name: string; readonly bracketed?: true; readonly start: number; readonly end: number }
 export type ConditionOperand =
   | SignalOperand
   | { readonly kind: 'number'; readonly value: number }
@@ -188,8 +189,8 @@ function signalOperand(token: ConditionToken): SignalOperand {
   if (text.startsWith('[')) {
     const close = text.indexOf(']');
     const first = text.slice(1, close).trim();
-    if (close + 1 < text.length) return { kind: 'signal', frame: first, name: text.slice(close + 3, -1).trim(), start: token.start, end: token.end };
-    return { kind: 'signal', name: first, start: token.start, end: token.end };
+    if (close + 1 < text.length) return { kind: 'signal', frame: first, name: text.slice(close + 3, -1).trim(), bracketed: true, start: token.start, end: token.end };
+    return { kind: 'signal', name: first, bracketed: true, start: token.start, end: token.end };
   }
   const dot = text.indexOf('.');
   return dot > 0 ? { kind: 'signal', frame: text.slice(0, dot), name: text.slice(dot + 1), start: token.start, end: token.end } : { kind: 'signal', name: text, start: token.start, end: token.end };
@@ -258,8 +259,8 @@ export function resolveSignal(operand: SignalOperand, names: readonly ConditionS
 export function resolveConditionSignals(node: ConditionNode, names: readonly ConditionSignalName[]): { readonly ids: ReadonlyMap<SignalOperand, string> } | { readonly error: ConditionError } {
   const ids = new Map<SignalOperand, string>();
   for (const operand of conditionSignals(node)) {
-    // `dir == Tx`: Rx and Tx are direction names there, not Signals.
-    if (/^(rx|tx)$/i.test(operand.name) && operand.frame === undefined && !names.some((item) => item.name.toLowerCase() === operand.name.toLowerCase())) continue;
+    // `dir == Tx`: bare Rx and Tx are direction names there, unless the log has Signals of those names; `[Tx]` is a Signal.
+    if (!operand.bracketed && operand.frame === undefined && /^(rx|tx)$/i.test(operand.name) && !names.some((item) => item.name.toLowerCase() === operand.name.toLowerCase())) continue;
     const resolved = resolveSignal(operand, names);
     if ('error' in resolved) return { error: resolved.error };
     ids.set(operand, resolved.id);
