@@ -11,7 +11,7 @@ import { busEventMatches } from '../src/core/frame/busEventRows';
 import type { BusEvent } from '../src/core/frame/busEvent';
 import { conditionProblem } from '../src/webview/shared/conditionInput';
 import { rawBoxFilter } from '../src/webview/raw/rawFormParts';
-import { boxTimestamp, setTimeReference } from '../src/webview/shared/timeDisplay';
+import { boxTimestamp, setTimeReference, setTimeSpanEnd } from '../src/webview/shared/timeDisplay';
 
 const signal = (id: string, name: string, byteOffset: number) => ({ id, name, unit: '', byteOffset, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'big', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } });
 
@@ -238,4 +238,31 @@ test('C192: a time in the condition and a row\'s time are compared exactly: `tim
       } finally { setTimeReference(undefined); }
     } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
   }
+});
+
+test('C193: the log\'s span is its frames, bus events and measured values: bus events after the last frame past midnight are within it', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-span-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+  const file = path.join(root, 'run.asc');
+  // Started 23:58; frames to 23:59, error frames at 00:01 and 00:03 the next day.
+  const lines = ['base hex timestamps absolute', '0.000000 1 100 Rx d 1 00', '60.000000 1 100 Rx d 1 00', '180.000000 1 ErrorFrame', '300.000000 1 ErrorFrame'];
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const start = Date.UTC(2026, 7, 30, 23, 58, 0) / 1000;
+    const reference = { start, offset: start };
+    (doc as unknown as { reference: unknown }).reference = reference;
+    assert.equal(doc.timeEnd, 300, 'the last record is the 00:03 error frame');
+    assert.deepEqual(doc.timelineRange, { start: 0, end: 300 });
+    const events = (filter: object) => doc.query({ offset: 0, limit: 100, filter: { ...filter, busEvents: true } }, emptyProject(), 1).rows.map((row) => row.time);
+    assert.deepEqual(events({}), [180, 300]);
+    assert.deepEqual(events({ condition: 'time >= 00:02' }), [300], '00:02 is the next day\'s: only the 00:03 event');
+    assert.deepEqual(events({ condition: 'time >= 00:02 or ch == 9' }), [300], 'with or');
+    // The box's bound, read with the end the screen is sent.
+    setTimeReference(reference as never); setTimeSpanEnd(doc.timeEnd);
+    try { assert.deepEqual(events(rawBoxFilter('time >= 00:02', boxTimestamp)), [300], 'in the box (a time bound)'); }
+    finally { setTimeReference(undefined); setTimeSpanEnd(undefined); }
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });

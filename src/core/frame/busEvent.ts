@@ -106,10 +106,14 @@ export class BusEventList {
   private readonly states = new Map<number, BusEventKind>();
   private sorted = true;
   private version = 0;
+  private first = Infinity;
+  private last = -Infinity;
   dropped = 0;
   constructor(readonly limit = BUS_EVENT_LIMIT) {}
   get length(): number { return this.items.length; }
   get generation(): number { return this.version; }
+  /** The first and last event's times; undefined while there is none. */
+  get timeRange(): { readonly start: number; readonly end: number } | undefined { return this.items.length ? { start: this.first, end: this.last } : undefined; }
   add(event: BusEvent): void {
     if (!Number.isFinite(event.timestamp)) return;
     if (isStateEvent(event.kind)) {
@@ -122,6 +126,7 @@ export class BusEventList {
     const last = this.items[this.items.length - 1];
     if (last && last.timestamp > event.timestamp) this.sorted = false;
     this.items.push(event); this.ids.push(this.nextId++); this.version++;
+    this.first = Math.min(this.first, event.timestamp); this.last = Math.max(this.last, event.timestamp);
   }
   /** Every event, in time order (events at the same time stay in the order they were read). */
   all(): readonly BusEvent[] {
@@ -143,5 +148,5 @@ export class BusEventList {
     if (this.positionsVersion !== this.version) { this.positions.clear(); this.ids.forEach((value, index) => this.positions.set(value, index)); this.positionsVersion = this.version; }
     return this.positions.get(id);
   }
-  clear(): void { this.items.length = 0; this.ids.length = 0; this.states.clear(); this.sorted = true; this.dropped = 0; this.version++; }
+  clear(): void { this.items.length = 0; this.ids.length = 0; this.states.clear(); this.sorted = true; this.dropped = 0; this.first = Infinity; this.last = -Infinity; this.version++; }
 }

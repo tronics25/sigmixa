@@ -3,6 +3,7 @@ import { ConditionRunner, findIntervals, type IntervalResult } from '../../core/
 export const CONDITION_SEARCH_LIMIT = 10_000;
 import { conditionUsesFrameFields, parseCondition, resolveConditionSignals, type ConditionSignalName } from '../../core/condition/conditionExpression';
 import { conditionTimeError } from '../../core/condition/conditionTime';
+import { logSpan } from '../../core/timeline/timeline';
 import { conditionCandidates, ConditionFrameMatcher } from '../../core/condition/conditionFrames';
 import { conditionSignalNames } from './conditionNames';
 import { decodedExplanation } from '../../core/manual/decodedExplanation';
@@ -240,13 +241,10 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   get isParsing(): boolean { return this.parsing; }
-  /** The time range of the frames and of the measured signals (of an MDF or CSV log) together. */
+  /** The log's span (`wholeRange`) inside an opened Clip. */
   get timelineRange(): { readonly start: number; readonly end: number } | undefined { const range = this.wholeRange(); return range && intersectRange(range, this.scope); }
-  /** The frames' and the measured signals' time range together, before any Clip limits it. */
-  private wholeRange(): { readonly start: number; readonly end: number } | undefined {
-    const frames = this.store.timeRange; const measured = this.mdfRange;
-    return frames && measured ? { start: Math.min(frames.start, measured.start), end: Math.max(frames.end, measured.end) } : frames ?? measured;
-  }
+  /** The log's span: its frames, bus events and measured values (of an MDF or CSV log) together, before any Clip limits it. */
+  private wholeRange(): { readonly start: number; readonly end: number } | undefined { return logSpan(this.store.timeRange, this.busEvents.timeRange, this.mdfRange); }
   /** Every time a measured signal has a sample, sorted, once (for stepping through a log without frames). */
   private measuredTimes?: Float64Array;
   private measuredTimeList(): Float64Array {
@@ -273,7 +271,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   whenReady(): Promise<LogParseSummary> { return this.parseTask; }
   /** Where the log's timestamps sit on its recording clock; undefined while unknown or when the file does not say. */
   get timeReference(): TimeReference | undefined { return this.reference; }
-  /** The log's last timestamp (its frames and measured values, a Clip's whole file included), by which a condition's time of day past midnight is read. */
+  /** The log's last timestamp (its frames, bus events and measured values, a Clip's whole file included), by which a condition's time of day past midnight is read. */
   get timeEnd(): number | undefined { return this.wholeRange()?.end; }
   private exportTime(timestamp: number, mode: TimeDisplayMode | undefined, seconds: (value: number) => string): string { return formatExportTime(timestamp, mode ?? 'datetime', this.reference, seconds); }
   /**
@@ -700,10 +698,10 @@ export class RawLogDocument implements vscode.CustomDocument {
 
   private signalSeriesNow(selectedIds: readonly string[], range: { start: number; end: number } | undefined, maxPoints: number, joined: boolean, bounds?: { start: number; end: number }) {
     const boundedMaxPoints = Math.max(2, Math.min(10_000, Math.floor(maxPoints)));
-    // The time axis also covers the whole log (its frames and measured signals), so every graph of a log has the same axis
+    // The time axis also covers the whole log (its span: frames, bus events and measured signals), so every graph of a log has the same axis
     // and the Trace position can always be drawn at its true time.
     const extent = this.signalStore.fullRange(selectedIds); const log = this.wholeRange();
-    const fullRange = intersectRange(extent && log ? { start: Math.min(extent.start, log.start), end: Math.max(extent.end, log.end) } : extent, this.scope);
+    const fullRange = intersectRange(extent && logSpan(extent, log), this.scope);
     const requestedRange = intersectRange(range, this.scope);
     if (range && this.scope && !requestedRange) return { range: fullRange, series: [] };
     return { range: fullRange, series: this.signalStore.seriesSlice(selectedIds, requestedRange, boundedMaxPoints, bounds ? intersectRange(bounds, this.scope) : this.scope, joined) };
@@ -1263,7 +1261,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   async findConditionIntervals(search: { readonly start: string; readonly end?: string; readonly within?: number; readonly margin: number }, stopped: () => boolean): Promise<IntervalResult | undefined> {
     const start = this.conditionRunner(search.start); const end = search.end?.trim() ? this.conditionRunner(search.end) : undefined;
     if (!start || (search.end?.trim() && !end)) return undefined;
-    // The whole log: its frames and its measured values (an MF4 log may have values after its last frame).
+    // The whole log: its frames, bus events and measured values (an MF4 log may have values after its last frame).
     const bounds = this.wholeRange();
     const within = search.within !== undefined && Number.isFinite(search.within) && search.within >= 0 ? search.within : undefined;
     const margin = Number.isFinite(search.margin) && search.margin > 0 ? search.margin : 0;

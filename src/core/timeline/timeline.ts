@@ -2,6 +2,17 @@ import type { SignalSample } from '../signal/signal';
 
 export interface TimeRange { readonly start: number; readonly end: number; }
 
+/**
+ * A log's span: from the first to the last of every record it holds, given as each kind's range (frames, bus events,
+ * measured values; absent: none of that kind). The one span for every place that needs where a log starts and ends:
+ * reading a time of day past midnight, the timeline, Visualize's condition search.
+ */
+export function logSpan(...ranges: readonly (TimeRange | undefined)[]): TimeRange | undefined {
+  let start = Infinity; let end = -Infinity;
+  for (const range of ranges) if (range) { start = Math.min(start, range.start); end = Math.max(end, range.end); }
+  return start <= end ? { start, end } : undefined;
+}
+
 export function downsampleEven<T>(items: readonly T[], limit: number): readonly T[] {
   const count = Math.max(0, Math.floor(limit));
   if (count === 0 || items.length === 0) return [];
