@@ -7,6 +7,9 @@ import * as vscode from 'vscode';
 import { RawLogDocument } from '../src/extension/editors/rawLogDocument';
 import { PluginRegistry } from '../src/core/plugin/pluginHost';
 import { emptyProject } from '../src/core/project/schema';
+import { busEventMatches } from '../src/core/frame/busEventRows';
+import type { BusEvent } from '../src/core/frame/busEvent';
+import { conditionProblem } from '../src/webview/shared/conditionInput';
 
 const signal = (id: string, name: string, byteOffset: number) => ({ id, name, unit: '', byteOffset, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'big', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } });
 
@@ -100,5 +103,59 @@ test('time in the RAW Log\'s condition is seconds from the measurement start, as
     // `time >= 2` alone: the screen sends the bound as a timestamp, 2 s from the start = 7.
     const alone = total({ timeStart: 7 }); assert.equal(alone, 80);
     assert.equal(total({ condition: 'time >= 2 or id == 0x7FF' }), alone, 'with `or` the condition reads time as the bound does');
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('C190: time is read by how it is written: a clock time and Unix seconds select the same rows as the same moment in seconds from the start', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-clock-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+  const file = path.join(root, 'run.asc');
+  const lines = ['base hex timestamps absolute'];
+  for (let index = 0; index < 100; index++) lines.push(`${(5 + index / 10).toFixed(6)} 1 100 Rx d 1 00`);
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    // As an ASC log with a `date` line has it: timestamps are seconds from the start, which was 2026-08-30 10:00:00.
+    const start = Date.UTC(2026, 7, 30, 10, 0, 0) / 1000;
+    (doc as unknown as { reference: unknown }).reference = { start, offset: start };
+    const total = (condition: string) => doc.query({ offset: 0, limit: 1000, filter: { condition } }, emptyProject(), 1).total;
+    for (const [operator, expected] of [['>=', 80], ['>', 79]] as const) {
+      assert.equal(total(`time ${operator} 7`), expected, `time ${operator} 7`);
+      for (const written of ['10:00:07', '10:00:07.000', '2026-08-30T10:00:07', String(start + 7)]) {
+        assert.equal(total(`time ${operator} ${written}`), expected, `time ${operator} ${written} alone`);
+        assert.equal(total(`time ${operator} ${written} or id == 0x7FF`), expected, `time ${operator} ${written} with or`);
+      }
+    }
+    assert.equal(total('time >= 10:00:07 and time <= 10:00:07.5'), 6, 'a clock range');
+    // Bus events read time the same way.
+    const reference = { start, offset: start };
+    const event = (timestamp: number) => ({ kind: 'errorFrame', timestamp, channel: 1 }) as BusEvent;
+    assert.deepEqual([6, 7, 8].map((timestamp) => busEventMatches(event(timestamp), { condition: 'time >= 10:00:07' }, [], reference as never)), [false, true, true]);
+    assert.deepEqual([6, 7, 8].map((timestamp) => busEventMatches(event(timestamp), { condition: `time >= ${start + 7} or ch == 9` }, [], reference as never)), [false, true, true]);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('C190: in a log without a measurement start, a clock time or Unix seconds is an error, not a guess', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-nostart-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+  const file = path.join(root, 'run.asc');
+  const lines = ['base hex timestamps absolute'];
+  for (let index = 0; index < 100; index++) lines.push(`${(5 + index / 10).toFixed(6)} 1 100 Rx d 1 00`);
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const total = (condition: string) => doc.query({ offset: 0, limit: 1000, filter: { condition } }, emptyProject(), 1).total;
+    assert.equal(total('time >= 7'), 80, 'seconds are the log\'s seconds');
+    for (const condition of ['time >= 10:00:07', 'time >= 10:00:07 or id == 0x7FF', 'time >= 1790000000']) {
+      assert.equal(total(condition), 0, `${condition}: no row`);
+      const problem = conditionProblem(condition, [], { timeReference: undefined });
+      assert.ok(problem && /measurement start/.test(problem.message) && /計測開始/.test(problem.japanese), `${condition}: ${problem?.message}`);
+      assert.equal(condition.slice(problem!.start, problem!.end), condition.includes(':') ? '10:00:07' : '1790000000', 'the time is marked');
+    }
+    assert.equal(conditionProblem('time >= 7', [], { timeReference: undefined }), undefined);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });

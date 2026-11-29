@@ -213,7 +213,7 @@ test('time in a condition is seconds from the measurement start, as the RAW Log\
   // A BLF-like log: timestamps are clock seconds, the measurement started at 1000 s.
   const node = parseCondition('time >= 2 or id == 0x7FF').node!;
   const frame = (timestamp: number) => ({ canId: 0x100, channel: 1, direction: 'Rx' as const, dlcCode: 8, data: new Uint8Array(8), timestamp });
-  const runner = new ConditionRunner(node, new Map(), () => undefined, { timeOrigin: 1000 });
+  const runner = new ConditionRunner(node, new Map(), () => undefined, { timeReference: { start: 1000, offset: 0 } });
   assert.equal(runner.evaluate(1001, frame(1001)), false, '1 s from the start');
   assert.equal(runner.evaluate(1002, frame(1002)), true, '2 s from the start');
 });

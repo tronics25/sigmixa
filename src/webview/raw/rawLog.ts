@@ -8,7 +8,6 @@ import { CONDITION_INPUT_STYLES, ConditionInput, conditionProblem } from '../sha
 import { CONDITION_FORM_STYLES, ConditionForm, type ConditionFormOwner } from '../shared/conditionForm';
 import { CONDITION_SEARCH_STYLES } from './conditionSearchPanel';
 import type { ConditionSignalName } from '../../core/condition/conditionExpression';
-import { attachNumberStepper } from '../shared/numberStepper';
 import { CHOICE_GROUP_STYLES, enhanceChoiceSelect, syncChoiceSelect } from '../shared/choiceGroup';
 import { DATA_TABLE_ROW_HEIGHT, DATA_TABLE_STYLES, FRAME_TABLE_LABELS, measureTableText, appendTableValue } from '../shared/dataTableStyle';
 import { ICON_BUTTON_STYLES, iconButton as styleIconButton } from '../shared/iconButton';
@@ -27,8 +26,9 @@ import { bindDecodedInspection, hideDecodedInspection } from './decodedInspectio
 import { addSelectionRange, removeSelectionIndex, selectionContains, selectionCount, type SelectionRange } from './selectionRanges';
 import { bindFindShortcut } from '../shared/findShortcut';
 import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
-import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeRangeLabel, timeReference, timestampFromBoxSeconds, boxSecondsLabel, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
+import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeRangeLabel, timeReference, boxTimestamp, boxTimeText, boxTimeLabel, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
 import { rawTimeBoundText } from './rawTimeBounds';
+import { timeLiteralKind, timestampOfTimeLiteral } from '../../core/time/timeLiteral';
 import { plainKeyword, rawBoxFilter, rawBoxParts, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
 
 declare function acquireVsCodeApi(): { postMessage(message: ToExtensionMessage): void; getState(): unknown; setState(value: unknown): void };
@@ -201,7 +201,7 @@ ${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_S
     <span class="condition-form-label">${t('Direction', '方向')}</span><div class="condition-form-line"><div id="direction-chips" class="content-mode" role="group" aria-label="${t('Filter by direction', '送受信方向で絞り込み')}"><button type="button" data-direction="">${t('All', 'すべて')}</button><button type="button" data-direction="Tx">Tx</button><button type="button" data-direction="Rx">Rx</button></div><select id="direction" hidden aria-hidden="true"><option value=""></option><option value="Rx">Rx</option><option value="Tx">Tx</option></select></div>
     <span class="condition-form-label">${t('Frames', 'フレーム')}</span><div class="condition-form-line"><select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option><option value="e2e">${t('E2E errors', 'E2Eエラー')}</option><option value="bus">${t('Bus events', 'バスイベント')}</option></select></div>
     <span class="condition-form-label">${t('Channel', 'チャネル')}</span><div class="condition-form-line"><select id="channel" aria-label="${t('Filter by channel', 'チャンネルで絞り込み')}"><option value="">${t('All channels', 'すべてのCH')}</option></select></div>
-    <span class="condition-form-label">${t('Time (s)', '時刻 (s)')}</span><div class="condition-form-line"><input id="time-start" type="number" step="any" size="8" placeholder="${t('From', '開始')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">〜<input id="time-end" type="number" step="any" size="8" placeholder="${t('To', '終了')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}"></div>
+    <span class="condition-form-label">${t('Time', '時刻')}</span><div class="condition-form-line"><input id="time-start" type="text" inputmode="decimal" spellcheck="false" size="14" placeholder="${t('From', '開始')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">〜<input id="time-end" type="text" inputmode="decimal" spellcheck="false" size="14" placeholder="${t('To', '終了')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}"></div>
     <span class="condition-form-label">${t('Keyword', 'キーワード')}</span><div class="condition-form-line"><input id="keyword" type="text" placeholder="${t('Name or content', '名前・内容')}" aria-label="${t('Keyword in Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワード')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button></div>
   </div>
   <div id="content-mode" class="content-mode" role="group" aria-label="${t('CONTENT display', 'CONTENT表示')}"><button type="button" data-content-mode="raw">RAW</button><button type="button" data-content-mode="decoded">Decoded</button></div>
@@ -497,11 +497,11 @@ function updateFilter(): void {
   filterTimer = window.setTimeout(() => {
     const searchInput = document.getElementById('search') as HTMLInputElement; const text = searchInput.value.trim();
     // The box's text is all the filter: made from it alone each time, so nothing of an earlier text is left (the form only shows it).
-    const box = rawBoxFilter(text, timestampFromBoxSeconds);
+    const box = rawBoxFilter(text, boxTimestamp);
     const { condition, keyword = '', direction, channel, timeStart, timeEnd } = box; const regex = Boolean(box.regex); const decodedText = box.decoded ?? '';
     // `time > 10` and `time < 10` leave out the row at exactly 10 s; the form's fields (>=, <=) keep it.
     const startExclusive = Boolean(box.timeStartExclusive); const endExclusive = Boolean(box.timeEndExclusive);
-    const bounds = startExclusive || endExclusive ? rawTimeRange(rawBoxParts(text).parts.map((part) => part.field)) : {};
+    const bounds = startExclusive || endExclusive ? rawTimeRange(rawBoxParts(text).parts.map((part) => part.field), boxTimestamp) : {};
     // A condition waits for the log's Signal names before it is checked and sent.
     conditionInput.refresh();
     if (condition && !conditionNames) return;
@@ -738,7 +738,9 @@ const rawOwner: ConditionFormOwner = {
       case 'dir': setDirection(part.value); break;
       case 'ch': { const select = document.getElementById('channel') as HTMLSelectElement; if (!Array.from(select.options).some((option) => option.value === part.value)) select.add(new Option(`CH ${part.value}`, part.value)); select.value = part.value; break; }
       case 'from': case 'to': {
-        (document.getElementById(part.field === 'from' ? 'time-start' : 'time-end') as HTMLInputElement).value = part.bound.value;
+        // Shown in the format times are shown in; the box keeps the time as written until the field is edited.
+        const input = document.getElementById(part.field === 'from' ? 'time-start' : 'time-end') as HTMLInputElement;
+        input.value = boxTimeText(part.bound.value); input.dataset.literal = part.bound.value; input.dataset.shown = input.value;
         break;
       }
       case 'decoded': (document.getElementById('decoded') as HTMLSelectElement).value = part.value; break;
@@ -755,14 +757,15 @@ const rawOwner: ConditionFormOwner = {
     // Every field from scratch, also what an earlier text left (C189): the text read next is all there is.
     rawLocked = undefined; setDirection(''); keywordInput.value = ''; setRegex(false);
     for (const id of ['decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = '';
+    for (const id of ['time-start', 'time-end']) { const input = document.getElementById(id) as HTMLInputElement; delete input.dataset.literal; delete input.dataset.shown; }
   },
   leading() {
     const value = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value.trim();
     const parts: string[] = [];
     if (directionSelect.value) parts.push(`dir == ${directionSelect.value}`);
     if (value('channel')) parts.push(`ch == ${value('channel')}`);
-    if (value('time-start') && Number.isFinite(Number(value('time-start')))) parts.push(rawTimeBoundText({ side: 'from', value: value('time-start'), exclusive: false }));
-    if (value('time-end') && Number.isFinite(Number(value('time-end')))) parts.push(rawTimeBoundText({ side: 'to', value: value('time-end'), exclusive: false }));
+    const start = timeFieldLiteral('time-start'); if (start) parts.push(rawTimeBoundText({ side: 'from', value: start, exclusive: false }));
+    const end = timeFieldLiteral('time-end'); if (end) parts.push(rawTimeBoundText({ side: 'to', value: end, exclusive: false }));
     if (value('decoded')) parts.push(({ true: 'decoded', false: 'not decoded', e2e: 'e2e errors', bus: 'bus events' } as Record<string, string>)[value('decoded')] ?? 'decoded');
     return parts;
   },
@@ -773,6 +776,15 @@ const rawOwner: ConditionFormOwner = {
   },
   setDisabled(disabled) { for (const cell of [...rawOwner.before!, ...rawOwner.after!]) cell.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input,select,button').forEach((control) => { control.disabled = disabled; }); },
 };
+/**
+ * The time a time field puts in the box: as it was written there while the field still shows it, else as typed, in any
+ * way of writing a time (so the box reads it as the field's format means it). Empty when it is no time yet.
+ */
+function timeFieldLiteral(id: string): string {
+  const input = document.getElementById(id) as HTMLInputElement; const typed = input.value.trim();
+  if (input.dataset.literal !== undefined && typed === input.dataset.shown) return input.dataset.literal;
+  return typed && timeLiteralKind(typed) ? typed : '';
+}
 /** Each part of the box checked on its own (a keyword is no condition); with `or`, the whole box as one condition. */
 function rawProblem(text: string): ReturnType<typeof conditionProblem> {
   if (!conditionNames) return undefined;
@@ -788,6 +800,10 @@ function rawProblem(text: string): ReturnType<typeof conditionProblem> {
   for (const part of parts) {
     if (part.field) {
       const keyword = part.field;
+      if (keyword.field === 'from' || keyword.field === 'to') {
+        const read = timestampOfTimeLiteral(keyword.bound.value, timeReference());
+        if ('error' in read) return { ...read.error, start: part.start, end: part.end, text: t(read.error.message, read.error.japanese) };
+      }
       if (keyword.field === 'keyword' && keyword.regex) try { void new RegExp(keyword.value, 'i'); } catch { return { message: 'Invalid Regular Expression', japanese: '正規表現が不正です', start: part.start, end: part.end, text: t('Invalid Regular Expression', '正規表現が不正です') }; }
       continue;
     }
@@ -798,7 +814,7 @@ function rawProblem(text: string): ReturnType<typeof conditionProblem> {
 }
 const RAW_FIELDS = [
   { label: 'dir', detail: t('direction · Tx, Rx', '方向 · Tx, Rx'), insert: 'dir' }, { label: 'ch', detail: t('channel', 'チャネル'), insert: 'ch' },
-  { label: 'time', detail: t('time · seconds from the start', '時刻 · 開始からの秒'), insert: 'time' }, { label: 'id', detail: 'CAN ID', insert: 'id' },
+  { label: 'time', detail: t('time · seconds from the start, Unix seconds or 10:00:00', '時刻 · 開始からの秒・Unix秒・10:00:00'), insert: 'time' }, { label: 'id', detail: 'CAN ID', insert: 'id' },
 ];
 const conditionInput = new ConditionInput(document.getElementById('search') as HTMLInputElement, () => conditionNames ?? [], () => { /* the search input's own listener updates the filter */ }, {
   problemOf: rawProblem,
@@ -815,7 +831,6 @@ regexButton.addEventListener('click', () => { setRegex(!regexEnabled); rawForm.w
 keywordInput.addEventListener('input', () => rawForm.write(false));
 document.getElementById('decoded')!.addEventListener('change', () => rawForm.write(false));
 document.getElementById('channel')!.addEventListener('change', () => rawForm.write(false));
-for (const id of ['time-start', 'time-end']) attachNumberStepper(document.getElementById(id) as HTMLInputElement);
 document.getElementById('time-start')!.addEventListener('input', () => rawForm.write(false));
 document.getElementById('time-end')!.addEventListener('input', () => rawForm.write(false));
 document.getElementById('raw-empty-clear')!.addEventListener('click', clearAllFilters);
@@ -853,15 +868,17 @@ document.addEventListener('keydown', (event) => {
 });
 document.querySelectorAll<HTMLElement>('.tab').forEach((tab) => tab.addEventListener('click', () => activateView(tab.dataset.view ?? 'raw-view')));
 
-/** The time fields hold the box's seconds: from the measurement start, or (without a start) the log's seconds. */
-function syncTimeFilterTitles(): void { for (const id of ['time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement).title = boxSecondsLabel(); }
-// The box's times are seconds from the start in every format, so switching the format leaves the box as it is (C190);
-// a start learned later moves the timestamps those seconds stand for.
+/** The time fields take any way of writing a time and show the format times are shown in. */
+function syncTimeFilterTitles(): void { for (const id of ['time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement).title = boxTimeLabel(); }
+// The box's times mean what their writing says, so switching the format leaves the box as it is (C190): only the time
+// fields show its times again in the new format. A start learned later moves the timestamps they stand for.
 let filterReference = JSON.stringify(timeReference());
 onTimeDisplayChange(() => {
   syncTimeFilterTitles(); buildHeader(); scheduleDraw(); renderClipScope();
+  const boxed = Boolean((document.getElementById('search') as HTMLInputElement).value.trim());
+  if (boxed) rawForm.read();
   const reference = JSON.stringify(timeReference()); if (reference === filterReference) return;
-  filterReference = reference; if ((document.getElementById('search') as HTMLInputElement).value.trim()) updateFilter();
+  filterReference = reference; if (boxed) updateFilter();
 });
 
 updateContentModeButtons(); buildHeader(); draw(); bindFindShortcut(); vscode.postMessage({ type: 'ready' });

@@ -1,4 +1,6 @@
 import type { CompareOperator, ConditionNode, ConditionOperand, SignalOperand } from './conditionExpression';
+import { conditionTimeOrigin, conditionTimeValues } from './conditionTime';
+import type { TimeReference } from '../time/timeFormat';
 
 /** One Signal's samples in time order, as the condition reads them. */
 export interface ConditionSeries {
@@ -69,11 +71,15 @@ export class ConditionRunner {
   /** When the condition became true: the start of a `for` that holds, else the last evaluated time. */
   since = Number.NaN;
 
-  /** `timeOrigin`: the timestamp at which `time` reads 0 (the measurement start), so `time` is seconds from the start. */
+  /** The timestamp at which `time` reads 0 (the measurement start), so `time` is seconds from the start. */
   private readonly timeOrigin: number;
+  /** The values compared with `time`, in seconds from the start, each read by how it is written (`conditionTimeValues`). */
+  private readonly timeValues: ReadonlyMap<ConditionOperand, number>;
 
-  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: { readonly timeOrigin?: number } = {}) {
-    this.timeOrigin = Number.isFinite(options.timeOrigin) ? options.timeOrigin! : 0;
+  /** `timeReference`: the log's clock, by which `time` and the times compared with it are read (none: the log's seconds). */
+  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: { readonly timeReference?: TimeReference } = {}) {
+    this.timeOrigin = conditionTimeOrigin(options.timeReference);
+    this.timeValues = conditionTimeValues(node, options.timeReference);
     for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found)); }
   }
 
@@ -131,7 +137,8 @@ export class ConditionRunner {
 
   private value(operand: ConditionOperand, frame?: ConditionFrame): Value {
     switch (operand.kind) {
-      case 'number': return { number: operand.value };
+      case 'number': return { number: this.timeValues.get(operand) ?? operand.value };
+      case 'time': { const value = this.timeValues.get(operand); return value === undefined ? undefined : { number: value }; }
       case 'string': return { text: operand.value };
       case 'signal': {
         const id = this.signalIds.get(operand);

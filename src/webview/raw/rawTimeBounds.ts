@@ -1,10 +1,12 @@
-const number = '(-?\\d+(?:\\.\\d+)?)';
+import { CLOCK_LITERAL_SOURCE } from '../../core/time/timeLiteral';
+
+const number = `(${CLOCK_LITERAL_SOURCE}|-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)`;
 const FROM = new RegExp(`^time\\s*>(=?)\\s*${number}$`, 'i');
 const TO = new RegExp(`^time\\s*<(=?)\\s*${number}$`, 'i');
 
 /**
- * A time bound of the RAW Log's condition box (`time >= 10`, `time < 20`): which side of the range, the typed seconds, and
- * whether it is strict (`>` or `<`: a row at exactly that time is left out).
+ * A time bound of the RAW Log's condition box (`time >= 10`, `time < 20`, `time >= 10:00:00.123`): which side of the
+ * range, the time as written (read by how it is written, see `timestampOfTimeLiteral`), and whether it is strict (`>` or `<`: a row at exactly that time is left out).
  */
 export interface RawTimeBound { readonly side: 'from' | 'to'; readonly value: string; readonly exclusive: boolean }
 
@@ -22,11 +24,12 @@ export function rawTimeBoundText(bound: RawTimeBound): string {
 
 /**
  * Of two bounds on the same side, the one that keeps both: the later start or the earlier end, and at the same time the
- * strict one. The box's parts are joined by `and`, so several bounds on a side give their intersection.
+ * strict one. The box's parts are joined by `and`, so several bounds on a side give their intersection. `timestampOf`:
+ * the moment a bound's time stands for (bounds may be written in different ways).
  */
-export function stricterTimeBound(current: RawTimeBound | undefined, next: RawTimeBound): RawTimeBound {
+export function stricterTimeBound(current: RawTimeBound | undefined, next: RawTimeBound, timestampOf: (value: string) => number = Number): RawTimeBound {
   if (!current || current.side !== next.side) return next;
-  const a = Number(current.value); const b = Number(next.value);
+  const a = timestampOf(current.value); const b = timestampOf(next.value);
   if (a === b) return current.exclusive ? current : next;
   return (next.side === 'from' ? b > a : b < a) ? next : current;
 }

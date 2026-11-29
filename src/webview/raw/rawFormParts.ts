@@ -40,12 +40,15 @@ export function rawFormShows(parts: readonly (RawFormPart | undefined)[]): boole
   return true;
 }
 
-/** The time range the box's bounds keep together (they are joined by `and`): the strictest bound of each side. */
-export function rawTimeRange(parts: readonly (RawFormPart | undefined)[]): { readonly from?: RawTimeBound; readonly to?: RawTimeBound } {
+/**
+ * The time range the box's bounds keep together (they are joined by `and`): the strictest bound of each side.
+ * `timestampOf`: the moment a bound's time stands for.
+ */
+export function rawTimeRange(parts: readonly (RawFormPart | undefined)[], timestampOf: (value: string) => number = Number): { readonly from?: RawTimeBound; readonly to?: RawTimeBound } {
   let from: RawTimeBound | undefined; let to: RawTimeBound | undefined;
   for (const part of parts) {
-    if (part?.field === 'from') from = stricterTimeBound(from, part.bound);
-    else if (part?.field === 'to') to = stricterTimeBound(to, part.bound);
+    if (part?.field === 'from') from = stricterTimeBound(from, part.bound, timestampOf);
+    else if (part?.field === 'to') to = stricterTimeBound(to, part.bound, timestampOf);
   }
   return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
 }
@@ -69,7 +72,7 @@ export interface RawBoxFilter {
   readonly condition: string;
   readonly direction?: 'Rx' | 'Tx'; readonly channel?: number; readonly decoded?: 'true' | 'false' | 'e2e' | 'bus';
   readonly keyword?: string; readonly regex?: boolean;
-  /** Log timestamps (the box's seconds converted with `reference`); exclusive: `>` / `<`. */
+  /** Log timestamps (the box's times read by how they are written); exclusive: `>` / `<`. */
   readonly timeStart?: number; readonly timeStartExclusive?: true; readonly timeEnd?: number; readonly timeEndExclusive?: true;
 }
 
@@ -86,20 +89,20 @@ export function rawBoxParts(text: string): { readonly parts: readonly { readonly
 /**
  * The RAW Log's filter, from the box's text alone (the form only shows and edits that text). With `or` the whole text is
  * the condition; else each form field's part filters and the rest is the condition. `toTimestamp`: the log timestamp of
- * a time bound's seconds.
+ * a time bound's time as written (`boxTimestamp`: by how it is written, never by the format times are shown in).
  */
-export function rawBoxFilter(text: string, toTimestamp: (seconds: number) => number): RawBoxFilter {
+export function rawBoxFilter(text: string, toTimestamp: (literal: string) => number): RawBoxFilter {
   const { parts, or } = rawBoxParts(text);
   if (or) return { condition: text.trim() };
   const fields = parts.map((part) => part.field);
   const pick = <F extends RawFormPart['field']>(field: F) => fields.find((part): part is Extract<RawFormPart, { field: F }> => part?.field === field);
-  const { from, to } = rawTimeRange(fields);
+  const { from, to } = rawTimeRange(fields, toTimestamp);
   const dir = pick('dir'); const ch = pick('ch'); const decoded = pick('decoded'); const keyword = pick('keyword');
   return {
     condition: parts.filter((part) => !part.field).map((part) => part.text).join(' and '),
     ...(dir ? { direction: dir.value } : {}), ...(ch ? { channel: Number(ch.value) } : {}), ...(decoded ? { decoded: decoded.value } : {}),
     ...(keyword ? { keyword: keyword.value, regex: keyword.regex } : {}),
-    ...(from ? { timeStart: toTimestamp(Number(from.value)), ...(from.exclusive ? { timeStartExclusive: true as const } : {}) } : {}),
-    ...(to ? { timeEnd: toTimestamp(Number(to.value)), ...(to.exclusive ? { timeEndExclusive: true as const } : {}) } : {}),
+    ...(from ? { timeStart: toTimestamp(from.value), ...(from.exclusive ? { timeStartExclusive: true as const } : {}) } : {}),
+    ...(to ? { timeEnd: toTimestamp(to.value), ...(to.exclusive ? { timeEndExclusive: true as const } : {}) } : {}),
   };
 }

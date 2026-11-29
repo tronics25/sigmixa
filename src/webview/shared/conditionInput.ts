@@ -1,24 +1,33 @@
 import { parseCondition, resolveConditionSignals, type ConditionError, type ConditionSignalName } from '../../core/condition/conditionExpression';
 import { conditionChoices, type ConditionChoiceExtras, type ConditionChoices } from './conditionCompletion';
 import { t } from './i18n';
+import { conditionTimeError } from '../../core/condition/conditionTime';
+import type { TimeReference } from '../../core/time/timeFormat';
+import { timeReference } from './timeDisplay';
 
 /** Styles of the condition box (coloured parts, the choice list); added once per page. */
 export const CONDITION_INPUT_STYLES = `.condition-field{position:relative;display:flex;flex:1;min-width:0;align-items:center}.condition-field>input{position:relative;z-index:1;flex:1;min-width:0;font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small)}
 .condition-field.coloured>input{color:transparent;caret-color:var(--vscode-input-foreground)}.condition-field.coloured>input::selection{color:transparent;background:var(--vscode-editor-selectionBackground)}
 .condition-mirror{position:absolute;inset:0;z-index:0;display:none;align-items:center;box-sizing:border-box;overflow:hidden;white-space:pre;pointer-events:none;font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small);color:var(--vscode-input-foreground)}.condition-field.coloured>.condition-mirror{display:flex}.condition-mirror-text{flex:none;white-space:pre}
-.condition-mirror .c-signal{color:var(--vscode-symbolIcon-variableForeground,#9cdcfe)}.condition-mirror .c-operator,.condition-mirror .c-keyword{color:var(--vscode-symbolIcon-keywordForeground,#c586c0)}.condition-mirror .c-number,.condition-mirror .c-duration{color:var(--vscode-symbolIcon-numberForeground,#b5cea8)}.condition-mirror .c-string{color:var(--vscode-symbolIcon-stringForeground,#ce9178)}.condition-mirror .c-field{color:var(--vscode-symbolIcon-fieldForeground,#4ec9b0)}.condition-mirror .c-error{text-decoration:wavy underline var(--vscode-editorError-foreground,#f14c4c)}
+.condition-mirror .c-signal{color:var(--vscode-symbolIcon-variableForeground,#9cdcfe)}.condition-mirror .c-operator,.condition-mirror .c-keyword{color:var(--vscode-symbolIcon-keywordForeground,#c586c0)}.condition-mirror .c-number,.condition-mirror .c-duration,.condition-mirror .c-time{color:var(--vscode-symbolIcon-numberForeground,#b5cea8)}.condition-mirror .c-string{color:var(--vscode-symbolIcon-stringForeground,#ce9178)}.condition-mirror .c-field{color:var(--vscode-symbolIcon-fieldForeground,#4ec9b0)}.condition-mirror .c-error{text-decoration:wavy underline var(--vscode-editorError-foreground,#f14c4c)}
 .condition-choices{position:fixed;z-index:40;max-height:260px;min-width:220px;max-width:420px;overflow:auto;padding:var(--sm-space-2xs) 0;border:1px solid var(--vscode-editorSuggestWidget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-menu);background:var(--vscode-editorSuggestWidget-background,var(--vscode-editor-background));box-shadow:0 3px 12px #0006;font-size:var(--sm-font-small)}
 .condition-choice{display:flex;gap:var(--sm-space-md);align-items:baseline;padding:var(--sm-space-2xs) var(--sm-space-md);cursor:pointer;white-space:nowrap}.condition-choice.active{background:var(--vscode-editorSuggestWidget-selectedBackground,var(--vscode-list-activeSelectionBackground));color:var(--vscode-editorSuggestWidget-selectedForeground,var(--vscode-list-activeSelectionForeground))}.condition-choice small{color:var(--vscode-descriptionForeground);overflow:hidden;text-overflow:ellipsis}
 .condition-error{color:var(--vscode-errorForeground);font-size:var(--sm-font-small)}`;
 
-/** The first problem of a condition over these names, in the screen's language; undefined when it is fine or empty. */
-export function conditionProblem(text: string, names: readonly ConditionSignalName[], options: { readonly frameFields?: boolean } = {}): (ConditionError & { readonly text: string }) | undefined {
+/**
+ * The first problem of a condition over these names, in the screen's language; undefined when it is fine or empty. A time
+ * compared with `time` is read on the log's clock (`timeReference`, by default the screen's): a clock time or Unix
+ * seconds in a log without a measurement start is a problem.
+ */
+export function conditionProblem(text: string, names: readonly ConditionSignalName[], options: { readonly frameFields?: boolean; readonly timeReference?: TimeReference } = {}): (ConditionError & { readonly text: string }) | undefined {
   const parsed = parseCondition(text);
   const shown = (error: ConditionError) => ({ ...error, text: t(error.message, error.japanese) });
   if (parsed.error) return shown(parsed.error);
   if (!parsed.node) return undefined;
   const resolved = resolveConditionSignals(parsed.node, names);
   if ('error' in resolved) return shown(resolved.error);
+  const timeError = conditionTimeError(parsed.node, 'timeReference' in options ? options.timeReference : timeReference());
+  if (timeError) return shown(timeError);
   if (options.frameFields === false) {
     const field = parsed.tokens.find((token) => token.kind === 'field' && token.text.toLowerCase() !== 'time');
     if (field) return shown({ message: `${field.text}: frame fields are for RAW Log rows`, japanese: `${field.text}: フレームの項目は RAW ログでだけ使えます`, start: field.start, end: field.end });

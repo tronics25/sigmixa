@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rawBoxFilter, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange } from '../src/webview/raw/rawFormParts';
-import { setTimeDisplayMode, setTimeReference, timestampFromBoxSeconds } from '../src/webview/shared/timeDisplay';
+import { boxTimestamp, setTimeDisplayMode, setTimeReference } from '../src/webview/shared/timeDisplay';
 import type { TimeDisplayMode, TimeReference } from '../src/core/time/timeFormat';
 import { parseCondition } from '../src/core/condition/conditionExpression';
 import { ConditionRunner, type ConditionFrame } from '../src/core/condition/conditionEngine';
@@ -47,7 +47,7 @@ test('a form field written twice is edited in the box: ch and dir stay condition
   assert.equal(repeated('ch == 1', 'ch == 2', 'decoded', '"Door"'), undefined, 'ch twice is a condition, not a mistake');
 });
 
-const seconds = (value: number) => value;
+const seconds = (value: string) => Number(value);
 
 test('C189: the box is the only source of the RAW filter: an expression replaced by another keeps nothing of the one before', () => {
   assert.deepEqual(rawBoxFilter('time > 100', seconds), { condition: '', timeStart: 100, timeStartExclusive: true });
@@ -65,7 +65,7 @@ test('C189: the box is the only source of the RAW filter: an expression replaced
 });
 
 test('C190: time in the RAW box is seconds from the measurement start, whatever format the table shows times in', () => {
-  const at = (reference: TimeReference, mode: TimeDisplayMode) => { setTimeReference(reference); setTimeDisplayMode(mode); return rawBoxFilter('time > 10 and time <= 20', timestampFromBoxSeconds); };
+  const at = (reference: TimeReference, mode: TimeDisplayMode) => { setTimeReference(reference); setTimeDisplayMode(mode); return rawBoxFilter('time > 10 and time <= 20', boxTimestamp); };
   try {
     // An ASC log: timestamps are seconds from the start. A BLF log: clock seconds, the measurement started at `start`.
     for (const [reference, start] of [[{ start: 1_700_000_000, offset: 1_700_000_000, utcOffsetMinutes: 540 }, 0], [{ start: 1_700_000_000, offset: 0, utcOffsetMinutes: 540 }, 1_700_000_000]] as const) {

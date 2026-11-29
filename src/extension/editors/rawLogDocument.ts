@@ -2,6 +2,7 @@ import { ConditionRunner, findIntervals, type IntervalResult } from '../../core/
 /** Visualize's condition search stops after this many intervals. */
 export const CONDITION_SEARCH_LIMIT = 10_000;
 import { conditionUsesFrameFields, parseCondition, resolveConditionSignals, type ConditionSignalName } from '../../core/condition/conditionExpression';
+import { conditionTimeError } from '../../core/condition/conditionTime';
 import { conditionCandidates, ConditionFrameMatcher } from '../../core/condition/conditionFrames';
 import { conditionSignalNames } from './conditionNames';
 import { decodedExplanation } from '../../core/manual/decodedExplanation';
@@ -51,7 +52,7 @@ import type { SigMixaProject } from '../../core/project/schema';
 import { PluginHost, type PluginRegistry } from '../../core/plugin/pluginHost';
 import { formatCsvSignalValue, formatCsvTimestamp } from '../../core/export/csvNumber';
 import { manualAnalysisDelta, type ManualAnalysisDelta } from '../../core/project/analysisDelta';
-import { formatExportTime, timeColumnLabel, timestampFromDisplay, type TimeDisplayMode, type TimeReference } from '../../core/time/timeFormat';
+import { formatExportTime, timeColumnLabel, type TimeDisplayMode, type TimeReference } from '../../core/time/timeFormat';
 
 type LogParseSummary = AscParseSummary | BlfParseSummary | MdfParseSummary;
 
@@ -333,7 +334,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const all = this.busEvents.all(); const listed: number[] = [];
     // The condition's Signals are resolved as for the frames, so a Signal named Rx or Tx is not read as a direction.
     const names = filter?.condition?.trim() ? this.conditionNames() : undefined;
-    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter, names, this.conditionTimeOrigin())) listed.push(index);
+    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter, names, this.reference)) listed.push(index);
     return listed;
   }
 
@@ -1227,7 +1228,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    * condition matches no row (the screen shows why).
    */
   private conditionMatcher(text: string): { readonly key: string; readonly matcher?: ConditionFrameMatcher } {
-    const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.conditionTimeOrigin()]);
+    const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null]);
     if (this.conditionCache?.source === source) return this.conditionCache;
     const runner = this.conditionRunner(text);
     let matcher: ConditionFrameMatcher | undefined;
@@ -1240,14 +1241,15 @@ export class RawLogDocument implements vscode.CustomDocument {
     return this.conditionCache;
   }
 
-  /** The timestamp where a condition's `time` reads 0: the measurement start, as the RAW Log's time bounds count seconds. */
-  private conditionTimeOrigin(): number { return timestampFromDisplay(0, 'relative', this.reference); }
-
-  /** A runner for a condition over this log's Signals; undefined when the condition is empty or invalid. */
+  /**
+   * A runner for a condition over this log's Signals; undefined when the condition is empty or invalid, also when it
+   * compares `time` with a time this log cannot read (a clock time without a measurement start).
+   */
   conditionRunner(text: string): { readonly runner: ConditionRunner; readonly signalIds: readonly string[]; readonly usesFrameFields: boolean } | undefined {
     const parsed = parseCondition(text); if (!parsed.node) return undefined;
     const resolved = resolveConditionSignals(parsed.node, this.conditionNames()); if ('error' in resolved) return undefined;
-    return { runner: new ConditionRunner(parsed.node, resolved.ids, (id) => this.signalStore.conditionSeries(id), { timeOrigin: this.conditionTimeOrigin() }), signalIds: [...new Set(resolved.ids.values())], usesFrameFields: conditionUsesFrameFields(parsed.node) };
+    if (conditionTimeError(parsed.node, this.reference)) return undefined;
+    return { runner: new ConditionRunner(parsed.node, resolved.ids, (id) => this.signalStore.conditionSeries(id), { timeReference: this.reference }), signalIds: [...new Set(resolved.ids.values())], usesFrameFields: conditionUsesFrameFields(parsed.node) };
   }
 
   /**

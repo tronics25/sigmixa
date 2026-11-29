@@ -4,13 +4,17 @@
  *
  * - Signals: `[Frame].[Signal]`, `[Signal]` when the name is unique in the log, or the same without brackets.
  * - Frame fields (RAW Log rows): `id`, `ch`, `dir`, `dlc`, `data[n]` (byte n), `time`.
+ * - `time` is compared with a time read by how it is written (see `timestampOfTimeLiteral`): `10:00:00.123` is the
+ *   wall-clock time, a number from 1e9 on Unix seconds, any other number seconds from the measurement start.
  * - Compare: `>` `>=` `<` `<=` `==` (`=`) `!=`; `&` masks bits (`data[0] & 0x80`); `changes` (the value changed).
  * - Combine: `and` `or` `not` `( )` (also `&&` `||` `!`); `for 3s` (also `ms`) means "has held for at least that long".
  *
  * Parsing gives every token with its place, so the input box can colour it and let a part be picked again.
  */
 
-export type ConditionTokenKind = 'signal' | 'field' | 'number' | 'string' | 'operator' | 'keyword' | 'paren' | 'duration' | 'unknown';
+import { CLOCK_LITERAL_SOURCE } from '../time/timeLiteral';
+
+export type ConditionTokenKind = 'signal' | 'field' | 'number' | 'string' | 'operator' | 'keyword' | 'paren' | 'duration' | 'time' | 'unknown';
 export interface ConditionToken { readonly kind: ConditionTokenKind; readonly text: string; readonly start: number; readonly end: number }
 export interface ConditionError { readonly message: string; readonly japanese: string; readonly start: number; readonly end: number }
 
@@ -20,7 +24,9 @@ export type FrameField = 'id' | 'ch' | 'dir' | 'dlc' | 'time';
 export interface SignalOperand { readonly kind: 'signal'; readonly frame?: string; readonly name: string; readonly bracketed?: true; readonly start: number; readonly end: number }
 export type ConditionOperand =
   | SignalOperand
-  | { readonly kind: 'number'; readonly value: number }
+  | { readonly kind: 'number'; readonly value: number; readonly text?: string; readonly start?: number; readonly end?: number }
+  /** A wall-clock time (`10:00:00.123`), compared with `time` only. */
+  | { readonly kind: 'time'; readonly text: string; readonly start: number; readonly end: number }
   | { readonly kind: 'string'; readonly value: string }
   | { readonly kind: 'field'; readonly field: FrameField }
   | { readonly kind: 'data'; readonly index: number }
@@ -37,6 +43,7 @@ export interface ParsedCondition { readonly tokens: readonly ConditionToken[]; r
 /** Longer inputs are refused rather than read (a pasted log line, not a condition). */
 export const CONDITION_MAX_LENGTH = 2000;
 const MAX_DEPTH = 64;
+const CLOCK_TOKEN = new RegExp(`^${CLOCK_LITERAL_SOURCE}(?![\\w.:])`);
 const KEYWORDS = new Set(['and', 'or', 'not', 'for', 'changes']);
 const FIELDS = new Set<FrameField>(['id', 'ch', 'dir', 'dlc', 'time']);
 
@@ -68,6 +75,8 @@ export function tokenizeCondition(text: string): { readonly tokens: ConditionTok
       if (close < 0) { push('unknown', start, text.length); error ??= fail('Missing closing quote.', '閉じる引用符がありません', start, text.length); break; }
       at = close + 1; push('string', start, at); continue;
     }
+    const clock = /[0-9]/.test(char) ? CLOCK_TOKEN.exec(text.slice(at)) : null;
+    if (clock) { at += clock[0].length; push('time', start, at); continue; }
     if (/[0-9]/.test(char) || (char === '.' && /[0-9]/.test(text[at + 1] ?? '')) || (char === '-' && /[0-9.]/.test(text[at + 1] ?? '') && expectsOperand(tokens))) {
       const match = /^-?(?:0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(ms|s)?(?![\w.])/i.exec(text.slice(at));
       if (!match) { const word = /^[^\s()]+/.exec(text.slice(at))![0]; push('unknown', start, at + word.length); error ??= fail(`Not a number: ${word}`, `数値として読めません: ${word}`, start, at + word.length); at += word.length; continue; }
@@ -151,6 +160,9 @@ export function parseCondition(text: string): ParsedCondition {
     if (next?.kind !== 'operator' || next.text === '&') errorAt(next, next ? `Expected a comparison (> >= < <= == !=) before "${next.text}".` : 'Add a comparison, e.g. > 100.', next ? `「${next.text}」の前に比較（> >= < <= == !=）が必要です` : '比較を書いてください（例 > 100）');
     at++; const operator = (next!.text === '=' ? '==' : next!.text) as CompareOperator;
     const right = operand();
+    const clockAt = left.kind === 'time' ? left : right.kind === 'time' ? right : undefined;
+    const other = clockAt === left ? right : left;
+    if (clockAt && !(other.kind === 'field' && other.field === 'time')) throw fail(`${clockAt.text}: a clock time is compared with time only.`, `${clockAt.text}: 時刻は time とだけ比べられます`, clockAt.start, clockAt.end);
     return { kind: 'compare', left, operator, right };
   };
   const operand = (): ConditionOperand => {
@@ -163,7 +175,8 @@ export function parseCondition(text: string): ParsedCondition {
     if (!token) errorAt(undefined, 'The condition ends too early.', '条件が途中で終わっています');
     at++;
     switch (token!.kind) {
-      case 'number': return { kind: 'number', value: Number(token!.text.toLowerCase().startsWith('-0x') ? -parseInt(token!.text.slice(3), 16) : token!.text) };
+      case 'number': return { kind: 'number', value: Number(token!.text.toLowerCase().startsWith('-0x') ? -parseInt(token!.text.slice(3), 16) : token!.text), text: token!.text, start: token!.start, end: token!.end };
+      case 'time': return { kind: 'time', text: token!.text, start: token!.start, end: token!.end };
       case 'string': return { kind: 'string', value: token!.text.slice(1, -1) };
       case 'signal': return signalOperand(token!);
       case 'field': {
