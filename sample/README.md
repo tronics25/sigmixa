@@ -9,6 +9,7 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `basic/sigmixa-basic-decoded.csv` (and `.mdf`) | a log of values converted from CAN data (speed and temperature), to view next to a CAN log on the comparison screen |
 | `brake-analysis/` `road-test.asc`, `bench-test.asc` | analysis groups: several logs managed as one, and Clips cut from one log |
 | `parking-drive/parking-garage.asc` | trajectories in 3D and 2D |
+| `city-drive/drive.asc` again | condition search: find the moments a condition holds in the RAW log, the Table and Visualize |
 | `e2e-check/e2e.asc` | the E2E check: CRC and alive counter faults in protected Frames |
 | `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
 
@@ -83,3 +84,14 @@ Ten seconds of three Frames protected by AUTOSAR E2E, each with a few deliberate
 - `350` Body Heartbeat has only a 4-bit alive counter: it repeats at 6.0 s.
 - In Visualize, **Frame timing** marks the six failed frames with red lines, and **E2E errors** selects each in turn. In **RAW Log**, choose **E2E errors** in the frame filter to list them. The trace shows the **E2E** column.
 - Open a Frame in the Frame editor to see its **E2E** settings.
+
+## Condition search — `city-drive/drive.asc`
+
+Open the city drive and write a condition in the box above the RAW log or the Table. Value labels are written as text in quotes.
+
+- `[Brake Phase] == "ABS Active"`: the moments the ABS pulses the front wheels.
+- `[Road Type] == "Highway" and [Front Left Wheel Speed] > 90`: fast driving on the highway.
+- `[Transmission Gear] changes`: each gear change.
+- `[Forward Collision Warning] == "Collision Warning" for 0.5s`: the warning once it has lasted half a second.
+- `id == 0x300 and [Brake Pressure] > 50`: frame fields and Signals together.
+- In Visualize, open **Condition search**, give `[Brake Phase] == "Hard Braking"` as the start and `[Front Left Wheel Speed] < 1` as the end: each result runs from the hard braking to the stop, and **All to Clips** cuts them out.
