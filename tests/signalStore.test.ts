@@ -65,7 +65,7 @@ test('Clip range also bounds nearest values and exported event rows', () => {
   const store = new InMemorySignalStore(); store.registerDefinitions([speed]);
   store.appendFrame('a:0', 0, [decoded(speed, 0, 10)]); store.appendFrame('a:1', 1, [decoded(speed, 1, 20)]); store.appendFrame('a:2', 2, [decoded(speed, 2, 30)]);
   assert.equal(store.nearest([speed.id], 0, { start: 0.5, end: 1.5 })[0]?.sample.timestamp, 1);
-  assert.deepEqual([...store.eventRows([speed.id], { start: 0.5, end: 1.5 })].map((row) => row.timestamp), [1]);
+  assert.deepEqual([...store.tableEventRows([speed.id], { start: 0.5, end: 1.5 })].map((row) => row.timestamp), [1]);
 });
 
 test('a Clip gets the nearest sample outside each edge as a separate carried sample', () => {

@@ -48,8 +48,11 @@ import { signalDefinitionFor } from '../../core/manual/manualDefinition';
 import { isSignalActive } from '../../core/manual/manualDefinition';
 import { extractBits } from '../../core/manual/bits';
 import type { SignalDefinition, SignalSample } from '../../core/signal/signal';
-import { once } from 'events';
+import { randomUUID } from 'crypto';
 import { createWriteStream } from 'fs';
+import { rename, rm } from 'fs/promises';
+import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import type { SigMixaProject } from '../../core/project/schema';
 import { PluginHost, type PluginRegistry } from '../../core/plugin/pluginHost';
 import { formatCsvSignalValue, formatCsvTimestamp } from '../../core/export/csvNumber';
@@ -660,8 +663,8 @@ export class RawLogDocument implements vscode.CustomDocument {
    * read at their last value at each row's time, and every change of them between rows is seen in time order (so `for`
    * and `changes` do not miss what happened between the shown rows). An invalid condition matches no row (the screen says why).
    */
-  private tablePositions(selectedIds: readonly string[]): Uint32Array | undefined {
-    const text = this.tableCondition; if (!text) return undefined;
+  private tablePositions(selectedIds: readonly string[], text = this.tableCondition): Uint32Array | undefined {
+    if (!text) return undefined;
     const bounds = this.wholeRange();
     const key = JSON.stringify([text, selectedIds, this.scope, this.projectRevision, this.signalStoreEpoch, this.signalStore.generation, this.signalStore.layout, this.reference, bounds]);
     if (this.tablePositionCache?.key === key) return this.tablePositionCache.positions;
@@ -1004,24 +1007,38 @@ export class RawLogDocument implements vscode.CustomDocument {
     return { text: `${lines.join('\r\n')}\r\n`, count };
   }
 
-  async exportSignalCsv(targetPath: string, selectedIds: readonly string[], timeDisplay?: TimeDisplayMode): Promise<void> {
+  prepareSignalCsv(selectedIds: readonly string[], timeDisplay?: TimeDisplayMode, condition = this.tableCondition): (targetPath: string) => Promise<void> {
     const definitions = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
     const ids = [...new Set(selectedIds)].filter((id) => definitions.has(id));
-    const stream = createWriteStream(targetPath, { encoding: 'utf8' });
+    const rows = this.signalStore.tableEventRows(ids, this.scope, this.tablePositions(ids, condition));
+    const reference = this.reference;
+    const mode = timeDisplay ?? 'datetime';
     const escape = (value: string) => /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-    const write = async (text: string) => { if (!stream.write(text)) await once(stream, 'drain'); };
-    await write([this.exportTimeLabel(timeDisplay), ...ids.map((id) => {
+    const header = [timeColumnLabel(mode, reference), ...ids.map((id) => {
       const definition = definitions.get(id)!;
       return escape(`${definition.name}${definition.unit ? ` (${definition.unit})` : ''}`);
-    })].join(',') + '\n');
-    for (const row of this.signalStore.eventRows(ids, this.scope)) {
-      await write([this.exportTime(row.timestamp, timeDisplay, this.csvSeconds), ...ids.map((id) => {
-        const value = row.values.get(id)?.value;
-        return value === undefined ? '' : formatCsvSignalValue(value);
-      })].join(',') + '\n');
+    })].join(',');
+
+    function* lines(): Iterable<string> {
+      yield header + '\n';
+      for (const row of rows) {
+        yield [formatExportTime(row.timestamp, mode, reference, reference ? trimmedMicroseconds : formatCsvTimestamp), ...ids.map((id) => {
+          const value = row.values.get(id)?.value;
+          return value === undefined ? '' : formatCsvSignalValue(value);
+        })].join(',') + '\n';
+      }
     }
-    stream.end();
-    await once(stream, 'close');
+
+    return async (targetPath) => {
+      const temporary = path.join(path.dirname(targetPath), `.sigmixa-${randomUUID()}.tmp`);
+      try {
+        await pipeline(Readable.from(lines(), { objectMode: false }), createWriteStream(temporary, { flags: 'wx', encoding: 'utf8' }));
+        await rename(temporary, targetPath);
+      } catch (error) {
+        await rm(temporary, { force: true }).catch(() => undefined);
+        throw error;
+      }
+    };
   }
 
   private setProject(project: SigMixaProject, revision: number): void {

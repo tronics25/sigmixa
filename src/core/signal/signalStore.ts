@@ -770,9 +770,21 @@ export class InMemorySignalStore {
     return Number.isFinite(start) && Number.isFinite(end) ? { start, end } : undefined;
   }
 
-  *eventRows(selectedIds: readonly string[], range?: TimeRange): Iterable<SignalEventRow> {
-    const selected = this.selectionMask(selectedIds);
-    for (let row = 0; row < this.rowTimes.n; row++) if (this.rowMatches(row, selected) && (!range || (this.rowTimes.a[row] >= range.start && this.rowTimes.a[row] <= range.end))) yield this.rowAt(row);
+  /** Captures the Table's row indices before an asynchronous export. Newly appended rows stay out of the snapshot. */
+  tableEventRows(selectedIds: readonly string[], range?: TimeRange, positions?: Uint32Array): Iterable<SignalEventRow> {
+    this.prepareTable(selectedIds, range);
+    const rows = this.tableCache.a.subarray(0, this.tableCache.n);
+    const layout = this.layoutVersion;
+    const store = this;
+    return {
+      *[Symbol.iterator]() {
+        const total = positions?.length ?? rows.length;
+        for (let index = 0; index < total; index++) {
+          if (store.layoutVersion !== layout) throw new Error('Signal rows changed during export. Please export again.');
+          yield store.rowAt(rows[positions ? positions[index] : index]);
+        }
+      },
+    };
   }
 
   /**

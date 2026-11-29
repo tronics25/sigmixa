@@ -305,7 +305,7 @@ export type ToExtensionMessage =
   | { readonly type: 'openWholeLog' }
   /** A Clip's start or end was dragged on a graph. */
   | { readonly type: 'updateClipRange'; readonly clipId: string; readonly startTimestamp: number; readonly endTimestamp: number }
-  | { readonly type: 'exportSignalCsv'; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
+  | { readonly type: 'exportSignalCsv'; readonly condition: string; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
   | { readonly type: 'saveTimeSeriesImage'; readonly pngDataUrl: string; readonly svg: string }
   | { readonly type: 'saveTrajectoryImage'; readonly pngDataUrl: string; readonly svg: string }
   | { readonly type: 'exportVisualize'; readonly trajectoryCurrentTime?: number; readonly pngDataUrl?: string; readonly svg?: string }

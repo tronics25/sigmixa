@@ -1,3 +1,4 @@
+import type { ClipSpan } from './clipSpans';
 import type { TimeRange } from '../../core/timeline/timeline';
 export type TimelineSource = string;
 /** A bus event as graphs mark it: `tone` error (red), warning (yellow) or plain (the return to Error Active). */
@@ -64,11 +65,11 @@ export class TimelineController {
     for (const listener of this.viewRangeListeners) listener(this.viewRangeValue, source);
   }
   subscribeViewRange(listener: (range: TimeRange | undefined, source: TimelineSource) => void): () => void { this.viewRangeListeners.add(listener); return () => this.viewRangeListeners.delete(listener); }
-  private clipRangesValue: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] = [];
+  private clipRangesValue: readonly ClipSpan[] = [];
   private readonly clipRangeListeners = new Set<() => void>();
   /** The Clips of the open log: every time-series graph marks their ranges. */
-  get clipRanges(): readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] { return this.clipRangesValue; }
-  setClipRanges(clips: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[]): void { this.clipRangesValue = clips.filter((clip) => Number.isFinite(clip.start) && Number.isFinite(clip.end) && clip.end > clip.start); for (const listener of this.clipRangeListeners) listener(); }
+  get clipRanges(): readonly ClipSpan[] { return this.clipRangesValue; }
+  setClipRanges(clips: readonly ClipSpan[]): void { this.clipRangesValue = clips.filter((clip) => Number.isFinite(clip.start) && Number.isFinite(clip.end) && clip.end > clip.start); for (const listener of this.clipRangeListeners) listener(); }
   subscribeClipRanges(listener: () => void): () => void { this.clipRangeListeners.add(listener); return () => this.clipRangeListeners.delete(listener); }
   private busEventsValue: readonly TimelineBusEvent[] = [];
   private readonly busEventListeners = new Set<() => void>();
@@ -76,10 +77,10 @@ export class TimelineController {
   get busEvents(): readonly TimelineBusEvent[] { return this.busEventsValue; }
   setBusEvents(events: readonly TimelineBusEvent[]): void { this.busEventsValue = events.filter((event) => Number.isFinite(event.time)); for (const listener of this.busEventListeners) listener(); }
   subscribeBusEvents(listener: () => void): () => void { this.busEventListeners.add(listener); return () => this.busEventListeners.delete(listener); }
-  private searchHitsValue: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] = [];
+  private searchHitsValue: readonly ClipSpan[] = [];
   /** The intervals Visualize's condition search found (`#1`, `#2`, …): every time-series graph marks them like Clips. */
-  get searchHits(): readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] { return this.searchHitsValue; }
-  setSearchHits(hits: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[]): void { this.searchHitsValue = hits.filter((hit) => Number.isFinite(hit.start) && Number.isFinite(hit.end) && hit.end >= hit.start); for (const listener of this.clipRangeListeners) listener(); }
+  get searchHits(): readonly ClipSpan[] { return this.searchHitsValue; }
+  setSearchHits(hits: readonly ClipSpan[]): void { this.searchHitsValue = hits.filter((hit) => Number.isFinite(hit.start) && Number.isFinite(hit.end) && hit.end >= hit.start); for (const listener of this.clipRangeListeners) listener(); }
   get timestamp(): number | undefined { return this.timestampValue; }
   set(timestamp: number | undefined, source: TimelineSource): void {
     if (timestamp !== undefined && !Number.isFinite(timestamp)) return;

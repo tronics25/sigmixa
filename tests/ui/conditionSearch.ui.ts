@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { start } from './check';
-import { host } from './vscodeHost';
+import { host, Uri } from './vscodeHost';
 
 const SPEED = '[Vehicle Speed]';
 /** Waits until `check` is true (it may look at the page). */
@@ -164,6 +164,25 @@ test('the Table shows only the rows a condition matches, with the count of all r
   } finally { await harness.close(); }
 });
 
+test('C200: the Table Export CSV button saves only the filtered rows', async () => {
+  const harness = await start();
+  try {
+    const file = 'filtered.csv';
+    const target = harness.file('table-export.csv');
+    fs.writeFileSync(harness.file(file), 'Time,Speed,Brake\n0,12,0\n1,13,1\n2,14,0\n3,15,1\n');
+    const { page, errors } = await harness.openLog(file);
+    await page.locator('[data-view="table-view"]').first().click();
+    await page.locator('.table-selector .selector-signal', { hasText: 'Speed' }).locator('input').check();
+    await page.locator('.table-condition-input').fill('[Brake] == 1');
+    await until(async () => /^2 \/ 4 event rows$/.test(await page.locator('.table-status').innerText()), 'the filtered rows');
+    host.answer = (question) => question.kind === 'saveDialog' ? Uri.file(target) : undefined;
+    await page.locator('.table-export').click();
+    await until(async () => fs.existsSync(target), 'the exported CSV');
+    assert.equal(fs.readFileSync(target, 'utf8'), 'TIME(S),Speed\n1,13\n3,15\n');
+    assert.deepEqual(errors, []);
+  } finally { host.answer = undefined; await harness.close(); }
+});
+
 test('Visualize finds intervals by a start and an end condition, marks them, and makes them Clips', async () => {
   const harness = await start();
   try {
@@ -193,7 +212,12 @@ test('Visualize finds intervals by a start and an end condition, marks them, and
     const made = project.clips.filter((clip) => clip.name.startsWith('Fast then slow #'));
     assert.equal(made.length, count, 'one Clip per result, numbered');
     // An end condition that never comes: no results, said so.
-    await page.locator('#condition-end').fill(`${SPEED} < -1000`); await harness.settle(300); await page.locator('.condition-run').click();
+    await page.locator('#condition-end').fill(`${SPEED} < -1000`);
+    assert.equal(await page.locator('.condition-result-list').isHidden(), true);
+    assert.equal(await page.locator('.condition-clip-one').isDisabled(), true);
+    assert.equal(await page.locator('.condition-clip-all').isDisabled(), true);
+    assert.match(await page.locator('.condition-status').innerText(), /Conditions changed/);
+    await page.locator('.condition-run').click();
     await until(async () => /^0 results/.test(await page.locator('.condition-status').innerText()), 'no results');
     await page.locator('#condition-start').fill('[Nope] > 1'); await harness.settle(400);
     assert.equal(await page.locator('.condition-start-error').innerText(), '[Nope]: not in this log'); assert.equal(await page.locator('.condition-run').isDisabled(), true);
@@ -219,8 +243,12 @@ test('Table and Visualize preserve the order of neighbouring rows on an absolute
     await page.locator('#condition-start').fill('[Speed] > 0');
     await page.locator('#condition-end').fill('[Brake] > 0');
     await page.locator('.condition-within').fill('0.000000238');
+    await page.locator('.condition-margin').fill('0');
     await page.locator('.condition-run').click();
     await until(async () => await page.locator('.condition-results tbody tr').count() === 1, 'the result on the time limit');
+    const [, startLabel, endLabel, duration] = await page.locator('.condition-results tbody tr td').allInnerTexts();
+    assert.notEqual(startLabel, endLabel);
+    assert.equal(duration, '0.000000238 s');
     await page.locator('.condition-within').fill('0.000000237');
     await page.locator('.condition-run').click();
     await until(async () => /^0 results/.test(await page.locator('.condition-status').innerText()), 'no result before the time limit');
@@ -263,6 +291,42 @@ test('a RAW duration condition starts at the clock boundary between received fra
     await until(async () => /^3 frames$/.test(await status.innerText()), 'all three RAW frames');
     await page.locator('#search').fill('time >= 10 for 1s');
     await until(async () => /^2 \/ 3 frames$/.test(await status.innerText()), 'the two RAW frames after the duration deadline');
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
+});
+
+test('C202: selecting result #2001 labels it on the graph', async () => {
+  const harness = await start();
+  try {
+    const file = 'many-condition-results.csv';
+    const rows = Array.from({ length: 4003 }, (_, index) => `${index},${index % 2}`);
+    fs.writeFileSync(harness.file(file), ['Time,Speed', ...rows, ''].join('\n'));
+    const { page, errors } = await harness.openLog(file);
+    await page.locator('[data-view="visualize-view"]').first().click();
+    const graph = page.locator('.visualize-card[data-kind="graph"]').first();
+    await graph.locator('.visualize-card-title').click();
+    await page.locator('#visualize-options .selector-signal:visible', { hasText: 'Speed' }).locator('input').check();
+    await page.locator('.condition-search-toggle').click();
+
+    await page.evaluate(() => {
+      const fillText = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...coordinates) {
+        if (text === '#2001' && this.canvas.closest('.chart-canvas-wrap')) this.canvas.dataset.drawnConditionMarker = text;
+        fillText.call(this, text, ...coordinates);
+      };
+    });
+    await page.locator('#condition-start').fill('[Speed] == 1');
+    await page.locator('.condition-margin').fill('0');
+    await page.locator('.condition-run').click();
+    const panel = page.locator('#visualize-condition');
+    await until(async () => /Showing 2,000 of 2,001/.test(await panel.locator('.condition-marker-note').innerText()), 'the marker limit');
+    const results = panel.locator('.condition-results tbody tr');
+    for (const count of [1000, 1500, 2000, 2001]) {
+      await panel.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      await until(async () => await results.count() >= count, `at least ${count} rows`);
+    }
+    await results.nth(2000).click();
+    await until(async () => await graph.locator('canvas').getAttribute('data-drawn-condition-marker') === '#2001', 'the selected graph marker');
     assert.deepEqual(errors, []);
   } finally { await harness.close(); }
 });

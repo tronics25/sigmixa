@@ -260,7 +260,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'cancelAnalysis') {
         document.cancelAnalysis();
       } else if (message.type === 'exportSignalCsv') {
-        void this.exportSignals(document, message.selectedIds, message.timeDisplay);
+        void this.exportSignals(document, message.selectedIds, message.timeDisplay, message.condition);
       } else if (message.type === 'saveTimeSeriesImage') {
         void this.saveTimeSeriesImage(document, message);
       } else if (message.type === 'exportVisualize') {
@@ -387,13 +387,16 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     } catch (error) { void vscode.window.showErrorMessage(t(`Could not create Clips: ${errorText(error)}`, `クリップを作成できませんでした: ${errorText(error)}`)); }
   }
 
-  private async exportSignals(document: RawLogDocument, selectedIds: readonly string[], timeDisplay?: TimeDisplayMode): Promise<void> {
+  private async exportSignals(document: RawLogDocument, selectedIds: readonly string[], timeDisplay: TimeDisplayMode | undefined, condition: string): Promise<void> {
     if (!selectedIds.length) { void vscode.window.showWarningMessage(t('Select at least one Signal to export.', "エクスポートするシグナルを選択してください。")); return; }
-    const target = await vscode.window.showSaveDialog({ filters: { CSV: ['csv'] }, defaultUri: vscode.Uri.file(`${document.fileName.replace(/\.asc$/i, '')}-signals.csv`) });
-    if (!target) return;
-    if (target.scheme !== 'file') { void vscode.window.showErrorMessage(t('Signal CSV export currently requires a local file target.', "シグナルCSVの保存先にはローカルファイルを選択してください。")); return; }
-    try { await document.exportSignalCsv(target.fsPath, selectedIds, timeDisplay); void vscode.window.showInformationMessage(t(`Signal CSV exported: ${target.fsPath}`, `シグナルCSVを保存しました: ${target.fsPath}`)); }
-    catch (error) { void vscode.window.showErrorMessage(t(`Signal CSV export failed: ${errorText(error)}`, `シグナルCSVを保存できませんでした: ${errorText(error)}`)); }
+    try {
+      const writeCsv = document.prepareSignalCsv(selectedIds, timeDisplay, condition);
+      const target = await vscode.window.showSaveDialog({ filters: { CSV: ['csv'] }, defaultUri: vscode.Uri.file(`${document.fileName.replace(/\.asc$/i, '')}-signals.csv`) });
+      if (!target) return;
+      if (target.scheme !== 'file') { void vscode.window.showErrorMessage(t('Signal CSV export currently requires a local file target.', "シグナルCSVの保存先にはローカルファイルを選択してください。")); return; }
+      await writeCsv(target.fsPath);
+      void vscode.window.showInformationMessage(t(`Signal CSV exported: ${target.fsPath}`, `シグナルCSVを保存しました: ${target.fsPath}`));
+    } catch (error) { void vscode.window.showErrorMessage(t(`Signal CSV export failed: ${errorText(error)}`, `シグナルCSVを保存できませんでした: ${errorText(error)}`)); }
   }
 
   private async saveTimeSeriesImage(document: RawLogDocument, image: RenderedImage): Promise<void> {

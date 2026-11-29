@@ -100,3 +100,25 @@ test('C198: time conditions change between samples in the Table and Visualize', 
     assert.deepEqual(await find('time > [Speed]'), [{ start: 1.000000001, end: 20 }]);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('C200: Table CSV uses the displayed condition and columns captured before saving', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-export-'));
+  const file = path.join(root, 'run.csv');
+  fs.writeFileSync(file, 'Time,Speed,Brake\n0,12,0\n1,13,1\n2,14,0\n3,15,1\n');
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const speed = doc.conditionNames().find((name) => name.name === 'Speed')!;
+    doc.setTableCondition('[Brake] == 1');
+    assert.deepEqual(doc.signalTablePage([speed.id], 0, 100).rows.map((row) => row.timestamp), [1, 3]);
+    const saveFiltered = doc.prepareSignalCsv([speed.id], 'relative');
+
+    doc.setTableCondition('[Brake] > 1');
+    const saveEmpty = doc.prepareSignalCsv([speed.id], 'relative');
+    const output = path.join(root, 'output.csv');
+    await saveFiltered(output);
+    assert.equal(fs.readFileSync(output, 'utf8'), 'TIME(S),Speed\n1,13\n3,15\n');
+    await saveEmpty(output);
+    assert.equal(fs.readFileSync(output, 'utf8'), 'TIME(S),Speed\n');
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});

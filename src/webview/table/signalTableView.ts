@@ -92,7 +92,7 @@ export class SignalTableView {
     host.querySelector('.table-clip')!.addEventListener('click', () => { const range = this.selectionRanges[0]; if (this.selectionRanges.length === 1 && range.end > range.start && !this.parsing && !this.analysisProgress) this.post({ type: 'createTableClip', startRow: range.start, endRow: range.end, generation: this.rowsGeneration, signalIds: [...this.selected] }); });
     iconButton(this.exportButton, 'export', t('Export CSV', 'CSVへ出力'));
     iconButton(host.querySelector<HTMLButtonElement>('.table-clip')!, 'new-file', t('Create Clip from selection', '選択範囲からクリップ作成'));
-    this.exportButton.addEventListener('click', () => this.post({ type: 'exportSignalCsv', selectedIds: this.shownIds(), timeDisplay: chosenTimeMode() }));
+    this.exportButton.addEventListener('click', () => this.post({ type: 'exportSignalCsv', condition: this.sentCondition ?? this.conditionInput.value.trim(), selectedIds: this.shownIds(), timeDisplay: chosenTimeMode() }));
     host.querySelector('.table-pane-toggle')!.addEventListener('click', () => { this.paneCollapsed = !this.paneCollapsed; this.applyPane(); this.persist(); });
     this.analysisCancel.addEventListener('click', () => this.post({ type: 'cancelAnalysis' }));
     this.separator.addEventListener('mousedown', (event) => this.startPaneResize(event));
@@ -112,7 +112,7 @@ export class SignalTableView {
   private conditionTimer: number | undefined;
   /** Every row's count while a condition hides some. */
   private unfiltered: number | undefined;
-  private sentCondition = '';
+  private sentCondition: string | undefined = '';
   /** The condition was typed or the Signals changed: the Table shows only matching rows (an invalid one shows none and says why). */
   private conditionChanged(): void {
     window.clearTimeout(this.conditionTimer);
@@ -142,7 +142,7 @@ export class SignalTableView {
       else { Object.assign(this.widths, fitted); for (const id of Object.keys(fitted)) this.fittedWidths.add(id); }
       this.autoFitTargets = undefined; this.persistWidths(); this.applyWidths();
     } else if (message.type === 'definitionsChanged') {
-      this.conditionNames = undefined; this.sentCondition = '\u0000';
+      this.conditionNames = undefined; this.sentCondition = undefined;
       this.catalogRequested = false; this.selector.expectCatalog(); this.rows.clear(); this.rowWindow.replaceChildren(); this.total = 0; this.pagePending = this.shownIds().length > 0; this.clearSelection(); if (this.visible) this.show();
     } else if (message.type === 'progress') {
       this.parsing = true; if (this.visible && this.shownIds().length) this.requestPage(true, this.topRowIndex()); this.updatePresentation();
