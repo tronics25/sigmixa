@@ -1232,14 +1232,15 @@ export class RawLogDocument implements vscode.CustomDocument {
    * condition matches no row (the screen shows why).
    */
   private conditionMatcher(text: string): { readonly key: string; readonly matcher?: ConditionFrameMatcher } {
-    const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null, this.wholeRange()?.end ?? null]);
+    const bounds = this.wholeRange();
+    const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null, bounds]);
     if (this.conditionCache?.source === source) return this.conditionCache;
     const runner = this.conditionRunner(text);
     let matcher: ConditionFrameMatcher | undefined;
     if (runner) {
       const series = runner.signalIds.map((id) => this.signalStore.conditionSeries(id)).filter((item) => item !== undefined);
       const candidates = runner.usesFrameFields ? undefined : conditionCandidates(series, this.store.size);
-      matcher = new ConditionFrameMatcher(runner.runner, candidates, this.store.size, (ordinal) => this.store.frame(ordinal));
+      matcher = new ConditionFrameMatcher(runner.runner, candidates, this.store.size, (ordinal) => this.store.frame(ordinal), bounds?.start);
     }
     this.conditionCache = { source, key: String(hashText(source)), matcher };
     return this.conditionCache;

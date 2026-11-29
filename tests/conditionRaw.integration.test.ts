@@ -266,3 +266,28 @@ test('C193: the log\'s span is its frames, bus events and measured values: bus e
     finally { setTimeReference(undefined); setTimeSpanEnd(undefined); }
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('C199: a RAW hold sees clock transitions between frames and uses the received frame fields', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-raw-clock-hold-'));
+  const file = path.join(root, 'run.asc');
+  fs.writeFileSync(file, [
+    'base hex timestamps absolute',
+    '0 1 ErrorFrame',
+    '2 1 100 Rx d 1 0A',
+    '15 1 100 Rx d 1 0A',
+    '20 1 100 Tx d 1 0A',
+    '25 1 100 Rx d 1 0A',
+    '',
+  ].join('\n'));
+  const project = emptyProject();
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const rows = (text: string) => doc.query({ offset: 0, limit: 100, filter: rawBoxFilter(text, Number) }, project, 1).rows.map((row) => row.time);
+    assert.deepEqual(rows('time >= 10 for 1s'), [15, 20, 25]);
+    assert.deepEqual(rows('dir == Rx and time >= 10 for 1s'), [15], 'the current direction still decides each row');
+    assert.deepEqual(rows('time >= data[0] for 1s'), [15, 20, 25], 'the boundary can use the previously received payload');
+    assert.deepEqual(rows('time >= 0 for 1s'), [2, 15, 20, 25], 'a clock-only hold can start before the first frame');
+    assert.deepEqual(rows('not dir == Tx and time >= 0 for 1s'), [15], 'a frame-dependent hold cannot start before the first frame');
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});

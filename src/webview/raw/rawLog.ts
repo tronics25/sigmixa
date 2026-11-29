@@ -29,7 +29,7 @@ import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
 import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, setTimeSpanEnd, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeRangeLabel, timeReference, boxTimestamp, boxTimeText, boxTimeLabel, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
 import { rawTimeBoundText } from './rawTimeBounds';
 import { timeLiteralKind, timestampOfTimeLiteral } from '../../core/time/timeLiteral';
-import { plainKeyword, rawBoxFilter, rawBoxParts, rawFormPart, rawFormShows, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
+import { plainKeyword, rawBoxFilter, rawBoxParts, rawFormPart, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
 
 declare function acquireVsCodeApi(): { postMessage(message: ToExtensionMessage): void; getState(): unknown; setState(value: unknown): void };
 
@@ -727,15 +727,15 @@ function setDirection(direction: string): void {
 const regexButton = document.getElementById('search-regex') as HTMLButtonElement;
 function setRegex(enabled: boolean): void { regexEnabled = enabled; regexButton.classList.toggle('active', enabled); regexButton.setAttribute('aria-pressed', String(enabled)); }
 /** Edited in the box: its parts, as the form's fields read them (undefined: the form shows the text). */
-let rawLocked: readonly (RawFormPart | undefined)[] | undefined;
+let rawLockedFields: ReadonlySet<string> | undefined;
 const formCells = (from: number, to: number) => Array.from(document.getElementById('raw-form-holder')!.children).slice(from, to) as HTMLElement[];
 /** The RAW Log's own parts of the condition box: direction, decoded results (also E2E errors and bus events), channel, time and keyword. */
 const rawOwner: ConditionFormOwner = {
   before: formCells(0, 8), after: formCells(8, 10),
   claim(text, only, apply) {
     const part = rawFormPart(text, only); if (!part) return false;
-    // Edited in the box, `dir` and `ch` are conditions as written (the condition reads them from each row).
-    if (rawLocked && (part.field === 'dir' || part.field === 'ch')) return false;
+    // When the expression is edited in the box, only claim the parts the filter splits out.
+    if (rawLockedFields && !rawLockedFields.has(text)) return false;
     if (!apply) return true;
     switch (part.field) {
       case 'dir': setDirection(part.value); break;
@@ -752,13 +752,13 @@ const rawOwner: ConditionFormOwner = {
     return true;
   },
   fits(parts) {
-    const read = parts.map((part) => rawFormPart(part, parts.length === 1));
-    rawLocked = rawFormShows(read) ? undefined : read;
-    return !rawLocked;
+    const box = rawBoxParts(parts.join(' and '));
+    rawLockedFields = box.locked ? new Set(box.parts.filter((part) => part.field).map((part) => part.text)) : undefined;
+    return !box.locked;
   },
   reset() {
     // Every field from scratch, also what an earlier text left (C189): the text read next is all there is.
-    rawLocked = undefined; setDirection(''); keywordInput.value = ''; setRegex(false);
+    rawLockedFields = undefined; setDirection(''); keywordInput.value = ''; setRegex(false);
     for (const id of ['decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = '';
     for (const id of ['time-start', 'time-end']) { const input = document.getElementById(id) as HTMLInputElement; delete input.dataset.literal; delete input.dataset.shown; }
   },

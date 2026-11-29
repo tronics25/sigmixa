@@ -251,3 +251,18 @@ test('a clock boundary between samples takes effect in the Table and Visualize',
     assert.deepEqual(errors, []);
   } finally { await harness.close(); }
 });
+
+test('a RAW duration condition starts at the clock boundary between received frames', async () => {
+  const harness = await start();
+  try {
+    const file = 'condition-raw-clock-hold.asc';
+    fs.writeFileSync(harness.file(file), 'base hex timestamps absolute\n0 1 100 Rx d 1 00\n15 1 100 Rx d 1 00\n20 1 100 Rx d 1 00\n');
+    const { page, errors } = await harness.openLog(file);
+    await page.locator('[data-view="raw-view"]').first().click();
+    const status = page.locator('#result-status');
+    await until(async () => /^3 frames$/.test(await status.innerText()), 'all three RAW frames');
+    await page.locator('#search').fill('time >= 10 for 1s');
+    await until(async () => /^2 \/ 3 frames$/.test(await status.innerText()), 'the two RAW frames after the duration deadline');
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
+});

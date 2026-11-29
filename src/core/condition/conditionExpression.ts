@@ -231,8 +231,9 @@ export function conditionSignals(node: ConditionNode | undefined): SignalOperand
 }
 
 /** True when the condition reads a frame field (`id`, `ch`, `dir`, `dlc`, `data[n]`, `time`). */
-export function conditionUsesFrameFields(node: ConditionNode | undefined): boolean {
-  const operand = (item: ConditionOperand): boolean => item.kind === 'field' || item.kind === 'data' || (item.kind === 'mask' && (operand(item.value) || operand(item.mask)));
+export function conditionUsesFrameFields(node: ConditionNode | undefined, includeTime = true): boolean {
+  const operand = (item: ConditionOperand): boolean => (item.kind === 'field' && (includeTime || item.field !== 'time'))
+    || item.kind === 'data' || (item.kind === 'mask' && (operand(item.value) || operand(item.mask)));
   const visit = (item: ConditionNode | undefined): boolean => {
     if (!item) return false;
     if (item.kind === 'compare') return operand(item.left) || operand(item.right);

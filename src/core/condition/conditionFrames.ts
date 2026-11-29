@@ -4,14 +4,23 @@ import type { ConditionFrame, ConditionRunner } from './conditionEngine';
  * Which RAW Log rows a condition matches. Rows are decided in order of their ordinals, from the first on, however the
  * screen asks for them, so `changes` and `for` see every candidate row once and the same row always gives the same answer.
  *
+ * A hold with a clock boundary is evaluated between frames using the previous frame's fields.
  * Candidates: rows of frames carrying a Signal the condition reads, or every row when it reads a frame field.
  */
 export class ConditionFrameMatcher {
   private readonly found: Uint8Array;
   /** Candidates before `next` are evaluated; every ordinal up to `decidedThrough` is decided. */
   private next = 0; private decidedThrough = -1;
+  private advanceClock?: boolean;
+  private previousFrame?: ConditionFrame;
 
-  constructor(private readonly runner: ConditionRunner, private readonly candidateList: ArrayLike<number> | undefined, readonly count: number, private readonly frameAt: (ordinal: number) => ConditionFrame | undefined) {
+  constructor(
+    private readonly runner: ConditionRunner,
+    private readonly candidateList: ArrayLike<number> | undefined,
+    readonly count: number,
+    private readonly frameAt: (ordinal: number) => ConditionFrame | undefined,
+    private readonly logStart?: number,
+  ) {
     this.found = new Uint8Array((count + 7) >> 3);
   }
 
@@ -31,7 +40,13 @@ export class ConditionFrameMatcher {
       if (candidate > ordinal) break;
       this.next++;
       const frame = this.frameAt(candidate);
-      if (frame && this.runner.evaluate(frame.timestamp, frame)) this.found[candidate >> 3] |= 1 << (candidate & 7);
+      if (!frame) continue;
+      this.advanceClock ??= this.runner.scheduleClockFrom(Math.min(this.logStart ?? frame.timestamp, frame.timestamp), frame);
+      if (this.advanceClock) {
+        this.runner.advanceBefore(frame.timestamp, this.previousFrame);
+        this.previousFrame = frame;
+      }
+      if (this.runner.evaluate(frame.timestamp, frame)) this.found[candidate >> 3] |= 1 << (candidate & 7);
     }
     this.decidedThrough = ordinal;
   }

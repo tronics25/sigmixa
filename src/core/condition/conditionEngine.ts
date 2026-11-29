@@ -1,4 +1,4 @@
-import type { CompareOperator, ConditionNode, ConditionOperand, SignalOperand } from './conditionExpression';
+import { conditionUsesFrameFields, type CompareOperator, type ConditionNode, type ConditionOperand, type SignalOperand } from './conditionExpression';
 import { conditionClockComparisons, conditionTimeValues } from './conditionTime';
 import { compareTimes, timeFromStart, timeTicks, timestampAtOrAfterTicks } from '../time/timeLiteral';
 import type { TimeReference } from '../time/timeFormat';
@@ -89,10 +89,16 @@ export class ConditionRunner {
     for (const id of new Set(signalIds.values())) { const found = series(id); if (found) this.held.set(id, new HeldValue(found, this.timeReference)); }
   }
 
-  /** Also evaluate the log start and clock transitions when scanning between samples. */
-  scheduleClockFrom(time: number): void {
+  /**
+   * Also evaluate clock transitions between rows. RAW needs this for holds, and cannot read frame fields until its
+   * first frame. Table and Visualize pass no frame and start at the log's start.
+   */
+  scheduleClockFrom(time: number, firstFrame?: ConditionFrame): boolean {
+    if (firstFrame && !hasHold(this.node)) return false;
     this.clockComparisons = conditionClockComparisons(this.node);
-    if (this.clockComparisons.length) this.nextClockTime = time;
+    if (!this.clockComparisons.length) return false;
+    this.nextClockTime = firstFrame && conditionUsesFrameFields(this.node, false) ? firstFrame.timestamp : time;
+    return true;
   }
 
   /**
@@ -110,7 +116,7 @@ export class ConditionRunner {
     for (const value of this.held.values()) value.moveTo(time);
     this.since = time;
     const result = this.test(this.node, time, frame);
-    if (this.clockComparisons?.length) this.nextClockTime = this.clockChangeAfter(time, this.clockComparisons);
+    if (this.clockComparisons?.length) this.nextClockTime = this.clockChangeAfter(time, this.clockComparisons, frame);
     if (this.node.kind === 'hold' && result) this.since = this.holds.get(this.node)?.since ?? time;
     return result;
   }
@@ -120,18 +126,18 @@ export class ConditionRunner {
    * moment a holding `for` is met), so a row asked for afterwards at `time` sees what happened between rows: a `for`
    * that stopped holding in between starts again.
    */
-  advanceBefore(time: number): void {
-    for (let next = this.nextTime(); compareTimes(next, time, this.timeReference) < 0; next = this.nextTime()) this.evaluate(next);
+  advanceBefore(time: number, previousFrame?: ConditionFrame): void {
+    for (let next = this.nextTime(); compareTimes(next, time, this.timeReference) < 0; next = this.nextTime()) this.evaluate(next, previousFrame);
   }
 
-  private clockChangeAfter(time: number, comparisons: ReturnType<typeof conditionClockComparisons>): number {
+  private clockChangeAfter(time: number, comparisons: ReturnType<typeof conditionClockComparisons>, frame?: ConditionFrame): number {
     const reference = this.timeReference;
     const now = timeFromStart(time, reference);
     let next = Infinity;
     for (const { other, operator, timeOnLeft } of comparisons) {
-      // Between samples, written times and held Signal values are constant. Masked frame fields do not define clock transitions.
-      if (other.kind !== 'number' && other.kind !== 'time' && other.kind !== 'signal') continue;
-      const value = this.value(other);
+      // Between rows, the other operand is held at its last value, provided it does not itself read the clock.
+      if (readsClock(other)) continue;
+      const value = this.value(other, frame);
       const boundary = value?.number;
       if (boundary === undefined || !Number.isFinite(boundary) || now > boundary) continue;
       const matchesAt = (seconds: number): boolean => {
@@ -196,7 +202,7 @@ export class ConditionRunner {
         return { number: held.value, text: held.label };
       }
       case 'field':
-        if (operand.field === 'time') return { number: timeFromStart(frame ? frame.timestamp : this.lastTime, this.timeReference) };
+        if (operand.field === 'time') return { number: timeFromStart(this.lastTime, this.timeReference) };
         if (!frame) return undefined;
         return operand.field === 'id' ? { number: frame.canId } : operand.field === 'ch' ? { number: frame.channel } : operand.field === 'dlc' ? { number: frame.dlcCode } : { text: frame.direction };
       case 'data': return frame && operand.index < frame.data.length ? { number: frame.data[operand.index] } : undefined;
@@ -208,6 +214,17 @@ export class ConditionRunner {
       }
     }
   }
+}
+
+function hasHold(node: ConditionNode): boolean {
+  if (node.kind === 'hold') return true;
+  if ('items' in node) return node.items.some(hasHold);
+  return node.kind === 'not' && hasHold(node.item);
+}
+
+function readsClock(operand: ConditionOperand): boolean {
+  return operand.kind === 'field' && operand.field === 'time'
+    || operand.kind === 'mask' && (readsClock(operand.value) || readsClock(operand.mask));
 }
 
 function bitAnd(a: number, b: number): number {
