@@ -12,6 +12,9 @@ export interface FrameFilter {
   readonly channel?: number;
   readonly timeStart?: number;
   readonly timeEnd?: number;
+  /** `timeStart` / `timeEnd` are strict (`time > timeStart`, `time < timeEnd`): a frame at exactly that time is left out. */
+  readonly timeStartExclusive?: boolean;
+  readonly timeEndExclusive?: boolean;
   readonly decoded?: boolean;
   /** Only frames that failed their E2E check. */
   readonly e2eFailures?: boolean;
@@ -105,6 +108,13 @@ function plainMatch(frame: CanFrame, search: string, withPayload: boolean, conte
   return (context?.additionalSearchText?.(frame) ?? '').toLowerCase().includes(search);
 }
 
+/** Whether a time is inside a filter's time range, its strict bounds left out. */
+export function withinTimeFilter(timestamp: number, filter: FrameFilter): boolean {
+  if (filter.timeStart !== undefined && (filter.timeStartExclusive ? timestamp <= filter.timeStart : timestamp < filter.timeStart)) return false;
+  if (filter.timeEnd !== undefined && (filter.timeEndExclusive ? timestamp >= filter.timeEnd : timestamp > filter.timeEnd)) return false;
+  return true;
+}
+
 function matches(frame: CanFrame, ordinal: number, filter: FrameFilter | undefined, context?: FrameQueryContext, searchPattern?: RegExp | null): boolean {
   if (!filter) return true;
   if (filter.condition?.trim() && !context?.condition?.matches(ordinal)) return false;
@@ -112,8 +122,7 @@ function matches(frame: CanFrame, ordinal: number, filter: FrameFilter | undefin
   if (filter.canIdRefs?.length && !filter.canIdRefs.some((item) => item.canId === frame.canId && item.extended === frame.extended)) return false;
   if (filter.direction && frame.direction !== filter.direction) return false;
   if (filter.channel !== undefined && frame.channel !== filter.channel) return false;
-  if (filter.timeStart !== undefined && frame.timestamp < filter.timeStart) return false;
-  if (filter.timeEnd !== undefined && frame.timestamp > filter.timeEnd) return false;
+  if (!withinTimeFilter(frame.timestamp, filter)) return false;
   if (filter.decoded !== undefined && (context?.isDecoded?.(frame) ?? false) !== filter.decoded) return false;
   if (filter.e2eFailures && !(context?.isE2EFailure?.(frame) ?? false)) return false;
   const search = filter.search?.trim().toLowerCase();

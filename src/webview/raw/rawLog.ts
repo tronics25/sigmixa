@@ -29,6 +29,7 @@ import { bindFindShortcut } from '../shared/findShortcut';
 import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
 import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeMode, timeRangeLabel, timeReference, timestampFromShownSeconds, typedSecondsLabel, typedSecondsOf, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
 import { timestampFromDisplay } from '../../core/time/timeFormat';
+import { rawTimeBound, rawTimeBoundText } from './rawTimeBounds';
 
 declare function acquireVsCodeApi(): { postMessage(message: ToExtensionMessage): void; getState(): unknown; setState(value: unknown): void };
 
@@ -200,7 +201,7 @@ ${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_S
     <span class="condition-form-label">${t('Direction', '方向')}</span><div class="condition-form-line"><div id="direction-chips" class="content-mode" role="group" aria-label="${t('Filter by direction', '送受信方向で絞り込み')}"><button type="button" data-direction="">${t('All', 'すべて')}</button><button type="button" data-direction="Tx">Tx</button><button type="button" data-direction="Rx">Rx</button></div><select id="direction" hidden aria-hidden="true"><option value=""></option><option value="Rx">Rx</option><option value="Tx">Tx</option></select></div>
     <span class="condition-form-label">${t('Frames', 'フレーム')}</span><div class="condition-form-line"><select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option><option value="e2e">${t('E2E errors', 'E2Eエラー')}</option><option value="bus">${t('Bus events', 'バスイベント')}</option></select></div>
     <span class="condition-form-label">${t('Channel', 'チャネル')}</span><div class="condition-form-line"><select id="channel" aria-label="${t('Filter by channel', 'チャンネルで絞り込み')}"><option value="">${t('All channels', 'すべてのCH')}</option></select></div>
-    <span class="condition-form-label">${t('Time (s)', '時刻 (s)')}</span><div class="condition-form-line"><input id="time-start" type="number" step="any" size="8" placeholder="${t('From', '開始')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">〜<input id="time-end" type="number" step="any" size="8" placeholder="${t('To', '終了')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}"></div>
+    <span class="condition-form-label">${t('Time (s)', '時刻 (s)')}</span><div class="condition-form-line"><select id="time-start-op" class="time-op" aria-label="${t('Start time comparison', '開始時刻の比較')}"><option value=">=">≥</option><option value=">">&gt;</option></select><input id="time-start" type="number" step="any" size="8" placeholder="${t('From', '開始')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">〜<select id="time-end-op" class="time-op" aria-label="${t('End time comparison', '終了時刻の比較')}"><option value="<=">≤</option><option value="<">&lt;</option></select><input id="time-end" type="number" step="any" size="8" placeholder="${t('To', '終了')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}"></div>
     <span class="condition-form-label">${t('Keyword', 'キーワード')}</span><div class="condition-form-line"><input id="keyword" type="text" placeholder="${t('Name or content', '名前・内容')}" aria-label="${t('Keyword in Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワード')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button></div>
   </div>
   <div id="content-mode" class="content-mode" role="group" aria-label="${t('CONTENT display', 'CONTENT表示')}"><button type="button" data-content-mode="raw">RAW</button><button type="button" data-content-mode="decoded">Decoded</button></div>
@@ -508,11 +509,14 @@ function updateFilter(): void {
     const typedEnd = endText ? Number(endText) : undefined;
     const timeStart = typedStart === undefined ? undefined : timestampFromShownSeconds(typedStart);
     const timeEnd = typedEnd === undefined ? undefined : timestampFromShownSeconds(typedEnd);
+    // `time > 10` and `time < 10` leave out the row at exactly 10 s.
+    const startExclusive = (document.getElementById('time-start-op') as HTMLSelectElement).value === '>';
+    const endExclusive = (document.getElementById('time-end-op') as HTMLSelectElement).value === '<';
     // A condition waits for the log's Signal names before it is checked and sent.
     conditionInput.refresh();
     if (condition && !conditionNames) return;
     const problem = text ? conditionInput.problem?.text : undefined;
-    const invalidRange = timeStart !== undefined && timeEnd !== undefined && timeStart > timeEnd;
+    const invalidRange = timeStart !== undefined && timeEnd !== undefined && (timeStart > timeEnd || (timeStart === timeEnd && (startExclusive || endExclusive)));
     filterValid = !problem && !invalidRange; searchInput.setAttribute('aria-invalid', String(Boolean(problem))); document.getElementById('search-box')!.classList.toggle('invalid', Boolean(problem || invalidRange));
     document.getElementById('search-box')!.classList.toggle('filtered', Boolean(text));
     (document.getElementById('time-start') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange)); (document.getElementById('time-end') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange));
@@ -524,13 +528,13 @@ function updateFilter(): void {
     if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clear: clearing(() => setDirection('')) });
     if (decodedText) activeFilters.push({ label: decodedText === 'e2e' ? t('E2E errors', 'E2Eエラー') : decodedText === 'bus' ? t('Bus events', 'バスイベント') : decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clear: clearing(() => { (document.getElementById('decoded') as HTMLSelectElement).value = ''; }) });
     if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clear: clearing(() => { (document.getElementById('channel') as HTMLSelectElement).value = ''; }) });
-    if (Number.isFinite(timeStart)) activeFilters.push({ label: `${t('From', '開始')} ${timeLabel(timeStart!)}`, clear: clearing(() => { (document.getElementById('time-start') as HTMLInputElement).value = ''; }) });
-    if (Number.isFinite(timeEnd)) activeFilters.push({ label: `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clear: clearing(() => { (document.getElementById('time-end') as HTMLInputElement).value = ''; }) });
+    if (Number.isFinite(timeStart)) activeFilters.push({ label: startExclusive ? `${t('After', '次より後')} ${timeLabel(timeStart!)}` : `${t('From', '開始')} ${timeLabel(timeStart!)}`, clear: clearing(() => { (document.getElementById('time-start') as HTMLInputElement).value = ''; }) });
+    if (Number.isFinite(timeEnd)) activeFilters.push({ label: endExclusive ? `${t('Before', '次より前')} ${timeLabel(timeEnd!)}` : `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clear: clearing(() => { (document.getElementById('time-end') as HTMLInputElement).value = ''; }) });
     renderActiveFilters(activeFilters);
     if (!filterValid) { latestPageRequestId = ++requestId; selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; pagePending = false; rows.clear(); total = 0; lastRequested = ''; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); draw(); return; }
     filter = {
       ...(condition ? { condition } : {}), ...(keyword ? { search: keyword, searchRegex: regexEnabled, searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
-      ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd } : {}),
+      ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart, ...(startExclusive ? { timeStartExclusive: true } : {}) } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd, ...(endExclusive ? { timeEndExclusive: true } : {}) } : {}),
       ...(decodedText === 'e2e' ? { e2eFailures: true } : decodedText === 'bus' ? { busEvents: true } : decodedText ? { decoded: decodedText === 'true' } : {}),
     };
     selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); total = 0; pagePending = true; lastRequested = ''; grid.scrollTop = 0; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); draw();
@@ -730,8 +734,7 @@ const regexButton = document.getElementById('search-regex') as HTMLButtonElement
 function setRegex(enabled: boolean): void { regexEnabled = enabled; regexButton.classList.toggle('active', enabled); regexButton.setAttribute('aria-pressed', String(enabled)); }
 /** A keyword written alone, without quotes: words with nothing a condition is made of. */
 const plainKeyword = (text: string) => !/[[\]<>=!()&|"/]/.test(text) && !/(^|\s)(and|or|not|for|changes)(\s|$)/i.test(text);
-const number = '(-?\\d+(?:\\.\\d+)?)';
-const RAW_PARTS = { dir: /^dir\s*==\s*"?(rx|tx)"?$/i, ch: /^ch\s*==\s*(\d+)$/i, from: new RegExp(`^time\\s*>=?\\s*${number}$`, 'i'), to: new RegExp(`^time\\s*<=?\\s*${number}$`, 'i'), decoded: /^(?:(not\s+)?decoded|(e2e)\s+errors?|(bus)\s+events?)$/i, quoted: /^"((?:[^"\\]|\\.)*)"$/, regex: /^\/(.+)\/$/ };
+const RAW_PARTS = { dir: /^dir\s*==\s*"?(rx|tx)"?$/i, ch: /^ch\s*==\s*(\d+)$/i, decoded: /^(?:(not\s+)?decoded|(e2e)\s+errors?|(bus)\s+events?)$/i, quoted: /^"((?:[^"\\]|\\.)*)"$/, regex: /^\/(.+)\/$/ };
 const formCells = (from: number, to: number) => Array.from(document.getElementById('raw-form-holder')!.children).slice(from, to) as HTMLElement[];
 /** The RAW Log's own parts of the condition box: direction, decoded results (also E2E errors and bus events), channel, time and keyword. */
 const rawOwner: ConditionFormOwner = {
@@ -743,8 +746,14 @@ const rawOwner: ConditionFormOwner = {
       if (apply) { const select = document.getElementById('channel') as HTMLSelectElement; if (!Array.from(select.options).some((option) => option.value === match![1])) select.add(new Option(`CH ${match[1]}`, match[1])); select.value = match[1]; }
       return true;
     }
-    if ((match = RAW_PARTS.from.exec(part))) { if (apply) (document.getElementById('time-start') as HTMLInputElement).value = match[1]; return true; }
-    if ((match = RAW_PARTS.to.exec(part))) { if (apply) (document.getElementById('time-end') as HTMLInputElement).value = match[1]; return true; }
+    const bound = rawTimeBound(part);
+    if (bound) {
+      if (apply) {
+        (document.getElementById(bound.side === 'from' ? 'time-start' : 'time-end') as HTMLInputElement).value = bound.value;
+        (document.getElementById(bound.side === 'from' ? 'time-start-op' : 'time-end-op') as HTMLSelectElement).value = bound.side === 'from' ? (bound.exclusive ? '>' : '>=') : (bound.exclusive ? '<' : '<=');
+      }
+      return true;
+    }
     if ((match = RAW_PARTS.decoded.exec(part))) { if (apply) (document.getElementById('decoded') as HTMLSelectElement).value = match[2] ? 'e2e' : match[3] ? 'bus' : match[1] ? 'false' : 'true'; return true; }
     if ((match = RAW_PARTS.quoted.exec(part))) { if (apply) { keywordInput.value = match[1].replace(/\\(.)/g, '$1'); setRegex(false); } return true; }
     if ((match = RAW_PARTS.regex.exec(part))) { if (apply) { keywordInput.value = match[1]; setRegex(true); } return true; }
@@ -754,14 +763,15 @@ const rawOwner: ConditionFormOwner = {
   reset() {
     setDirection(''); keywordInput.value = ''; setRegex(false);
     for (const id of ['decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = '';
+    (document.getElementById('time-start-op') as HTMLSelectElement).value = '>='; (document.getElementById('time-end-op') as HTMLSelectElement).value = '<=';
   },
   leading() {
     const value = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value.trim();
     const parts: string[] = [];
     if (directionSelect.value) parts.push(`dir == ${directionSelect.value}`);
     if (value('channel')) parts.push(`ch == ${value('channel')}`);
-    if (value('time-start') && Number.isFinite(Number(value('time-start')))) parts.push(`time >= ${value('time-start')}`);
-    if (value('time-end') && Number.isFinite(Number(value('time-end')))) parts.push(`time <= ${value('time-end')}`);
+    if (value('time-start') && Number.isFinite(Number(value('time-start')))) parts.push(rawTimeBoundText({ side: 'from', value: value('time-start'), exclusive: value('time-start-op') === '>' }));
+    if (value('time-end') && Number.isFinite(Number(value('time-end')))) parts.push(rawTimeBoundText({ side: 'to', value: value('time-end'), exclusive: value('time-end-op') === '<' }));
     if (value('decoded')) parts.push(({ true: 'decoded', false: 'not decoded', e2e: 'e2e errors', bus: 'bus events' } as Record<string, string>)[value('decoded')] ?? 'decoded');
     return parts;
   },
@@ -810,6 +820,7 @@ document.getElementById('channel')!.addEventListener('change', () => rawForm.wri
 for (const id of ['time-start', 'time-end']) attachNumberStepper(document.getElementById(id) as HTMLInputElement);
 document.getElementById('time-start')!.addEventListener('input', () => rawForm.write(false));
 document.getElementById('time-end')!.addEventListener('input', () => rawForm.write(false));
+for (const id of ['time-start-op', 'time-end-op']) document.getElementById(id)!.addEventListener('change', () => rawForm.write(false));
 document.getElementById('raw-empty-clear')!.addEventListener('click', clearAllFilters);
 function updateContentModeButtons(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-content-mode]').forEach((button) => { const active = button.dataset.contentMode === contentMode; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });

@@ -1,7 +1,7 @@
 import type { BusEvent } from './busEvent';
 import { BUS_EVENT_LABELS, busEventDetail } from './busEvent';
 import { formatCanId } from './canId';
-import type { FrameFilter } from './frameStore';
+import { withinTimeFilter, type FrameFilter } from './frameStore';
 
 /** The RAW log's choice to list bus events only (the frames hidden). */
 export interface BusEventFilter extends FrameFilter { readonly busEvents?: boolean }
@@ -21,8 +21,7 @@ export function busEventMatches(event: BusEvent, filter: BusEventFilter | undefi
   if (filter.decoded !== undefined) return false;
   if (filter.channel !== undefined && event.channel !== filter.channel) return false;
   if (filter.direction && event.direction !== filter.direction) return false;
-  if (filter.timeStart !== undefined && event.timestamp < filter.timeStart) return false;
-  if (filter.timeEnd !== undefined && event.timestamp > filter.timeEnd) return false;
+  if (!withinTimeFilter(event.timestamp, filter)) return false;
   const refs = filter.canIdRefs?.length ? filter.canIdRefs : filter.canIds?.map((canId) => ({ canId, extended: undefined as boolean | undefined }));
   if (refs?.length && !refs.some((ref) => ref.canId === event.canId && (ref.extended === undefined || ref.extended === (event.extended ?? false)))) return false;
   const search = filter.search?.trim();

@@ -1266,10 +1266,12 @@ export class RawLogDocument implements vscode.CustomDocument {
 
   private scopedFilter(filter: FramePageQuery['filter']): FramePageQuery['filter'] {
     if (!this.scope) return filter;
+    // A strict bound stays strict only while it, not the Clip's edge, is the bound.
+    const start = filter?.timeStart ?? -Infinity; const end = filter?.timeEnd ?? Infinity;
     return {
       ...filter,
-      timeStart: Math.max(filter?.timeStart ?? -Infinity, this.scope.start),
-      timeEnd: Math.min(filter?.timeEnd ?? Infinity, this.scope.end),
+      timeStart: Math.max(start, this.scope.start), timeStartExclusive: Boolean(filter?.timeStartExclusive) && start >= this.scope.start,
+      timeEnd: Math.min(end, this.scope.end), timeEndExclusive: Boolean(filter?.timeEndExclusive) && end <= this.scope.end,
     };
   }
 
