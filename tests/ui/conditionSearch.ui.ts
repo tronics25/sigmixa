@@ -98,12 +98,28 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
     const chips = await page.locator('#active-filters').innerText();
     for (const chip of ['Condition: [Vehicle Speed] > 50', 'Keyword: Powertrain', 'Rx only', 'CH 1']) assert.ok(chips.includes(chip), chips);
     assert.ok(await page.locator('#grid .row').count() > 0, 'rows match');
-    // Several time bounds on one side: the strictest holds (at the same time, the strict one), whichever comes first.
-    const bounds = async () => [await page.locator('#time-start-op').inputValue(), await page.locator('#time-start').inputValue(), await page.locator('#time-end-op').inputValue(), await page.locator('#time-end').inputValue()];
-    for (const text of ['time > 10 and time >= 10 and time < 40 and time <= 40', 'time >= 10 and time > 10 and time <= 40 and time < 40', 'time >= 5 and time > 10 and time < 40 and time <= 50']) {
-      await search.fill(text); await harness.settle(400);
-      assert.deepEqual(await bounds(), ['>', '10', '<', '40'], text);
-    }
+    // The time fields are inclusive. `time > N` and `time < N` are edited in the box: the form says so, and the rows at
+    // exactly N are left out (the sample has a frame at exactly 10 s and at 12 s).
+    const frames = async (text: string) => {
+      await search.fill(text); await harness.settle(400); await until(async () => /^[\d,]+ \//.test(await page.locator('#result-status').innerText()), `the count for ${text}`);
+      return Number((await page.locator('#result-status').innerText()).split(' ')[0].replace(/,/g, ''));
+    };
+    const editingInBox = async () => [await form.locator('.condition-form-notice').isVisible(), await page.locator('#time-start').isDisabled()];
+    const inclusive = await frames('time >= 10 and time <= 12');
+    assert.deepEqual(await editingInBox(), [false, false]);
+    assert.deepEqual([await page.locator('#time-start').inputValue(), await page.locator('#time-end').inputValue()], ['10', '12']);
+    assert.equal(await page.locator('#time-start-op, #time-end-op').count(), 0, 'no comparison to choose beside the time fields');
+    const afterTen = await frames('time > 10 and time <= 12');
+    assert.deepEqual(await editingInBox(), [true, true], 'time > 10 is edited in the box');
+    assert.ok(afterTen < inclusive, `the frame at exactly 10 s is left out: ${afterTen} / ${inclusive}`);
+    const beforeTwelve = await frames('time >= 10 and time < 12');
+    assert.deepEqual(await editingInBox(), [true, true], 'time < 12 is edited in the box');
+    assert.ok(beforeTwelve < inclusive, `the frame at exactly 12 s is left out: ${beforeTwelve} / ${inclusive}`);
+    // Whichever comes first, a strict bound beside an inclusive one at the same time leaves the row out.
+    assert.equal(await frames('time > 10 and time >= 10 and time <= 12'), afterTen);
+    assert.equal(await frames('time >= 10 and time > 10 and time <= 12'), afterTen);
+    assert.equal(await frames('time >= 10 and time <= 12 and time < 12'), beforeTwelve);
+    assert.equal(await frames('time >= 10 and time < 12 and time <= 12'), beforeTwelve);
     // Typing fills the form again.
     await search.fill('dir == Tx and [Vehicle Speed] changes'); await harness.settle(600);
     assert.equal(await page.locator('#direction-chips [data-direction="Tx"]').getAttribute('aria-pressed'), 'true');

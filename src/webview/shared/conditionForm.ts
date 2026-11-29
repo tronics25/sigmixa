@@ -63,6 +63,8 @@ export interface ConditionFormOwner {
   claim(part: string, only: boolean, apply: boolean): boolean;
   /** Before a text is read: its controls empty again. */
   reset(): void;
+  /** Whether its controls can show these parts (all joined by `and`); when not, the text is edited in the box, as with `or`. */
+  fits?(parts: readonly string[]): boolean;
   /** Its parts as text: before the Signal rows, and after them. */
   leading(): readonly string[];
   trailing(onlyPart: boolean): readonly string[];
@@ -93,6 +95,8 @@ export class ConditionForm {
   private rows: Row[] = [];
   private hold: { value: string; unit: 's' | 'ms' } | undefined;
   private or = false;
+  /** The screen's controls cannot show the text (`fits`): it is edited in the box, the form waits. */
+  private locked = false;
 
   constructor(private readonly box: ConditionInput, private readonly names: () => readonly ConditionSignalName[], private readonly changed: () => void, private readonly options: { readonly hold?: boolean; readonly owner?: ConditionFormOwner; readonly inline?: boolean } = {}) {
     const element = document.createElement('div'); element.className = 'condition-form'; element.hidden = true; element.setAttribute('role', 'group');
@@ -130,12 +134,13 @@ export class ConditionForm {
     let text = this.box.value.trim(); this.hold = undefined;
     if (this.options.hold) { const split = splitConditionHold(text); text = split.body; this.hold = split.hold ? { ...split.hold } : undefined; }
     const { parts, or } = splitConditionParts(text); this.or = or; this.rows = [];
-    if (!or) for (const part of parts) {
+    this.locked = !or && owner?.fits?.(parts.map((part) => part.text)) === false;
+    if (!or && !this.locked) for (const part of parts) {
       if (owner?.claim(part.text, parts.length === 1, true)) continue;
       const signal = parseSignalPart(part.text);
       this.rows.push(signal ? { kind: 'signal', ...signal } : { kind: 'other', text: part.text });
     }
-    owner?.setDisabled(or);
+    owner?.setDisabled(or || this.locked);
     this.render();
   }
 
@@ -152,7 +157,18 @@ export class ConditionForm {
   }
 
   /** Clears the Signal rows and the rows the form cannot show, and writes the text again. */
-  clearConditions(): void { this.rows = []; this.hold = undefined; this.write(); }
+  clearConditions(): void {
+    const owner = this.options.owner;
+    if (this.locked && owner) { this.removeParts((part, only) => !owner.claim(part, only, false)); return; }
+    this.rows = []; this.hold = undefined; this.write();
+  }
+
+  /** Takes the parts `remove` picks out of the box's text (`only`: the part is the whole text), and reads it again. */
+  removeParts(remove: (part: string, only: boolean) => boolean): void {
+    const { parts } = splitConditionParts(this.box.value.trim());
+    this.box.value = parts.filter((part) => !remove(part.text, parts.length === 1)).map((part) => part.text).join(' and ');
+    this.read(); this.changed();
+  }
 
   /** Writes the box's text from the form (`layout`: rows were added or removed, so the form is made again). */
   write(layout = true): void {
@@ -172,7 +188,7 @@ export class ConditionForm {
   }
 
   private render(): void {
-    this.element.classList.toggle('disabled', this.or); this.notice.hidden = !this.or;
+    const waits = this.or || this.locked; this.element.classList.toggle('disabled', waits); this.notice.hidden = !waits;
     const owner = this.options.owner; const grid = this.grid; grid.replaceChildren(...(owner?.before ?? []));
     const names = this.names().filter((name) => !name.alias); const inserts = signalInserts(this.names());
     const label = (text: string) => { const span = document.createElement('span'); span.className = 'condition-form-label'; span.textContent = text; return span; };
