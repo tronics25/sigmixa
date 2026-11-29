@@ -107,7 +107,9 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
     const editingInBox = async () => [await form.locator('.condition-form-notice').isVisible(), await page.locator('#time-start').isDisabled()];
     const inclusive = await frames('time >= 10 and time <= 12');
     assert.deepEqual(await editingInBox(), [false, false]);
-    assert.deepEqual([await page.locator('#time-start').inputValue(), await page.locator('#time-end').inputValue()], ['10', '12']);
+    // The fields show the times as the table does (the sample starts at 12:00:00, shown as date and time); the box keeps them as written.
+    assert.deepEqual([await page.locator('#time-start').inputValue(), await page.locator('#time-end').inputValue()], ['12:00:10.000000', '12:00:12.000000']);
+    assert.equal(await search.inputValue(), 'time >= 10 and time <= 12');
     assert.equal(await page.locator('#time-start-op, #time-end-op').count(), 0, 'no comparison to choose beside the time fields');
     const afterTen = await frames('time > 10 and time <= 12');
     assert.deepEqual(await editingInBox(), [true, true], 'time > 10 is edited in the box');
