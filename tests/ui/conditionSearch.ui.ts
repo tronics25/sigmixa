@@ -98,6 +98,12 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
     const chips = await page.locator('#active-filters').innerText();
     for (const chip of ['Condition: [Vehicle Speed] > 50', 'Keyword: Powertrain', 'Rx only', 'CH 1']) assert.ok(chips.includes(chip), chips);
     assert.ok(await page.locator('#grid .row').count() > 0, 'rows match');
+    // Several time bounds on one side: the strictest holds (at the same time, the strict one), whichever comes first.
+    const bounds = async () => [await page.locator('#time-start-op').inputValue(), await page.locator('#time-start').inputValue(), await page.locator('#time-end-op').inputValue(), await page.locator('#time-end').inputValue()];
+    for (const text of ['time > 10 and time >= 10 and time < 40 and time <= 40', 'time >= 10 and time > 10 and time <= 40 and time < 40', 'time >= 5 and time > 10 and time < 40 and time <= 50']) {
+      await search.fill(text); await harness.settle(400);
+      assert.deepEqual(await bounds(), ['>', '10', '<', '40'], text);
+    }
     // Typing fills the form again.
     await search.fill('dir == Tx and [Vehicle Speed] changes'); await harness.settle(600);
     assert.equal(await page.locator('#direction-chips [data-direction="Tx"]').getAttribute('aria-pressed'), 'true');

@@ -29,7 +29,7 @@ import { bindFindShortcut } from '../shared/findShortcut';
 import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
 import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeMode, timeRangeLabel, timeReference, timestampFromShownSeconds, typedSecondsLabel, typedSecondsOf, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
 import { timestampFromDisplay } from '../../core/time/timeFormat';
-import { rawTimeBound, rawTimeBoundText } from './rawTimeBounds';
+import { rawTimeBound, rawTimeBoundText, stricterTimeBound } from './rawTimeBounds';
 
 declare function acquireVsCodeApi(): { postMessage(message: ToExtensionMessage): void; getState(): unknown; setState(value: unknown): void };
 
@@ -746,11 +746,16 @@ const rawOwner: ConditionFormOwner = {
       if (apply) { const select = document.getElementById('channel') as HTMLSelectElement; if (!Array.from(select.options).some((option) => option.value === match![1])) select.add(new Option(`CH ${match[1]}`, match[1])); select.value = match[1]; }
       return true;
     }
-    const bound = rawTimeBound(part);
-    if (bound) {
+    const typed = rawTimeBound(part);
+    if (typed) {
       if (apply) {
-        (document.getElementById(bound.side === 'from' ? 'time-start' : 'time-end') as HTMLInputElement).value = bound.value;
-        (document.getElementById(bound.side === 'from' ? 'time-start-op' : 'time-end-op') as HTMLSelectElement).value = bound.side === 'from' ? (bound.exclusive ? '>' : '>=') : (bound.exclusive ? '<' : '<=');
+        const input = document.getElementById(typed.side === 'from' ? 'time-start' : 'time-end') as HTMLInputElement;
+        const operator = document.getElementById(typed.side === 'from' ? 'time-start-op' : 'time-end-op') as HTMLSelectElement;
+        // Another bound on this side read before: the parts are joined by `and`, so the form keeps the stricter one.
+        const before = input.value ? { side: typed.side, value: input.value, exclusive: operator.value === '>' || operator.value === '<' } : undefined;
+        const bound = stricterTimeBound(before, typed);
+        input.value = bound.value;
+        operator.value = bound.side === 'from' ? (bound.exclusive ? '>' : '>=') : (bound.exclusive ? '<' : '<=');
       }
       return true;
     }

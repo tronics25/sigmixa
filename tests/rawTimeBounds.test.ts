@@ -4,7 +4,7 @@ import { ChunkedFrameStore, type FrameFilter } from '../src/core/frame/frameStor
 import { busEventMatches } from '../src/core/frame/busEventRows';
 import type { CanFrame } from '../src/core/frame/canFrame';
 import type { BusEvent } from '../src/core/frame/busEvent';
-import { rawTimeBound, rawTimeBoundText } from '../src/webview/raw/rawTimeBounds';
+import { rawTimeBound, rawTimeBoundText, stricterTimeBound, type RawTimeBound } from '../src/webview/raw/rawTimeBounds';
 
 const frame = (timestamp: number): CanFrame => ({ id: `s:${timestamp}`, sourceId: 's', timestamp, canId: 0x100, extended: false, direction: 'Rx', channel: 1, dlcCode: 1, dataLength: 1, data: new Uint8Array([timestamp]) });
 
@@ -29,4 +29,23 @@ test('the RAW Log\'s time bounds keep > and < strict: the row at exactly the bou
   assert.equal(busEventMatches(event, filterOf('time >= 10')), true);
   assert.equal(busEventMatches(event, filterOf('time < 10')), false);
   assert.equal(busEventMatches(event, filterOf('time <= 10')), true);
+});
+
+test('several time bounds on one side give their intersection: the strictest, and at the same time the strict one', () => {
+  const store = new ChunkedFrameStore(); store.append([frame(9), frame(10), frame(11), frame(19), frame(20), frame(21)]);
+  /** What the form keeps of the box's parts, in the order they are read. */
+  const kept = (parts: readonly string[]) => {
+    const sides: { from?: RawTimeBound; to?: RawTimeBound } = {};
+    for (const part of parts) { const bound = rawTimeBound(part)!; sides[bound.side] = stricterTimeBound(sides[bound.side], bound); }
+    return Object.values(sides).map((bound) => rawTimeBoundText(bound!));
+  };
+  const times = (parts: readonly string[]) => store.query({ offset: 0, limit: 10, filter: Object.assign({}, ...kept(parts).map(filterOf)) }).rows.map((row) => row.timestamp);
+  assert.deepEqual(times(['time > 10', 'time >= 10']), [11, 19, 20, 21]);
+  assert.deepEqual(times(['time >= 10', 'time > 10']), [11, 19, 20, 21]);
+  assert.deepEqual(times(['time < 20', 'time <= 20']), [9, 10, 11, 19]);
+  assert.deepEqual(times(['time <= 20', 'time < 20']), [9, 10, 11, 19]);
+  // The larger start and the smaller end, whatever their operators.
+  assert.deepEqual(times(['time > 9', 'time >= 11', 'time <= 21', 'time < 20']), [11, 19]);
+  assert.deepEqual(times(['time >= 11', 'time > 9', 'time < 20', 'time <= 21']), [11, 19]);
+  assert.deepEqual(kept(['time >= 10', 'time > 10', 'time <= 20', 'time < 20']), ['time > 10', 'time < 20']);
 });

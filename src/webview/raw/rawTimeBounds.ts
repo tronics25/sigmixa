@@ -19,3 +19,14 @@ export function rawTimeBound(part: string): RawTimeBound | undefined {
 export function rawTimeBoundText(bound: RawTimeBound): string {
   return `time ${bound.side === 'from' ? '>' : '<'}${bound.exclusive ? '' : '='} ${bound.value}`;
 }
+
+/**
+ * Of two bounds on the same side, the one that keeps both: the later start or the earlier end, and at the same time the
+ * strict one. The box's parts are joined by `and`, so several bounds on a side give their intersection.
+ */
+export function stricterTimeBound(current: RawTimeBound | undefined, next: RawTimeBound): RawTimeBound {
+  if (!current || current.side !== next.side) return next;
+  const a = Number(current.value); const b = Number(next.value);
+  if (a === b) return current.exclusive ? current : next;
+  return (next.side === 'from' ? b > a : b < a) ? next : current;
+}
