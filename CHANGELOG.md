@@ -1,5 +1,19 @@
 # Change Log
 
+## 2.6.0 - 2026-12-01
+
+- Added **condition search**. Write a condition such as `[Engine].[Speed] > 3000 and [Gear] == "D"` to find the moments it holds. Name a Signal as `[Frame].[Signal]` (or `[Signal]` when only one Frame has that name), compare with `>` `>=` `<` `<=` `==` `!=`, test for a change with `changes`, combine with `and`, `or` and `not`, and add `for 3s` to require that it lasts. Frame fields such as `id`, `ch`, `dir`, `dlc`, `data[n]` and `time` can be used too. While you type, the box offers Signal names, comparisons and values, and a condition that cannot be used is marked with the reason. A form under the box builds the same condition without typing.
+- The RAW log has one search box for a condition, a keyword or both. Its direction, frame, channel and time filters moved into the form under the box.
+- The Table has a condition box above it and shows only the rows where the condition holds.
+- Visualize has a **Condition search** panel. It lists each interval from a start condition to an optional end condition, marks the results on the graphs, and turns one or all of them into Clips.
+- Added a **find bar** to the RAW log and the Table. Open it with ⌘F / Ctrl+F or **Find**. It takes the same keywords and conditions as the filter, but moves between matches instead of hiding the other rows: every match is highlighted, **n / total** counts them, and ↑ / ↓, Enter / Shift+Enter or F3 / Shift+F3 go to the next or previous one.
+- Added an **E2E check** for Frames protected by AUTOSAR End-to-End protection (profiles P01, P02, P05, P11, P22 and plain alive counters). Choose the profile and the CRC and counter Signals in the Frame editor. Every frame is then checked for a wrong CRC and for a counter that repeats, skips or leaves its range. Failed frames are marked in red in the RAW log and in **Frame timing** (also in HTML reports), the RAW log can show only them, and the trace counts them. The settings are saved with the Frame definitions.
+- Added **bus events**. Error frames, overload frames and changes of the error state (Error Warning, Error Passive, Bus Off and back to Error Active) in ASC, BLF and MF4 logs are listed under the RAW log, shown among the frames, and marked with a line across the graphs in Visualize. ASC error frames written with Vector's details show the CAN ID, direction, error type and bit position. Before, these rows were listed as frames that could not be imported.
+- Graphs in Visualize and on the comparison screen can be zoomed vertically: drag up or down over a graph to select a range of its values, then zoom to it. **Reset** returns every graph to its automatic range. ([#3](https://github.com/tronics25/sigmixa/issues/3))
+- Graphs mark each received value with a dot where values stand apart, so you can see when a Signal was received. Where values are crowded, only the line is drawn; zoom in to bring the dots out. A value with no neighbour, such as a frame received only once, is always drawn as a dot. ([#2](https://github.com/tronics25/sigmixa/issues/2))
+- Added two samples: `e2e-check/` (protected Frames with deliberate faults) and `bus-errors/` (a bus that goes into Bus Off and recovers). The sample guide shows how to try condition search on the city drive.
+- Fixed standard lines of Vector ASC files (such as `Begin Triggerblock`, `Start of measurement` and `End TriggerBlock`) being listed as unsupported rows. Other rows CANoe and CANalyzer write about the measurement (`Statistic:`, `SV:`, `TriggerEvent:`, `J1939TP`, `TxRq`) are no longer listed either, and a remote frame written without its DLC is now read. A line that only resembles a standard line, or a `date` line that cannot be read, is still listed, so nothing is skipped silently.
+
 ## 2.5.0 - 2026-11-23
 
 - Added a city drive to the sample workspace: a three-minute drive through city streets, onto a highway and into hard braking behind a car ahead, with prepared views and Clips.

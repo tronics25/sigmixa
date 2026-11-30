@@ -65,7 +65,7 @@ test('Clip range also bounds nearest values and exported event rows', () => {
   const store = new InMemorySignalStore(); store.registerDefinitions([speed]);
   store.appendFrame('a:0', 0, [decoded(speed, 0, 10)]); store.appendFrame('a:1', 1, [decoded(speed, 1, 20)]); store.appendFrame('a:2', 2, [decoded(speed, 2, 30)]);
   assert.equal(store.nearest([speed.id], 0, { start: 0.5, end: 1.5 })[0]?.sample.timestamp, 1);
-  assert.deepEqual([...store.eventRows([speed.id], { start: 0.5, end: 1.5 })].map((row) => row.timestamp), [1]);
+  assert.deepEqual([...store.tableEventRows([speed.id], { start: 0.5, end: 1.5 })].map((row) => row.timestamp), [1]);
 });
 
 test('a Clip gets the nearest sample outside each edge as a separate carried sample', () => {
@@ -293,5 +293,18 @@ test('a gap in a zoomed view stays a gap even when it is a large part of the vie
   for (const range of [{ start: 0.99, end: 10 }, { start: 0.99, end: 10.05 }, { start: 0.5, end: 10 }, { start: 0, end: 20 }]) {
     const [series] = store.seriesSlice([speed.id], range, 1500);
     assert.ok(crossesSeriesGap(series.gaps, 0.99, 10), `${range.start}–${range.end} s`);
+  }
+});
+
+test('samples without a time, before or after a timed one, leave the timed sample its row and its value', () => {
+  const reference: SignalDefinition = { id: 'mdf:Ref:Speed', name: 'Speed', unit: 'm/s', source: { type: 'mdf-channel', group: 'Ref', channel: 'Speed' } };
+  for (const samples of [[{ timestamp: 1, value: 7 }, { timestamp: Number.NaN, value: 8 }, { timestamp: Number.NaN, value: 9 }], [{ timestamp: Number.NaN, value: 8 }, { timestamp: Number.NaN, value: 9 }, { timestamp: 1, value: 7 }]]) {
+    const store = new InMemorySignalStore();
+    store.appendSeriesRows('mdf:Ref', [{ definition: reference, samples }]);
+    store.finalize();
+    const page = store.tablePage([reference.id], 0, 10);
+    assert.equal(page.total, 1);
+    assert.equal(page.rows[0].timestamp, 1);
+    assert.equal(page.rows[0].values.get(reference.id)?.value, 7);
   }
 });

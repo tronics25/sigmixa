@@ -1,10 +1,12 @@
 import type { DecodedExplanation } from '../../core/manual/decodedExplanation';
 import type { FrameFilter } from '../../core/frame/frameStore';
+import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import type { DiagnosticGroup } from '../../core/diagnostics/diagnosticTally';
 import type { SignalDefinition, SignalEvent, SignalSample } from '../../core/signal/signal';
 import type { SignalCellChange } from '../../core/signal/tableChanges';
 import type { TimeDisplayMode, TimeReference } from '../../core/time/timeFormat';
 import type { ExternalCsvTimeBase } from '../../core/project/schema';
+import type { BusEventKind } from '../../core/frame/busEvent';
 
 export interface VisualizeViewDefinition {
   readonly id: string;
@@ -35,6 +37,8 @@ export interface FrameTimingRowDto {
   /** Intervals much longer than the period over the whole log (the first 500), and how many there are in all. */
   readonly gaps: readonly { readonly start: number; readonly end: number }[];
   readonly gapCount: number;
+  /** For a CAN ID with E2E settings: the frames that failed their check in the whole log (or Clip; the first 500), and how many there are. */
+  readonly e2e?: { readonly count: number; readonly issues: readonly (E2EIssueDto & { readonly time: number })[] };
   /** Every receive time in the span, or, when those are too many to tell apart, frames per equal slice of it. */
   readonly times?: readonly number[];
   readonly bins?: readonly number[];
@@ -173,6 +177,8 @@ export interface SignalTableRowDto {
   readonly values: Readonly<Record<string, number>>;
   readonly valueLabels?: Readonly<Record<string, string>>;
   readonly changes?: Readonly<Record<string, SignalCellChange>>;
+  /** The find bar's search matches the row. */
+  readonly found?: boolean;
 }
 
 export interface SignalSeriesDto {
@@ -188,10 +194,28 @@ export interface SignalSeriesDto {
 export interface MeasuredSignalDto { readonly signalId: string; readonly sample: SignalSample; }
 
 
+/** A bus event in the list under the RAW log, with the frames just before and after it on its channel. */
+export interface BusEventRowDto {
+  /** The event's id, to find its RAW log row by. It stays the same while the log is read, also when an earlier event arrives later. */
+  readonly index: number;
+  readonly time: number;
+  readonly channel: number;
+  readonly kind: BusEventKind;
+  readonly label: string;
+  readonly canId: string;
+  readonly detail: string;
+  readonly direction?: 'Rx' | 'Tx';
+  readonly tec?: number;
+  readonly rec?: number;
+  readonly before?: { readonly canId: string; readonly name: string; readonly deltaMs: number };
+  readonly after?: { readonly canId: string; readonly name: string; readonly deltaMs: number };
+}
+
 export interface RawRowDto {
   readonly id: string;
   readonly time: number;
-  readonly direction: 'Rx' | 'Tx';
+  /** Empty for a bus event that does not say. */
+  readonly direction: 'Rx' | 'Tx' | '';
   readonly canId: string;
   readonly name: string;
   readonly channel: number;
@@ -205,11 +229,31 @@ export interface RawRowDto {
   readonly definitionId?: string;
   readonly decoded: boolean;
   readonly diagnostics: readonly { readonly code: string; readonly message: string }[];
+  /** Set when the frame failed its E2E check. */
+  readonly e2e?: E2EIssueDto;
+  /** Set on a bus event's row (its DLC and LENGTH are then -1, shown empty). */
+  readonly busEvent?: { readonly index: number; readonly kind: BusEventKind };
+  /** The find bar's search matches the row. */
+  readonly found?: true;
+}
+
+/** Why a frame failed its E2E check: `kinds` is a mask of E2E_CRC, E2E_REPEATED, E2E_JUMP, E2E_COUNTER_RANGE and E2E_DATA_ID (core/e2e/e2e). */
+export interface E2EIssueDto {
+  readonly kinds: number;
+  readonly counter: number;
+  readonly previous?: number;
+  readonly crc?: number;
+  readonly expectedCrc?: number;
+  /** 1 or 2: how many hexadecimal byte pairs the CRC is written with. */
+  readonly crcBytes: number;
+  readonly nibble?: number;
+  readonly expectedNibble?: number;
+  readonly counterMax: number;
 }
 
 export interface TraceSignalDto { readonly id: string; readonly name: string; readonly unit?: string; readonly value?: number; readonly valueLabel?: string; readonly timestamp?: number; /** Received before the Clip's range. */ readonly carried?: boolean; }
-export interface LastFrameDto { readonly key: string; readonly parentKey?: string; readonly multiplexerRows?: readonly LastFrameDto[]; readonly multiplexer?: { readonly name: string; readonly value?: number }; readonly row: RawRowDto; readonly count: number; readonly age?: number; readonly intervalMs?: number; readonly minIntervalMs?: number; readonly maxIntervalMs?: number; readonly lastChangeAt?: number; readonly expectedPeriodMs?: number; /** True when `expectedPeriodMs` is the cycle found in the log, not a defined period. */ readonly expectedEstimated?: boolean; readonly deviationMs?: number; readonly signals: readonly TraceSignalDto[]; }
-export type TraceColumn = 'channel' | 'direction' | 'receivedAt' | 'age' | 'count' | 'interval' | 'minInterval' | 'maxInterval' | 'lastChange' | 'expected' | 'deviation';
+export interface LastFrameDto { readonly key: string; readonly parentKey?: string; readonly multiplexerRows?: readonly LastFrameDto[]; readonly multiplexer?: { readonly name: string; readonly value?: number }; readonly row: RawRowDto; readonly count: number; readonly age?: number; readonly intervalMs?: number; readonly minIntervalMs?: number; readonly maxIntervalMs?: number; readonly lastChangeAt?: number; readonly expectedPeriodMs?: number; /** True when `expectedPeriodMs` is the cycle found in the log, not a defined period. */ readonly expectedEstimated?: boolean; readonly deviationMs?: number; /** Frames that failed their E2E check up to the time position; undefined without E2E settings. */ readonly e2eFailures?: number; readonly signals: readonly TraceSignalDto[]; }
+export type TraceColumn = 'channel' | 'direction' | 'receivedAt' | 'age' | 'count' | 'interval' | 'minInterval' | 'maxInterval' | 'lastChange' | 'expected' | 'deviation' | 'e2e';
 export type TraceSort = 'canId' | 'name' | 'multiplexer' | 'content' | TraceColumn;
 export interface TraceDisplaySettings {
   readonly widths?: Readonly<Partial<Record<TraceSort, number>>>;
@@ -228,14 +272,34 @@ export type ToExtensionMessage =
   /** `shown` is the settings the view showed when it sent the message, so a view not yet reloaded cannot save into the other one. */
   | { readonly type: 'setViewSettingsScope'; readonly scope: 'file' | 'group'; readonly shown?: 'file' | 'group'; readonly state: LogViewState }
   | { readonly type: 'lastFramesRequest'; readonly requestId: number; readonly timestamp: number }
-  | { readonly type: 'pageRequest'; readonly requestId: number; readonly offset: number; readonly limit: number; readonly filter?: FrameFilter }
+  /** `find`: the find bar's search; the rows it matches come marked `found`. */
+  | { readonly type: 'pageRequest'; readonly requestId: number; readonly offset: number; readonly limit: number; readonly filter?: FrameFilter; readonly find?: FrameFilter }
+  /**
+   * The find bar (RAW Log: `filter` and `find`; Table: its Signals and condition `text`): the match to go to from row
+   * `from` (`first`: at or after it), or (`count`) only how many there are and which one `from` is.
+   */
+  | { readonly type: 'findRequest'; readonly requestId: number; readonly view: 'raw' | 'table'; readonly text: string; readonly filter?: FrameFilter; readonly find?: FrameFilter; readonly selectedIds?: readonly string[]; readonly from?: number; readonly direction: 'first' | 'next' | 'previous' | 'count' }
+  /** The find bar was closed. */
+  | { readonly type: 'findClose'; readonly view: 'raw' | 'table' }
   | { readonly type: 'cancelParsing' }
+  | { readonly type: 'busEventsRequest' }
+  /** The RAW log row of a bus event under the filter. */
+  | { readonly type: 'busEventRowRequest'; readonly requestId: number; readonly index: number; readonly filter?: FrameFilter }
   | { readonly type: 'autoFitSampleRequest'; readonly requestId: number; readonly filter?: FrameFilter }
   | { readonly type: 'openFrameDefinition'; readonly definitionId: string }
   | { readonly type: 'registerFrame'; readonly canId: number; readonly extended: boolean; readonly frameLength: number }
   | { readonly type: 'selectedRowsRequest'; readonly action: 'copy' | 'open'; readonly ranges: readonly { readonly start: number; readonly end: number }[]; readonly filter?: FrameFilter; readonly contentMode: 'raw' | 'decoded'; readonly timeDisplay?: TimeDisplayMode }
+  /** The names a condition may use (RAW Log, Table, Visualize condition search). */
+  | { readonly type: 'conditionNamesRequest' }
+  /** Visualize's condition search; a newer request (or `conditionSearchCancel`) stops the one before. */
+  | { readonly type: 'conditionSearch'; readonly requestId: number; readonly start: string; readonly end?: string; readonly within?: number; readonly margin: number }
+  | { readonly type: 'conditionSearchCancel' }
+  /** One Clip per range, named "<name> #1", "#2", … after one question for the name. */
+  | { readonly type: 'createClips'; readonly ranges: readonly { readonly start: number; readonly end: number }[] }
+  /** The Table shows only rows matching this condition (empty: all rows). */
+  | { readonly type: 'signalTableCondition'; readonly condition: string }
   | { readonly type: 'signalCatalogRequest'; readonly requestId: number; readonly view: 'table' | 'timeSeries' | 'trajectory' }
-  | { readonly type: 'signalTablePageRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly offset: number; readonly limit: number }
+  | { readonly type: 'signalTablePageRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly offset: number; readonly limit: number; readonly find?: string }
   | { readonly type: 'signalTableSampleRequest'; readonly requestId: number; readonly selectedIds: readonly string[] }
   | { readonly type: 'signalTableRowsRequest'; readonly action: 'copy' | 'open'; readonly ranges: readonly { readonly start: number; readonly end: number }[]; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
   /** `joined`: the axes of a trajectory, put together by their times, so they are thinned together. */
@@ -253,7 +317,7 @@ export type ToExtensionMessage =
   | { readonly type: 'openWholeLog' }
   /** A Clip's start or end was dragged on a graph. */
   | { readonly type: 'updateClipRange'; readonly clipId: string; readonly startTimestamp: number; readonly endTimestamp: number }
-  | { readonly type: 'exportSignalCsv'; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
+  | { readonly type: 'exportSignalCsv'; readonly condition: string; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
   | { readonly type: 'saveTimeSeriesImage'; readonly pngDataUrl: string; readonly svg: string }
   | { readonly type: 'saveTrajectoryImage'; readonly pngDataUrl: string; readonly svg: string }
   | { readonly type: 'exportVisualize'; readonly trajectoryCurrentTime?: number; readonly pngDataUrl?: string; readonly svg?: string }
@@ -267,28 +331,44 @@ export type ToWebviewMessage =
   | { readonly type: 'timelineRange'; readonly requestId: number; readonly range?: { readonly start: number; readonly end: number } }
   | { readonly type: 'lastFrames'; readonly requestId: number; readonly timestamp: number; readonly values: readonly LastFrameDto[] }
   | { readonly type: 'measuredSignals'; readonly requestId: number; readonly samples: readonly MeasuredSignalDto[] }
-  | { readonly type: 'init'; readonly place?: string; readonly groupName?: string; readonly viewSettingsScope?: 'file' | 'group'; readonly fileName: string; readonly parsing: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[]; readonly viewState?: LogViewState; readonly clip?: { readonly name: string; readonly startTimestamp?: number; readonly endTimestamp?: number }; readonly timeReference?: TimeReference }
+  | { readonly type: 'init'; readonly place?: string; readonly groupName?: string; readonly viewSettingsScope?: 'file' | 'group'; readonly fileName: string; readonly parsing: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[]; readonly viewState?: LogViewState; readonly clip?: { readonly name: string; readonly startTimestamp?: number; readonly endTimestamp?: number }; readonly timeReference?: TimeReference; readonly timeEnd?: number }
   /** The log's start became known while it was being read. */
   | { readonly type: 'timeReference'; readonly reference: TimeReference }
-  | { readonly type: 'page'; readonly requestId: number; readonly offset: number; readonly total: number; readonly generation: number; readonly rows: readonly RawRowDto[]; readonly complete?: boolean }
+  /** `events`: how many of the `total` rows are bus events. */
+  | { readonly type: 'page'; readonly requestId: number; readonly offset: number; readonly total: number; readonly events?: number; readonly generation: number; readonly rows: readonly RawRowDto[]; readonly complete?: boolean }
   | { readonly type: 'progress'; readonly frames: number; readonly bytesRead: number; readonly totalBytes: number; readonly channels: readonly number[] }
-  | { readonly type: 'parseComplete'; readonly cancelled: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[] }
+  /** `timeEnd` (also in `init`): the log's last timestamp, by which a condition's time of day past midnight is read. */
+  | { readonly type: 'parseComplete'; readonly cancelled: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[]; readonly timeEnd?: number }
   | { readonly type: 'sourceDiagnostics'; readonly groups: readonly DiagnosticGroup[]; readonly total: number }
   | { readonly type: 'analysisDiagnostics'; readonly groups: readonly DiagnosticGroup[]; readonly total: number }
   | { readonly type: 'autoFitSample'; readonly requestId: number; readonly rows: readonly RawRowDto[] }
   | { readonly type: 'definitionsChanged' }
+  /** The log's bus events (at most the first BUS_EVENT_LIST_LIMIT) and how many it has in all. */
+  | { readonly type: 'busEvents'; readonly rows: readonly BusEventRowDto[]; readonly total: number }
+  /** Undefined `row`: the filter hides the event. */
+  | { readonly type: 'busEventRow'; readonly requestId: number; readonly row?: number }
   | { readonly type: 'analysisProgress'; readonly processed: number; readonly total: number }
   /** More frames were read for the RAW filter (`complete` once all were): pages are asked again. */
   | { readonly type: 'searchProgress'; readonly complete: boolean }
+  /** More frames were read for the RAW Log's find (`complete` once all were): its count is asked again. */
+  | { readonly type: 'findProgress'; readonly complete: boolean }
+  /** `total`: matches found so far (all once `complete`); `row`/`index`: the match gone to (or, when counting, the one at `from`). */
+  | { readonly type: 'findResult'; readonly requestId: number; readonly view: 'raw' | 'table'; readonly total: number; readonly complete: boolean; readonly index?: number; readonly row?: number }
   | { readonly type: 'analysisComplete'; readonly processed: number; readonly cancelled: boolean }
+  /** The E2E check found more failed frames, or its settings changed: rows, frame timing and the Trace ask for theirs again. */
+  | { readonly type: 'e2eChanged' }
   | { readonly type: 'clipCreated'; readonly clipId: string }
   /** The Clips of the open log, so graphs can mark their time ranges. Empty when a Clip itself is open. */
   | { readonly type: 'clipRanges'; readonly clips: readonly { readonly id: string; readonly name: string; readonly start: number; readonly end: number }[] }
   | { readonly type: 'rowsCopied'; readonly count: number }
   | { readonly type: 'signalTableRowsCopied'; readonly count: number }
   | { readonly type: 'timeRangeAdjusted'; readonly requestId: number; readonly startTimestamp: number; readonly endTimestamp: number }
+  | { readonly type: 'conditionNames'; readonly names: readonly ConditionSignalName[] }
+  /** `intervals` absent: the search stopped or a condition could not be used. */
+  | { readonly type: 'conditionSearchResult'; readonly requestId: number; readonly intervals?: readonly { readonly start: number; readonly end: number }[]; readonly truncated?: boolean; readonly elapsedMs?: number }
+  | { readonly type: 'clipsCreated'; readonly count: number }
   | { readonly type: 'signalCatalog'; readonly requestId: number; readonly definitions: readonly SignalDefinition[]; readonly groups: readonly SignalGroupDto[]; /** The Signals this log has samples of. Lists show only these (and what is already chosen). */ readonly measuredIds?: readonly string[]; /** True when the view settings are shared in a group (the workspace root included), where Signals another log has may be wanted too. */ readonly unmeasuredOption?: boolean }
-  | { readonly type: 'signalTablePage'; readonly requestId: number; readonly offset: number; readonly total: number; readonly generation: number; readonly rows: readonly SignalTableRowDto[] }
+  | { readonly type: 'signalTablePage'; readonly requestId: number; readonly offset: number; readonly total: number; readonly generation: number; readonly rows: readonly SignalTableRowDto[]; /** Every row's count, while a condition shows only some. */ readonly unfiltered?: number }
   | { readonly type: 'signalTableSample'; readonly requestId: number; readonly rows: readonly SignalTableRowDto[] }
   | { readonly type: 'frameTiming'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly FrameTimingRowDto[] }
   | { readonly type: 'frameIntervals'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly data: FrameIntervalsDto; readonly items: readonly FrameIntervalsDto[] }

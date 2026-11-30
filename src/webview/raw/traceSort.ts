@@ -18,6 +18,7 @@ function sortValue(item: LastFrameDto, sort: TraceSort, content: (item: LastFram
     case 'lastChange': return item.lastChangeAt;
     case 'expected': return item.multiplexer ? undefined : item.expectedPeriodMs;
     case 'deviation': return item.multiplexer ? undefined : item.deviationMs;
+    case 'e2e': return item.e2eFailures;
     case 'content': return content(item);
   }
 }

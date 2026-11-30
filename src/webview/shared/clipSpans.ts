@@ -1,5 +1,5 @@
 import type { ChartContext } from './svgCanvas';
-export interface ClipSpan { readonly id: string; readonly name: string; readonly start: number; readonly end: number }
+export interface ClipSpan { readonly id: string; readonly name: string; readonly start: number; readonly end: number; readonly highlighted?: boolean }
 /** Where one Clip's span marker was drawn, in the canvas's CSS pixels. */
 export interface ClipSpanMarker extends ClipSpan { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number; readonly startsHere: boolean; readonly endsHere: boolean }
 
@@ -10,8 +10,15 @@ export interface ClipSpanMarker extends ClipSpan { readonly left: number; readon
  */
 export function drawClipSpans(context: ChartContext, clips: readonly ClipSpan[], view: { readonly start: number; readonly end: number }, x: (time: number) => number, laneTop: number, laneHeight: number, color: string): ClipSpanMarker[] {
   const markers: ClipSpanMarker[] = []; const rows: number[] = [];
+  const highlighted = clips.find((clip) => clip.highlighted);
   for (const clip of [...clips].sort((a, b) => a.start - b.start || a.end - b.end)) {
-    const from = Math.max(view.start, clip.start); const to = Math.min(view.end, clip.end); if (!(to > from)) continue;
+    const from = Math.max(view.start, clip.start); const to = Math.min(view.end, clip.end); if (to < from) continue;
+    if (to === from) {
+      if (clip.start === clip.end && !clip.highlighted) {
+        context.save(); context.fillStyle = color; context.fillRect(Math.round(x(from)), laneTop, 1, laneHeight); context.restore();
+      }
+      continue;
+    }
     let row = rows.findIndex((end) => end <= clip.start); if (row < 0) row = rows.length; rows[row] = clip.end;
     const bandLeft = x(from); const bandRight = x(to); const bandWidth = bandRight - bandLeft;
     context.save(); context.globalAlpha = 0.08; context.fillStyle = color; context.fillRect(bandLeft, laneTop, bandWidth, laneHeight);
@@ -20,7 +27,7 @@ export function drawClipSpans(context: ChartContext, clips: readonly ClipSpan[],
     const y = row < 2 ? laneTop - 9 - row * 12 : laneTop + 9 + (row - 2) * 12; const startsHere = clip.start >= view.start; const endsHere = clip.end <= view.end;
     context.font = '11px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle';
     // The name is shortened to fit between the arrows; a span too narrow for any name shows the marker alone.
-    const room = bandWidth - 28; let label = clip.name;
+    const room = bandWidth - 28; let label = clip.highlighted ? '' : clip.name;
     if (context.measureText(label).width > room) { while (label.length > 1 && context.measureText(`${label}…`).width > room) label = label.slice(0, -1); label = room > 14 && label.length ? `${label}…` : ''; if (label && context.measureText(label).width > room) label = ''; }
     const half = label ? context.measureText(label).width / 2 + 5 : 0; const middle = bandLeft + bandWidth / 2;
     const line = (a: number, b: number) => { if (b - a > 1) { context.beginPath(); context.moveTo(Math.round(a) + .5, Math.round(y) + .5); context.lineTo(Math.round(b) + .5, Math.round(y) + .5); context.stroke(); } };
@@ -30,6 +37,19 @@ export function drawClipSpans(context: ChartContext, clips: readonly ClipSpan[],
     if (startsHere) { context.fillRect(Math.round(bandLeft), y - 5, 1, 11); head(bandLeft + 1, 1); }
     if (endsHere) { context.fillRect(Math.round(bandRight) - 1, y - 5, 1, 11); head(bandRight - 1, -1); }
     context.restore();
+  }
+  if (highlighted) {
+    const from = Math.max(view.start, highlighted.start); const to = Math.min(view.end, highlighted.end);
+    if (to >= from) {
+      context.save(); context.fillStyle = color; context.font = 'bold 11px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'top';
+      const middle = (x(from) + x(to)) / 2;
+      const half = context.measureText(highlighted.name).width / 2 + 3;
+      const left = x(view.start); const right = x(view.end);
+      const labelX = right - left < half * 2 ? (left + right) / 2 : Math.max(left + half, Math.min(right - half, middle));
+      context.fillRect(Math.min(right - 1, Math.round(x(from))), laneTop, 1, laneHeight);
+      context.fillText(highlighted.name, labelX, laneTop + 4);
+      context.restore();
+    }
   }
   return markers;
 }

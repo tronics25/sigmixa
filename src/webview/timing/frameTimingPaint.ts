@@ -1,6 +1,7 @@
 import type { FrameTimingRowDto } from '../../extension/editors/rawLogProtocol';
 import { chartAxisGeometry } from '../shared/chartAxes';
 import { t } from '../shared/i18n';
+import { e2eIssueLines } from '../shared/e2eText';
 import type { ChartContext } from '../shared/svgCanvas';
 
 export interface TimingSpan { readonly start: number; readonly end: number }
@@ -38,6 +39,9 @@ export function paintSelection(context: ChartContext, width: number, view: Timin
 export function timingTipLines(row: FrameTimingRowDto, time: number, perPixel: number, timeText: (time: number) => string): string[] {
   const lines: string[] = [`${row.canId}${row.name ? `  ${row.name}` : ''}`];
   const gap = row.gaps.find((item) => time > item.start && time < item.end);
+  // A failed E2E frame near the pointer comes first: its time and why it failed.
+  const failed = row.e2e?.issues.length ? row.e2e.issues.reduce((best, item) => Math.abs(item.time - time) < Math.abs(best.time - time) ? item : best) : undefined;
+  if (failed && Math.abs(failed.time - time) <= perPixel * 5) { lines.push(timeText(failed.time), ...e2eIssueLines(failed)); const mode = sendModeText(row); if (mode) lines.push(mode); return lines; }
   const nearest = row.times?.length ? row.times.reduce((best, value) => Math.abs(value - time) < Math.abs(best - time) ? value : best) : undefined;
   if (nearest !== undefined && Math.abs(nearest - time) <= perPixel * 5) {
     lines.push(timeText(nearest)); if (row.eventTimes?.includes(nearest)) lines.push(t('Sent on an event, between the cycle frames', '周期の間にイベントで送信')); const index = row.times!.indexOf(nearest); const previous = index > 0 ? row.times![index - 1] : undefined;
@@ -110,6 +114,11 @@ export function paintFrameTiming(context: ChartContext, width: number, rows: rea
       const expected = row.periodMs ? sliceSeconds / (row.periodMs / 1000) : Math.max(1, ...row.bins);
       row.bins.forEach((count, at) => { if (!count) return; context.globalAlpha = .25 + .6 * Math.min(1, count / Math.max(1, expected)); context.fillRect(x(read.start + at * sliceSeconds), middle - 7, Math.max(1, slice - 1), 14); });
       context.globalAlpha = 1;
+    }
+    // Frames that failed their E2E check: a red line over the row, drawn above the frames at any zoom.
+    if (row.e2e?.issues.length) {
+      context.fillStyle = danger;
+      for (const issue of row.e2e.issues) { if (issue.time < view.start || issue.time > view.end) continue; context.fillRect(Math.round(x(issue.time)) - 1.5, middle - 12, 3, 24); }
     }
     for (const gap of row.gaps) {
       if (gap.end < view.start || gap.start > view.end) continue;

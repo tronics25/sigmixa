@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { PluginManager } from '../plugins/pluginManager';
 import * as path from 'path';
 import { signalCatalogGroups } from './signalCatalogGroups';
+import { CONDITION_SEARCH_LIMIT } from './rawLogDocument';
 import { reportCatalog, reportGraphs, reportSeries, reportTable, saveReport } from '../report/reportExporter';
 import { REPORT_FORMAT_VERSION } from '../report/reportData';
 import { inVisualizeOrder, reportAnalysis } from '../report/reportAnalysis';
@@ -88,10 +89,13 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       else if (update.type === 'analysisDiagnostics') void send({ type: 'analysisDiagnostics', groups: update.groups, total: update.total });
       else if (update.type === 'analysisProgress') void send({ type: 'analysisProgress', processed: update.processed, total: update.total });
       else if (update.type === 'searchProgress') void send({ type: 'searchProgress', complete: update.complete });
+      else if (update.type === 'findProgress') void send({ type: 'findProgress', complete: update.complete });
       else if (update.type === 'analysisComplete') void send({ type: 'analysisComplete', processed: update.processed, cancelled: update.cancelled });
       else if (update.type === 'timeReference') void send({ type: 'timeReference', reference: update.reference });
+      else if (update.type === 'e2e') void send({ type: 'e2eChanged' });
+      else if (update.type === 'busEvents') void send({ type: 'busEvents', ...document.busEventList() });
       else {
-        void send({ type: 'parseComplete', cancelled: update.summary.cancelled, frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues });
+        void send({ type: 'parseComplete', cancelled: update.summary.cancelled, frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues, timeEnd: document.timeEnd });
         void send({ type: 'definitionsChanged' });
       }
     });
@@ -150,16 +154,24 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     const runtimeSubscription = this.pluginManager.onDidChangeRuntime(() => {
       void document.rebuildSignals(sourceProject(this.projectStore, document.uri), knownAnalysisRevision, true).then(() => send({ type: 'definitionsChanged' }));
     });
-    panel.onDidDispose(() => { if (reloadTimer !== undefined) clearTimeout(reloadTimer); subscription.dispose(); projectSubscription.dispose(); moveSubscription.dispose(); runtimeSubscription.dispose(); visibilitySubscription.dispose(); });
+    // The condition search that is running (a newer one, a cancel or closing the editor stops it).
+    let conditionSearchId = 0; let tableFindId = 0; let panelDisposed = false; const disposed = () => panelDisposed;
+    panel.onDidDispose(() => { panelDisposed = true; if (reloadTimer !== undefined) clearTimeout(reloadTimer); subscription.dispose(); projectSubscription.dispose(); moveSubscription.dispose(); runtimeSubscription.dispose(); visibilitySubscription.dispose(); });
     panel.webview.onDidReceiveMessage((message: ToExtensionMessage) => {
       if (message.type === 'ready') {
         staleSettings = false;
         const state = currentSettings();
         const viewState = state && typeof state === 'object' ? state as LogViewState : undefined;
-        void send({ type: 'init', viewSettingsScope: viewSettingsScope(this.projectStore.current, viewStateKey, currentGroup()), place: this.projectStore.placeLabel(this.projectStore.levelOfUri(document.uri)), groupName: sourceGroup(this.projectStore, document.uri)?.name, fileName: document.fileName, parsing: document.isParsing, frames: document.store.size, diagnostics: document.diagnosticCount, channels: document.channelValues, viewState, clip: clip ? { name: clip.name, startTimestamp: clip.startTimestamp, endTimestamp: clip.endTimestamp } : undefined, timeReference: document.timeReference });
+        void send({ type: 'init', viewSettingsScope: viewSettingsScope(this.projectStore.current, viewStateKey, currentGroup()), place: this.projectStore.placeLabel(this.projectStore.levelOfUri(document.uri)), groupName: sourceGroup(this.projectStore, document.uri)?.name, fileName: document.fileName, parsing: document.isParsing, frames: document.store.size, diagnostics: document.diagnosticCount, channels: document.channelValues, viewState, clip: clip ? { name: clip.name, startTimestamp: clip.startTimestamp, endTimestamp: clip.endTimestamp } : undefined, timeReference: document.timeReference, timeEnd: document.timeEnd });
         void send({ type: 'clipRanges', clips: clipRanges() });
         void send({ type: 'sourceDiagnostics', groups: document.sourceDiagnosticGroups, total: document.diagnosticCount });
         void send({ type: 'analysisDiagnostics', groups: document.analysisDiagnosticGroups, total: document.analysisDiagnosticCount });
+        void send({ type: 'busEvents', ...document.busEventList() });
+      } else if (message.type === 'busEventsRequest') {
+        void send({ type: 'busEvents', ...document.busEventList() });
+      } else if (message.type === 'busEventRowRequest') {
+        const row = document.busEventRow(message.index, message.filter, sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision);
+        void send({ type: 'busEventRow', requestId: message.requestId, ...(row === undefined ? {} : { row }) });
       } else if (message.type === 'setViewSettingsScope') {
         // The workspace root is a group too (`currentGroup()` is undefined there): its logs can share settings as well.
         const group = currentGroup();
@@ -182,8 +194,22 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'lastFramesRequest') {
         void document.lastFrames(message.timestamp).then((values) => send({ type: 'lastFrames', requestId: message.requestId, timestamp: message.timestamp, values }));
       } else if (message.type === 'pageRequest') {
-        const page = document.query({ offset: message.offset, limit: message.limit, filter: message.filter }, sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision);
+        const page = document.query({ offset: message.offset, limit: message.limit, filter: message.filter }, sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision, message.find);
         void send({ type: 'page', requestId: message.requestId, ...page });
+      } else if (message.type === 'findRequest') {
+        if (message.view === 'table') {
+          const id = ++tableFindId;
+          const stopped = () => id !== tableFindId || disposed();
+          void document.signalTableFind(message.selectedIds ?? [], message.text, message.from, message.direction, stopped).then((result) => {
+            if (result && !stopped()) void send({ type: 'findResult', requestId: message.requestId, view: message.view, ...result });
+          });
+        } else {
+          const result = document.rawFind({ filter: message.filter, find: message.find ?? {}, from: message.from, direction: message.direction }, sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision);
+          void send({ type: 'findResult', requestId: message.requestId, view: message.view, ...result });
+        }
+      } else if (message.type === 'findClose') {
+        if (message.view === 'table') tableFindId++;
+        else document.closeFind();
       } else if (message.type === 'cancelParsing') {
         document.cancel();
       } else if (message.type === 'autoFitSampleRequest') {
@@ -194,6 +220,20 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
         void this.frameEditor.create({ canId: message.canId, extended: message.extended, frameLength: message.frameLength, groupId: sourceGroup(this.projectStore, document.uri)?.id });
       } else if (message.type === 'selectedRowsRequest') {
         void this.transferSelectedRows(document, message, send);
+      } else if (message.type === 'conditionSearch') {
+        const id = ++conditionSearchId; const began = Date.now();
+        void document.findConditionIntervals(message, () => id !== conditionSearchId || disposed()).then((result) => {
+          if (id !== conditionSearchId) return; conditionSearchId++;
+          void send({ type: 'conditionSearchResult', requestId: message.requestId, ...(result ? { intervals: result.intervals, truncated: result.truncated, elapsedMs: Date.now() - began } : {}) });
+        });
+      } else if (message.type === 'conditionSearchCancel') {
+        conditionSearchId++;
+      } else if (message.type === 'createClips') {
+        void this.createClips(document, message.ranges, send);
+      } else if (message.type === 'signalTableCondition') {
+        document.setTableCondition(message.condition);
+      } else if (message.type === 'conditionNamesRequest') {
+        void send({ type: 'conditionNames', names: document.conditionNames(sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision) });
       } else if (message.type === 'signalCatalogRequest') {
         const allDefinitions = document.signalCatalog();
         const definitions = message.view === 'table'
@@ -201,10 +241,10 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
           : allDefinitions;
         void send({ type: 'signalCatalog', requestId: message.requestId, definitions, groups: signalCatalogGroups(allDefinitions, sourceProject(this.projectStore, document.uri), true), measuredIds: document.measuredSignalIds(), unmeasuredOption: viewSettingsScope(this.projectStore.current, viewStateKey, currentGroup()) === 'group' });
       } else if (message.type === 'signalTablePageRequest') {
-        const page = document.signalTablePage(message.selectedIds, message.offset, message.limit);
+        const page = document.signalTablePage(message.selectedIds, message.offset, message.limit, message.find);
         void send({
-          type: 'signalTablePage', requestId: message.requestId, offset: page.offset, total: page.total, generation: page.generation,
-          rows: page.rows.map((row) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])), changes: row.changes })),
+          type: 'signalTablePage', requestId: message.requestId, offset: page.offset, total: page.total, generation: page.generation, ...('unfiltered' in page ? { unfiltered: page.unfiltered } : {}),
+          rows: page.rows.map((row, index) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])), changes: row.changes, ...(page.found ? { found: page.found.has(page.offset + index) } : {}) })),
         });
       } else if (message.type === 'signalTableSampleRequest') {
         void document.signalTableWidthRows(message.selectedIds).then((rows) => send({ type: 'signalTableSample', requestId: message.requestId, rows: rows.map((row) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])) })) }));
@@ -235,7 +275,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'cancelAnalysis') {
         document.cancelAnalysis();
       } else if (message.type === 'exportSignalCsv') {
-        void this.exportSignals(document, message.selectedIds, message.timeDisplay);
+        void this.exportSignals(document, message.selectedIds, message.timeDisplay, message.condition);
       } else if (message.type === 'saveTimeSeriesImage') {
         void this.saveTimeSeriesImage(document, message);
       } else if (message.type === 'exportVisualize') {
@@ -308,6 +348,8 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     const series = reportSeries(document, [...included], clip ? clipRange(clip) : undefined);
     const catalog = reportCatalog(document.signalCatalog(), signalCatalogGroups(document.signalCatalog(), sourceProject(this.projectStore, document.uri), true), included);
     const clipSpan = clip ? clipRange(clip) : undefined;
+    // Every frame read so far is checked for E2E first, so the report shows all failed frames.
+    await document.e2eReady();
     const analysis = reportAnalysis(document, state, range, [...new Set(graphs.filter((graph) => graph.kind !== 'trajectory').flatMap((graph) => graph.signalIds))], notices, (ids) => reportCatalog(document.signalCatalog(), signalCatalogGroups(document.signalCatalog(), sourceProject(this.projectStore, document.uri), true), ids));
     const rangeLabel = clipSpan ? formatTimeRange(clipSpan.start, clipSpan.end, state.timeDisplay, document.timeReference) : t('Whole file', 'ファイル全体');
     await saveReport(this.extensionUri, {
@@ -344,13 +386,32 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     } catch (error) { void vscode.window.showErrorMessage(t(`Could not create Clip: ${errorText(error)}`, `クリップを作成できませんでした: ${errorText(error)}`)); }
   }
 
-  private async exportSignals(document: RawLogDocument, selectedIds: readonly string[], timeDisplay?: TimeDisplayMode): Promise<void> {
+  /** One Clip per range of the condition search, after asking once for the name they share ("<name> #1", "#2", …). */
+  private async createClips(document: RawLogDocument, ranges: readonly { readonly start: number; readonly end: number }[], send: (message: ToWebviewMessage) => Thenable<boolean>): Promise<void> {
+    const root = this.projectStore.requireWorkspace(); if (!root) return;
+    const valid = ranges.filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start).slice(0, CONDITION_SEARCH_LIMIT);
+    if (!valid.length) return;
+    const name = await vscode.window.showInputBox({ title: valid.length === 1 ? t('Create Clip', 'クリップを作成') : t(`Create ${valid.length} Clips`, `${valid.length} 件のクリップを作成`), prompt: t('Clip name (numbered #1, #2, …)', 'クリップ名（#1, #2, … と番号が付きます）'), value: `${document.fileName} ${t('condition', '条件')}`, validateInput: (value) => value.trim() ? undefined : t('Clip name is required.', 'クリップ名を入力してください') });
+    if (!name) return;
+    try {
+      const sourcePath = portableClipPath(document.filePath, root.fsPath);
+      await this.projectStore.update((project) => ({ ...project, clips: [...project.clips, ...valid.map((range, index) => ({
+        id: `clip-${randomUUID()}`, name: `${name.trim()} #${index + 1}`, sourcePath, sourceFileName: document.fileName, startTimestamp: range.start, endTimestamp: range.end,
+      }))] }));
+      void send({ type: 'clipsCreated', count: valid.length });
+    } catch (error) { void vscode.window.showErrorMessage(t(`Could not create Clips: ${errorText(error)}`, `クリップを作成できませんでした: ${errorText(error)}`)); }
+  }
+
+  private async exportSignals(document: RawLogDocument, selectedIds: readonly string[], timeDisplay: TimeDisplayMode | undefined, condition: string): Promise<void> {
     if (!selectedIds.length) { void vscode.window.showWarningMessage(t('Select at least one Signal to export.', "エクスポートするシグナルを選択してください。")); return; }
-    const target = await vscode.window.showSaveDialog({ filters: { CSV: ['csv'] }, defaultUri: vscode.Uri.file(`${document.fileName.replace(/\.asc$/i, '')}-signals.csv`) });
-    if (!target) return;
-    if (target.scheme !== 'file') { void vscode.window.showErrorMessage(t('Signal CSV export currently requires a local file target.', "シグナルCSVの保存先にはローカルファイルを選択してください。")); return; }
-    try { await document.exportSignalCsv(target.fsPath, selectedIds, timeDisplay); void vscode.window.showInformationMessage(t(`Signal CSV exported: ${target.fsPath}`, `シグナルCSVを保存しました: ${target.fsPath}`)); }
-    catch (error) { void vscode.window.showErrorMessage(t(`Signal CSV export failed: ${errorText(error)}`, `シグナルCSVを保存できませんでした: ${errorText(error)}`)); }
+    try {
+      const writeCsv = document.prepareSignalCsv(selectedIds, timeDisplay, condition);
+      const target = await vscode.window.showSaveDialog({ filters: { CSV: ['csv'] }, defaultUri: vscode.Uri.file(`${document.fileName.replace(/\.asc$/i, '')}-signals.csv`) });
+      if (!target) return;
+      if (target.scheme !== 'file') { void vscode.window.showErrorMessage(t('Signal CSV export currently requires a local file target.', "シグナルCSVの保存先にはローカルファイルを選択してください。")); return; }
+      await writeCsv(target.fsPath);
+      void vscode.window.showInformationMessage(t(`Signal CSV exported: ${target.fsPath}`, `シグナルCSVを保存しました: ${target.fsPath}`));
+    } catch (error) { void vscode.window.showErrorMessage(t(`Signal CSV export failed: ${errorText(error)}`, `シグナルCSVを保存できませんでした: ${errorText(error)}`)); }
   }
 
   private async saveTimeSeriesImage(document: RawLogDocument, image: RenderedImage): Promise<void> {

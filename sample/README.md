@@ -9,6 +9,9 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `basic/sigmixa-basic-decoded.csv` (and `.mdf`) | a log of values converted from CAN data (speed and temperature), to view next to a CAN log on the comparison screen |
 | `brake-analysis/` `road-test.asc`, `bench-test.asc` | analysis groups: several logs managed as one, and Clips cut from one log |
 | `parking-drive/parking-garage.asc` | trajectories in 3D and 2D |
+| `city-drive/drive.asc` again | condition search: find the moments a condition holds in the RAW log, the Table and Visualize |
+| `e2e-check/e2e.asc` | the E2E check: CRC and alive counter faults in protected Frames |
+| `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
 
 Each folder is an analysis group. Its logs open with the views the group shares, except the CAN logs in `basic/`, which open with their own views. Switch the view settings between **This file** and **Shared in group** to see the other ones.
 
@@ -55,6 +58,16 @@ The folder is an analysis group. Its logs share graphs of the speed and coolant 
 - `basic/sigmixa-basic.asc` is added to the group from the basic group. It is listed in both places and uses the definitions of the place it is opened from.
 - `road-test.asc` holds three stops in one recording. The Clips **Stop 1**, **Stop 2** and **Stop 3** cut them out. Select them and compare, shifting each in time to line up the brake application. A Clip can also be compared with the bench test file.
 
+## Bus events — `bus-errors/bus-errors.asc`
+
+Ten seconds of a bus where a loose connector starts destroying frames at 4 s.
+
+- The folder is an analysis group. Its views show **Frame timing**, where the frames stop while the logger is off the bus, and the front wheel speeds, with each bus event as a line across the graph.
+- **Bus events** under the RAW log lists each error frame and each change of the logger's error state: Error Warning at 4.64 s, Error Passive at 4.76 s, Bus Off at 5.12 s and Error Active again at 6.6 s. BEFORE and AFTER give the frames just before and after each one on its channel: after Bus Off, nothing comes for 1.5 s, because the logger is off the bus.
+- Click an event to see its row in the RAW log among the frames. **Bus events** in the frame filter lists them alone.
+- In **Visualize**, each event is a line across the graphs; point at one to see what it is, click it to move the Trace there.
+- `bus-errors.blf` holds the same traffic. Its error frames also name the frame they hit and the error (stuff, form, CRC, bit), and it has an overload frame at 7.4 s. BLF records the error counters as one byte each, so Bus Off itself cannot be told from them: the BLF shows Error Warning, Error Passive and the return to Error Active.
+
 ## Trajectories — `parking-drive/parking-garage.asc`
 
 A drive up three turns of a car park's helical ramp to the roof, then a right turn into a parking space. Every sensor reports the position of its own mounting point.
@@ -62,3 +75,24 @@ A drive up three turns of a car park's helical ramp to the roof, then a right tu
 - **3D, Drive up the Car Park.** The rear-axle centre and the GNSS antenna. The antenna is 1.5 m higher, and silent under the floors.
 - **3D, Four Wheel Tracks.** Each wheel's contact point. Every turn of the ramp draws four rings.
 - **2D, Four Wheel Tracks from Above.** The same wheel tracks without height. Open the Clip **Into the Space**: the group's views then show only the turn into the parking space, where the rear right wheel cuts about 0.8 m inside the front right one. The group adds an Inner Wheel Difference lookup from the steering angle, shown below it.
+
+## E2E check — `e2e-check/e2e.asc`
+
+Ten seconds of three Frames protected by AUTOSAR E2E, each with a few deliberate faults.
+
+- `150` Steering Status uses profile P01 (Data ID `0x150`): a wrong CRC at 3.2 s, a repeated counter at 5.1 s and two lost frames at 7.0 s.
+- `250` Brake Torque uses profile P05 (Data ID `0x250`): a changed byte, so a wrong CRC, at 4.0 s and three lost frames at 8.5 s.
+- `350` Body Heartbeat has only a 4-bit alive counter: it repeats at 6.0 s.
+- In Visualize, **Frame timing** marks the six failed frames with red lines, and **E2E errors** selects each in turn. In **RAW Log**, choose **E2E errors** in the frame filter to list them. The trace shows the **E2E** column.
+- Open a Frame in the Frame editor to see its **E2E** settings.
+
+## Condition search — `city-drive/drive.asc`
+
+Open the city drive and write a condition in the box above the RAW log or the Table. Value labels are written as text in quotes.
+
+- `[Brake Phase] == "ABS Active"`: the moments the ABS pulses the front wheels.
+- `[Road Type] == "Highway" and [Front Left Wheel Speed] > 90`: fast driving on the highway.
+- `[Transmission Gear] changes`: each gear change.
+- `[Forward Collision Warning] == "Collision Warning" for 0.5s`: the warning once it has lasted half a second.
+- `id == 0x300 and [Brake Pressure] > 50`: frame fields and Signals together.
+- In Visualize, open **Condition search**, give `[Brake Phase] == "Hard Braking"` as the start and `[Front Left Wheel Speed] < 1` as the end: each result runs from the hard braking to the stop, and **All to Clips** cuts them out.

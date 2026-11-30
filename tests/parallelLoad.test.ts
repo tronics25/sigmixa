@@ -66,6 +66,12 @@ test('ASC logs read in pieces on workers give the same frames, diagnostics and s
   assert.ok(await assertSameReading(path.join(root, 'mixed.asc')) > 3000);
   write('dated.asc', 'date Mon Aug 31 09:00:00.000 2026\n' + lines.filter((line) => !line.startsWith('date')).join('\n'));
   await assertSameReading(path.join(root, 'dated.asc'));
+  // An unreadable date line is reported on workers as in one go, and gives no time reference.
+  write('undated.asc', 'date 2026-08-31 09:00:00\n' + lines.filter((line) => !line.startsWith('date')).join('\n'));
+  await assertSameReading(path.join(root, 'undated.asc'));
+  small(); const undated = await parallel(path.join(root, 'undated.asc')); restore();
+  assert.equal(undated.reference, undefined);
+  assert.deepEqual(undated.diagnostics.filter((item) => item.location?.line === 1).map((item) => item.code), ['ASC_UNSUPPORTED_ROW']);
   // A log with lone \r line breaks only is read in one go (it cannot be cut at \n).
   write('cr.asc', asc.replace(/\n/g, '\r'));
   small(); assert.equal(canLoadInParallel(path.join(root, 'cr.asc')), false); assert.equal(canLoadInParallel(path.join(root, 'mixed.asc')), true); restore();
@@ -309,4 +315,45 @@ test('definitions changed after a log is read are decoded again on workers with 
   const expected = await run(false); const actual = await run(true);
   assert.ok((expected[0] as { ids: string[] }).ids.length > 40);
   assert.deepEqual(actual, expected);
+});
+
+test('a load cancelled while a piece is read again for a changed number base hands over no frames after the cancel', async () => {
+  // The base changes to decimal in the second piece, so every later piece is read again with it.
+  const lines = ['date Sun Aug 30 12:00:00.000 2026', 'base hex  timestamps absolute'];
+  for (let index = 0; index < 200; index++) lines.push(`   ${(index * 0.01).toFixed(6)} 1  100             Rx   d 2 ${(index & 0xff).toString(16).padStart(2, '0')} 00`);
+  lines.push('base dec  timestamps absolute');
+  for (let index = 200; index < 2000; index++) lines.push(`   ${(index * 0.01).toFixed(6)} 1  256             Rx   d 2 ${index & 0xff} 0`);
+  const file = write('rebase.asc', `${lines.join('\n')}\n`);
+  const controller = new AbortController(); let afterCancel = 0; let chunks = 0; let cancelledInReload = false;
+  // Few enough pieces that all of them are handed to the workers at the start: a piece asked for after the first one is
+  // merged can only be one read again. The cancel comes right then, while that read is awaited.
+  small(); Object.assign(parallelLoadSettings, { ascRangeBytes: 30000 });
+  try {
+    const summary = await loadAscInParallel(file, {
+      sourceId: 'file:///log', signal: controller.signal,
+      decodeSpec: () => { if (chunks > 0 && !controller.signal.aborted) { cancelledInReload = true; controller.abort(); } return { owner: settings, spec: { definitions: [], signalIds: [], pluginKeys: [] } }; },
+      onChunk: () => { if (controller.signal.aborted) afterCancel++; chunks++; },
+      onDiagnostics: () => undefined,
+    });
+    assert.ok(cancelledInReload, 'the cancel came while a piece was read again');
+    assert.equal(summary.cancelled, true);
+    assert.equal(afterCancel, 0, 'frames handed over after the cancel');
+    assert.ok(summary.framesParsed < 2000);
+  } finally { restore(); }
+});
+
+test('a broken container after more than 2,000 frames in one piece keeps those frames on workers, as read in one go', async () => {
+  const objects: Buffer[] = [];
+  for (let index = 0; index < 3000; index++) objects.push(object(1, classic(1, 0x100 + (index % 7), [index & 0xff, (index >> 8) & 0xff]), BigInt(index) * 1_000_000n));
+  const log = blf(Buffer.concat(objects), () => 4000);
+  // The second last container cannot be expanded.
+  const starts: number[] = []; for (let at = log.indexOf('LOBJ', 144); at >= 0; at = log.indexOf('LOBJ', at + log.readUInt32LE(at + 8))) starts.push(at);
+  const at = starts[starts.length - 2]; log.fill(0xaa, at + 34, at + 50);
+  const file = write('late-break.blf', log);
+  const expected = await sequential(file);
+  assert.ok(expected.frames.length > 2000);
+  // One piece for the whole log, so the frames before the broken container are all still in the worker's hands.
+  Object.assign(parallelLoadSettings, { minBytes: 0, blfRangeBytes: 1 << 30, workers: 1, workerScript: path.join(__dirname, 'logWorker.js') });
+  try { const actual = await parallel(file); assert.equal(actual.frames.length, expected.frames.length); assert.deepEqual(actual.diagnostics, expected.diagnostics); }
+  finally { restore(); }
 });

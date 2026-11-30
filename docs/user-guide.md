@@ -73,12 +73,23 @@ In the RAW Log's Decoded display, hover or focus a value to see how it was obtai
 
 Use **Signal flow** to see a Derived Signal's upstream dependencies and jump to a definition.
 
+### E2E check
+
+For a Frame protected by AUTOSAR End-to-End protection, open **E2E** under the bit layout and choose the profile: P01, P02, P05, P11, P22, or **Counter only** for a plain alive counter. Choose the CRC Signal and the counter Signal; Signals named like a CRC or a counter, or at the profile's standard place, are chosen for you. Enter the Data ID in hexadecimal, or, for P02 and P22, the Data ID List of 16 values. P01 and P11 also take the Data ID mode. A setting the profile cannot use, such as an 8-bit CRC for P05, is listed under the editor.
+
+Each log then checks every frame of the CAN ID, per channel, against the frame before it: the CRC, a counter that repeats, a counter that skips values, and a counter outside the profile's range. The first frame on a channel has no counter check. E2E settings are saved with the Frame definitions; DBC import and export do not carry them.
+
 ## 4. Inspect the RAW Log
 
-The RAW Log handles large captures without slowing down. Filter with a keyword or a regular expression, then narrow by direction, decode state, channel or time.
+The RAW Log handles large captures without slowing down. Narrow it with one search box: write a keyword, a regular expression between slashes (`/Door.*Lock/`), a condition (see **Conditions** below), or a keyword and a condition together.
 
 - **Choose the content.** **RAW** displays the payload bytes. **Decoded** displays Signal values; a Frame with no definition shows its RAW bytes.
+- **Filter with the form.** While the search box has focus, a form opens under it: direction, the kind of frame (decoded or not, E2E errors, bus events), channel, time and keyword, plus Signal conditions. What you choose is written into the box, for example `dir == Tx and ch == 1 and time >= 10 and [Speed] > 50 and "Door"`, and what you type fills the form. A condition the form cannot show, such as `time > 10` or one joined by `or` with a frame field, is edited in the box and applies as written.
+- **Times.** The time fields are inclusive and show times as the table does. Type a time in any form: `10:00:00.123` is clock time on the measurement start's date, a number from 1e9 is Unix seconds, and any other number is seconds from the start. Changing how times are shown never changes what the box filters.
+- **Bus events.** Error frames, overload frames and changes of the error state (Error Warning, Error Passive, Bus Off and back to Error Active) that an ASC, BLF or MF4 log records are shown among the frames at their time, errors in red. **Bus events** under the RAW Log lists them with the frame each error hit, the error (stuff, form, CRC…), the error counters (TEC, REC) and the frames just before and after on the same channel, as far as the log records them. Click one to see its row. Choose **Bus events** in the form to list them alone.
+- **Find rows.** Press ⌘F / Ctrl+F, or click **Find** at the right end of the filter row, to open the find bar at the top right. It takes the same keywords and conditions as the search box, with the same form, but hides nothing: the current match is selected and scrolled into view, and every match is highlighted (the Signal's `Name = value`, the keyword, or the frame field's cell). **n / total** counts the matches, with `…` while a large log is still being searched. Move with ↑ / ↓, Enter / Shift+Enter or F3 / Shift+F3; the search wraps around at either end. Esc or × closes it. The search is not saved.
 - **Select and copy rows.** Click or drag to select rows. Copy writes tab-separated values for spreadsheets. Right-click and choose **Open Row in Text Editor** to open the selected rows in a VS Code text editor.
+- **Find E2E errors.** Choose **E2E errors** in the frame filter to show only frames that failed the E2E check. A failed frame has a red **E2E** mark beside its name; hover it to see what failed.
 - **Check diagnostics.** Parser and decoding problems are counted and listed per kind, for example a Frame shorter than its definition.
 
 ## 5. Use the Table
@@ -86,6 +97,8 @@ The RAW Log handles large captures without slowing down. Filter with a keyword o
 The Table shows selected Signals at their original event timestamps.
 
 - Select Signals by Frame or by unit system.
+- **Show only the rows where a condition holds.** Write a condition in the box above the Table (see **Conditions** below); the count of all rows is shown beside it. The form under the box adds Signal rows and how long the condition must last. A Signal name alone, such as `[Brake Pressure]`, matches the rows where that Signal is received; it must be checked in the Signal list. CSV export writes the rows that match.
+- **Find rows.** ⌘F / Ctrl+F opens the same find bar as in the RAW Log. In the Table it highlights the matching Signal or time cells.
 - The Signal lists show the Signals the open log contains, plus any already chosen. When a log's view settings are **Shared in group**, the filter button beside the search box is lit while the list is narrowed; click it to also list and choose a Signal that only another log of the group has.
 - Reorder columns by dragging their headers, and resize them.
 - Copy rows or export CSV.
@@ -103,9 +116,12 @@ The Table shows selected Signals at their original event timestamps.
 
 - **Unit systems.** Compatible units are converted onto one axis. For example, km/h and m/s share one speed axis. When all Signals already use one unit, that unit is kept. A graph shows up to two unit systems on real-value axes; with more, choose normalized display, or let SigMixa split the extra unit systems into further graphs.
 - **Gaps.** **Connect gaps** draws continuous lines between samples taken at different times or periods. It changes only the drawing, not the measured values. Turned off, a line is broken where reception broke off for the frame's send mode: where no frame came for 1.6 base cycles. A Signal of a frame sent on events is not broken. A Signal follows its frame, so a multiplexed Signal breaks only where the frame itself stopped, not between the frames of other multiplexer values. Measured Signals of MF4, MDF and CSV logs are judged from their own times.
+- **Receive points.** Where values stand apart on the line (about 10 pixels from their neighbours), a dot marks each value where it was received. Where values are crowded together, only the line is drawn; zoom in to bring their dots out.
 - **Values.** Hover to read values along the line. Click to pin a marker, which snaps to the original measured samples. A compact offset such as `@-3ms` marks a sample taken at a different time from the marker. Hover a legend entry to emphasize that Signal's line and values.
 - **One time axis.** Every graph shows the same time span. Zoom with the buttons at the top right of Visualize, or zoom and scroll with the wheel on any graph: all graphs follow.
 - **Time ranges.** Drag over a time range in any graph. The range belongs to the whole log, so its controls appear at the top right of Visualize: adjust its edges by CAN Timestamp, zoom to it, create a Clip from it, or clear it.
+- **Vertical zoom.** Drag up or down over a graph to select a range of its values. The range is shown as a band with its top and bottom values on each Y axis; the button between them zooms that graph to the range. The other graphs and the time axis stay as they are. Once zoomed, the button returns the graph to its automatic range, and **Reset** returns every graph. A drag that moves more across than up or down selects time instead. The vertical zoom is not saved.
+- **Bus events.** Each bus event of the log is a line across the graphs: red for errors, yellow for Error Warning. Point at a line to see what it is; click it to move the time position there.
 
 ### Trajectories
 
@@ -120,6 +136,7 @@ These views work like graphs: each has the same actions (save image, settings, m
 
 - **Frame timing.** One row per CAN ID shows when its frames were received, on the same time axis as the graphs. A Frame's name is written above its row. Each row shows the base cycle: the Frame's expected period, or, without one, the cycle found in the log (marked `≈`); a CAN ID sent on events is marked as an event. The hover box names the send mode, with "(estimated)" when it was read from the log. For a Frame sent periodic + events, the frames sent on events between the cycle frames have a dot. Zoomed out, a row shows how many frames each stretch of time has; zoom in to see single frames.
 - **Gaps.** Where the time between two frames is more than 1.6 times the base cycle, the row marks the stretch without frames. The button beside the view's name counts these gaps; each click selects the next one as the time range, so its span shows on every graph and can be zoomed to with **Zoom to selected range**. The view keeps its zoom and moves only when the gap is not in it. Choose the CAN IDs to show in the graph settings.
+- **E2E errors.** Frames that failed the E2E check have a red line on their row; hover it to see what failed. The **E2E errors** button beside the gap button counts them, and each click selects the next one as the time range.
 - **Receive interval.** Choose CAN IDs in the graph settings to see the time between each one's frames as one point per frame; several CAN IDs are drawn one below another, each on its own scale. The period is a dashed line with a band of ±10 % around it; intervals too long for the plot are marked at its top with their value. The count, mean, minimum, maximum and standard deviation of the intervals in the time span shown are written beside the view's name, or, with several CAN IDs, above each one's plot.
 
 ### State timeline
@@ -132,11 +149,21 @@ These views work like graphs: each has the same actions (save image, settings, m
 - **For the time span shown.** One row per Signal shows how its values are spread, and their count, minimum, maximum, mean and standard deviation, over the time span the graphs show. Zoom or scroll a graph to count another span; the span is written beside the view's name. While a time range is selected, that range is counted instead, whatever the graphs show.
 - **Reading a row.** The bars divide the Signal's whole value range in the log, so they keep their places when the time span changes. The line under the bars runs from the least to the greatest value in the span, and the dashed mark is the mean. The pointed mark is the Signal's value at the time position (or at the time under the pointer on a graph), so it moves along the bars while playing. Every sample counts alike. Hover a bar for its value range and its share of the samples.
 
+### Condition search
+
+Open **Condition search** at the top of Visualize to find intervals in the log.
+
+- **Start and end.** Give a start condition and, optionally, an end condition, each with the same form under its box. Each result runs from the moment the start condition turns true to the first moment the end condition turns true after it, within a number of seconds if you set one. Without an end condition, a result lasts as long as the start condition holds.
+- **Margin.** A margin is added before and after each result (1 second unless changed).
+- **Results.** Results are listed with their start, end and duration, and marked on the time-series graphs as #1, #2, …. Click one to make it the selected time range.
+- **Clips.** **Selected to Clip** makes a Clip of the selected result; **All to Clips** makes one Clip of each result, numbered, after asking once for their name.
+- A search lists at most 10,000 results and says so when it stops there. Conditions are not saved.
+
 ### The trace
 
 - **Values at the time position.** The trace below the views lists each CAN ID's latest values at the current time position: last time, age, receive count, intervals and the deviation from an expected period. A Frame that has stopped arriving is marked.
 - **Playing and following.** Play, step or drag the time position; graphs and trajectories follow it.
-- **Arranging rows.** Pin CAN IDs to keep them at the top. Switch rows between RAW and decoded. Right-click to choose columns.
+- **Arranging rows.** Pin CAN IDs to keep them at the top. Switch rows between RAW and decoded. Right-click to choose columns. The **E2E** column counts the frames that failed the E2E check up to the time position, and shows `—` for a CAN ID without E2E settings.
 
 ### CSV logs
 
@@ -152,7 +179,19 @@ Column widths are not saved: each time a log opens, every column of the RAW log,
 
 Use **Export** to save the views as SVG or PNG, or as an HTML report. The report is a single file that works offline, with interactive graphs and tables. Choose **Standard** (data thinned evenly where there is a lot, and the report says what was thinned) or **All samples**. The report of a log also marks the log's Clips on its graphs, and includes the frame timing, receive interval, state timeline and distribution views after the graphs, on the same time axis. In the report these views have the same actions as its graphs (save image, settings, move up, duplicate, delete) and can be added with **Add view**. Their settings choose what they show from what the report holds: every CAN ID, the Signals with value labels, and, for a distribution view, the Signals of the report's graphs. A time range selected on a graph is what a distribution view counts. In a report, the statistics of a distribution view follow the time span in steps of 1/500 of the log (or Clip), and the view says which span they cover.
 
-## 7. Clips and comparison
+## 7. Conditions
+
+The RAW Log, the Table and Visualize's condition search take the same conditions.
+
+- **Signals.** Name a Signal as `[Frame].[Signal]`, or `[Signal]` when only one Frame has that name. Signals of other frames are read at their last received value.
+- **Comparisons.** `>` `>=` `<` `<=` `==` `!=`. Compare a Signal with value labels by its label in quotes, for example `[Gear] == "D"`.
+- **Changes.** `[Gear] changes` is true where the value changes.
+- **Combining.** `and`, `or`, `not` and brackets. The forms offer **and** or **or** between Signal conditions.
+- **Duration.** `for 3s` requires the condition to have held that long; the forms have a minimum duration field in seconds. Time between received records counts.
+- **Frame fields.** `id`, `ch`, `dir` (`Rx` or `Tx`), `dlc`, `data[n]` (byte n) and `time` (seconds from the measurement start). Test bits with `&`, for example `id == 0x2A0 and data[0] & 0x80 != 0`. After `dir ==` and `dir !=`, `Rx` and `Tx` are always the direction; write `[Rx]` for a Signal of that name.
+- **Typing help.** The box offers Signal names, then comparisons, and the values of `dir` and `ch`. Click a part of a condition to pick a different one. A condition that cannot be used turns the box red and says why, for example a Signal the log does not have.
+
+## 8. Clips and comparison
 
 A Clip is a time range of a log: a name with a start and an end. It stores only a reference to the log and the range; the log itself is never copied or changed.
 
@@ -171,7 +210,7 @@ To compare, select two or more logs or Clips in **ANALYSIS GROUPS** and choose *
 - **One time axis.** As in Visualize, every graph of a comparison shows the same span of time. Zoom with **Zoom in**, **Zoom out** and **Reset** at the top, or with the wheel on any graph. Drag over a time range in any graph to select it on all of them; **Zoom to range** and **Clear** then appear at the top. A graph's own buttons appear on its top edge while the pointer is over it.
 - **Saving.** Comparisons are not saved. Export them as SVG, PNG or an HTML report.
 
-## 8. Import and export DBC
+## 9. Import and export DBC
 
 DBC import supports:
 
@@ -185,9 +224,9 @@ Files written in UTF-8, Shift_JIS or Windows-1252 are read. With nested multiple
 
 Existing matching CAN IDs require confirmation before they are replaced.
 
-DBC export writes the same directly decoded Signal properties, the expected period, the send mode, and CAN FD information for CAN FD Frames. Derived Signals have no standard DBC representation, so SigMixa reports them and leaves them out. DBC-only metadata such as comments, attributes and named value tables is not kept.
+DBC export writes the same directly decoded Signal properties, the expected period, the send mode, and CAN FD information for CAN FD Frames. Derived Signals have no standard DBC representation, so SigMixa reports them and leaves them out. E2E settings are not written. DBC-only metadata such as comments, attributes and named value tables is not kept.
 
-## 9. Use Plugins safely
+## 10. Use Plugins safely
 
 Plugins extend decoding with local CommonJS packages. Register a package from **PLUGINS → +**, then manage its enabled state, Frame bindings and settings. A Plugin may keep state across Frames, for example to pair requests with responses.
 

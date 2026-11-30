@@ -4,6 +4,7 @@ import { createDiagnostic } from '../diagnostics/diagnostic';
 import type { SignalDefinition } from '../signal/signal';
 import { parseResolution } from './resolution';
 import { compileExpression } from '../calculation/expression';
+import { validateE2E, type E2EConfig } from '../e2e/e2e';
 
 export type ByteOrder = 'little' | 'big';
 /** `float`: an IEEE 754 value of 32 or 64 bits (DBC SIG_VALTYPE_ 1 / 2). */
@@ -61,6 +62,8 @@ export interface ManualFrameDefinition {
   readonly signals: readonly ManualSignalDefinition[];
   readonly derivedSignals?: readonly ManualDerivedSignalDefinition[];
   readonly origin?: { readonly type: 'manual' } | { readonly type: 'plugin'; readonly pluginId: string };
+  /** AUTOSAR E2E protection to check in logs: profile, CRC and counter Signals, Data ID. Absent: not checked. */
+  readonly e2e?: E2EConfig;
 }
 
 export interface ValidationResult {
@@ -306,6 +309,7 @@ export function validateFrameDefinition(frame: ManualFrameDefinition): Validatio
     }
     if (name) availableNames.add(name);
   }
+  diagnostics.push(...validateE2E(frame));
   return { valid: diagnostics.length === 0, diagnostics };
 }
 

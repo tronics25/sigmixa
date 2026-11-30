@@ -1,6 +1,7 @@
 import { SEND_MODES } from '../timing/sendingPattern';
 import type { ManualDerivedSignalDefinition, ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
 import { formatCanId, parseCanId } from '../frame/canId';
+import { E2E_PROFILES, type E2EConfig, type E2EDataIdMode } from '../e2e/e2e';
 
 export const CURRENT_PROJECT_SCHEMA_VERSION = 4 as const;
 
@@ -336,6 +337,20 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
     signals: Array.isArray(frame.signals) ? frame.signals.map(coerceSignal) : [],
     derivedSignals: Array.isArray(frame.derivedSignals) ? frame.derivedSignals.map(coerceDerivedSignal) : [],
     origin,
+    ...(frame.e2e !== undefined ? { e2e: coerceE2E(frame.e2e) } : {}),
+  };
+}
+
+/** E2E settings as saved. Values out of range are kept, so the Frame editor reports them instead of losing them. */
+function coerceE2E(value: unknown): E2EConfig {
+  const e2e = record(value); const number = (item: unknown) => typeof item === 'number' ? item : Number(item);
+  const profile = E2E_PROFILES.find((item) => item === e2e.profile) ?? 'counter';
+  return {
+    profile, counterSignalId: String(e2e.counterSignalId ?? ''),
+    ...(e2e.crcSignalId !== undefined ? { crcSignalId: String(e2e.crcSignalId) } : {}),
+    ...(e2e.dataId !== undefined ? { dataId: number(e2e.dataId) } : {}),
+    ...(Array.isArray(e2e.dataIdList) ? { dataIdList: e2e.dataIdList.map(number) } : {}),
+    ...(['both', 'alt', 'low', 'nibble'].includes(String(e2e.dataIdMode)) ? { dataIdMode: e2e.dataIdMode as E2EDataIdMode } : {}),
   };
 }
 

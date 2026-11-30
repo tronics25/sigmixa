@@ -23,7 +23,9 @@ A free, open-source alternative for offline CAN log analysis.
 - Define Signals visually with Intel/Motorola byte order, signed values, Scale/Offset, value labels and Multiplexing; import or export DBC definitions.
 - Create Derived Signals with expressions, linear interpolation, low-pass filters and moving averages.
 - Inspect RAW Logs and Signal Tables with filtering, multi-row copy, VS Code text-editor integration and CSV export.
-- Visualize any number of graphs and 2D/3D trajectories in one view, with unit conversion, pinned values and a trace of every CAN ID's latest values, intervals and expected periods.
+- Find the moments a condition holds, such as `[Speed] > 100 and [Gear] == "D" for 3s`, in the RAW Log and the Table, step through them with a find bar, and find them as intervals in Visualize that can become Clips.
+- Check Frames protected by AUTOSAR E2E (CRC and alive counter) and see bus events: error frames, Error Warning, Error Passive and Bus Off.
+- Visualize any number of graphs and 2D/3D trajectories in one view, with unit conversion, vertical zoom, received values marked as dots, pinned values and a trace of every CAN ID's latest values, intervals and expected periods.
 - Check frame timing and receive intervals per CAN ID, follow states on a timeline, and read the distribution and statistics of Signals over the time span shown.
 - Manage logs per analysis with **analysis groups**: folders that share Frame definitions and view settings, overlaid on the workspace's definitions.
 - Cut intervals out as Clips and compare logs and Clips side by side, shifting each target in time.
@@ -43,13 +45,13 @@ Expand a Derived Signal to edit its linear-interpolation table alongside the cur
 
 ### Inspect and decode every frame
 
-Filter Classic CAN and CAN FD Frames by keyword or regular expression, direction, channel and time. Switch CONTENT between RAW bytes and decoded Signals; undefined Frames retain their RAW payload. Select or drag across rows to copy into Excel or open them in a VS Code text editor.
+Filter Classic CAN and CAN FD Frames with one search box: a keyword, a regular expression or a condition such as `dir == Tx and [Speed] > 50`. A form under the box sets direction, channel, time and the kind of frame, including frames that failed the E2E check and bus events. Error frames and changes of the error state are listed under the RAW Log and shown among the frames. To move between matching rows without hiding the others, press ⌘F / Ctrl+F to open the find bar. Switch CONTENT between RAW bytes and decoded Signals; undefined Frames retain their RAW payload. Select or drag across rows to copy into Excel or open them in a VS Code text editor.
 
 [![SigMixa RAW Log showing decoded CAN frames](media/screenshots/raw-log.png)](media/screenshots/raw-log.png)
 
 ### Compare decoded Signals as a table
 
-Choose Signals by Frame or by the channel group of an MF4, MDF or CSV log and inspect their values at their original timestamps, in time order. Reorder or resize columns, copy selected rows, or export the displayed Signals to CSV.
+Choose Signals by Frame or by the channel group of an MF4, MDF or CSV log and inspect their values at their original timestamps, in time order. Reorder or resize columns, copy selected rows, or export the displayed Signals to CSV. Write a condition above the Table to show only the rows where it holds, or press ⌘F / Ctrl+F to find the matching rows one by one.
 
 [![SigMixa Signal Table showing decoded vehicle data](media/screenshots/signal-table.png)](media/screenshots/signal-table.png)
 
@@ -60,6 +62,8 @@ Choose Signals by Frame or by the channel group of an MF4, MDF or CSV log and in
 #### Graphs
 
 Overlay Signals on one time axis and compare them in common units, for example km/h and m/s on one speed axis. Hover or pin markers to read the original samples, so you can check exactly when and by how much a value changed. **Connect gaps** joins samples taken at different periods without changing the measured values.
+
+Drag up or down over a graph to zoom into a range of its values. Where values stand apart, each received value is marked with a dot, so you can see when a Signal was received. Bus events are lines across the graphs.
 
 [![SigMixa Visualize: a speed graph with a state timeline below and the trace](media/screenshots/time-series.png)](media/screenshots/time-series.png)
 
@@ -92,6 +96,10 @@ Signals with value labels, such as gear or mode, are shown as bands of states. S
 For the time span shown, or a selected range, see how each Signal's values are spread, with their minimum, maximum, mean and standard deviation. Compare tendencies and spread between sections of a log.
 
 [![SigMixa distribution and statistics of speed, engine speed and accelerator over a selected range](media/screenshots/distribution.png)](media/screenshots/distribution.png)
+
+#### Condition search
+
+Give a start condition and, if you like, an end condition. Each interval from one to the other is listed and marked on the graphs; select one to make it the time range, or turn one or all of them into Clips.
 
 #### Trace
 
@@ -139,12 +147,13 @@ Plugin authors can use the [SigMixa Plugin SDK](docs/plugin-sdk.md). Plugins are
 
 ## Sample workspace
 
-Open the [`sample`](sample) directory as a VS Code workspace. `basic/sigmixa-basic.asc` (or `.blf`, `.mf4`) shows decoding, Plugins, time series and the trace. `basic/sigmixa-basic-decoded.csv` (or `.mdf`) is a log of values converted from CAN data (speed and temperature), which you can view next to a CAN log on the comparison screen. `brake-analysis/` shows analysis groups and Clips, and `parking-drive/` shows 3D and 2D trajectories. See the [sample guide](sample/README.md).
+Open the [`sample`](sample) directory as a VS Code workspace. Start with `city-drive/drive.asc`, a three-minute drive to look around first; the sample guide also shows conditions to try on it. `basic/` shows decoding, Plugins, time series and the trace, in ASC, BLF and MF4, and a CSV and MDF log of converted values. `brake-analysis/` shows analysis groups and Clips, `parking-drive/` 3D and 2D trajectories, `e2e-check/` the E2E check and `bus-errors/` bus events. See the [sample guide](sample/README.md).
 
 ## Compatibility notes
 
 - DBC Signal value labels (`VAL_`) are imported and exported. Edit them from the value-label button beside a Signal name; labels match RAW integers before Scale/Offset. RAW Log, Table and chart markers show the label alongside the numeric value. CSV exports remain numeric.
 - DBC Frame/Signal definitions, standard/extended IDs, Intel/Motorola byte order, signedness, Scale/Offset, limits, units, Multiplexing, value labels, floating-point Signals, the expected period (`GenMsgCycleTime`) and CAN FD are supported. Comments, attributes other than `GenMsgCycleTime`, named value tables (`VAL_TABLE_`) and node names are not retained.
+- E2E settings are saved with SigMixa's Frame definitions; DBC import and export do not carry them.
 
 ## License
 

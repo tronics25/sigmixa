@@ -1,0 +1,290 @@
+{
+  "schemaVersion": 4,
+  "frames": [
+    {
+      "id": "ff-e2e-150",
+      "name": "Steering Status",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "derivedSignals": [],
+      "signals": [
+        {
+          "id": "sig-e2e-steering-crc",
+          "name": "Steering CRC",
+          "unit": "",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-e2e-steering-counter",
+          "name": "Steering Alive Counter",
+          "unit": "",
+          "byteOffset": 1,
+          "bitOffset": 0,
+          "lengthBits": 4,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-e2e-steering-angle",
+          "name": "Steering Wheel Angle",
+          "unit": "°",
+          "byteOffset": 2,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.1,
+            "lsbText": "0.1",
+            "offset": -720
+          }
+        }
+      ],
+      "expectedPeriodMs": 10,
+      "e2e": {
+        "profile": "P01",
+        "crcSignalId": "sig-e2e-steering-crc",
+        "counterSignalId": "sig-e2e-steering-counter",
+        "dataId": 336
+      },
+      "canId": "150"
+    },
+    {
+      "id": "ff-e2e-250",
+      "name": "Brake Torque",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "derivedSignals": [],
+      "signals": [
+        {
+          "id": "sig-e2e-brake-crc",
+          "name": "Brake CRC",
+          "unit": "",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-e2e-brake-counter",
+          "name": "Brake Counter",
+          "unit": "",
+          "byteOffset": 2,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-e2e-brake-torque",
+          "name": "Brake Torque Request",
+          "unit": "Nm",
+          "byteOffset": 3,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        }
+      ],
+      "expectedPeriodMs": 20,
+      "e2e": {
+        "profile": "P05",
+        "crcSignalId": "sig-e2e-brake-crc",
+        "counterSignalId": "sig-e2e-brake-counter",
+        "dataId": 592
+      },
+      "canId": "250"
+    },
+    {
+      "id": "ff-e2e-350",
+      "name": "Body Heartbeat",
+      "frameLength": 2,
+      "origin": {
+        "type": "manual"
+      },
+      "derivedSignals": [],
+      "signals": [
+        {
+          "id": "sig-e2e-heartbeat-counter",
+          "name": "Heartbeat Counter",
+          "unit": "",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 4,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-e2e-body-state",
+          "name": "Body State",
+          "unit": "",
+          "byteOffset": 1,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          },
+          "valueLabels": {
+            "0": "Sleep",
+            "1": "Awake"
+          }
+        }
+      ],
+      "expectedPeriodMs": 100,
+      "e2e": {
+        "profile": "counter",
+        "counterSignalId": "sig-e2e-heartbeat-counter"
+      },
+      "canId": "350"
+    }
+  ],
+  "plugins": [],
+  "pluginBindings": [],
+  "externalCsvSources": [],
+  "lookupTables": [],
+  "calculations": [],
+  "clips": [],
+  "viewStates": {
+    "group-view": {
+      "activeTab": "visualize-view",
+      "visualizeViews": [
+        {
+          "id": "view-e2e-timing",
+          "kind": "frameTiming",
+          "name": "Frame Timing",
+          "settings": {
+            "frameTimingHiddenKeys": []
+          }
+        },
+        {
+          "id": "view-e2e-steering",
+          "kind": "graph",
+          "name": "Steering Wheel Angle",
+          "height": 200,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-e2e-steering-angle"
+            ],
+            "chartColors": {
+              "sig-e2e-steering-angle": "#2563eb"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "family:angle"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        },
+        {
+          "id": "view-e2e-brake",
+          "kind": "graph",
+          "name": "Brake Torque Request",
+          "height": 200,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-e2e-brake-torque"
+            ],
+            "chartColors": {
+              "sig-e2e-brake-torque": "#2563eb"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "family:torque"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        }
+      ],
+      "visualizeSelectedViewId": "view-e2e-timing",
+      "visualizeOptionsCollapsed": true,
+      "chartSignalGrouping": "frame",
+      "tableSignalGrouping": "frame",
+      "traceSettings": {
+        "pinnedIds": [
+          "s:336"
+        ],
+        "defaultMode": "decoded",
+        "columns": [
+          "channel",
+          "direction",
+          "receivedAt",
+          "age",
+          "count",
+          "interval",
+          "minInterval",
+          "maxInterval",
+          "expected",
+          "deviation",
+          "e2e"
+        ],
+        "sort": "canId",
+        "descending": false
+      }
+    }
+  }
+}

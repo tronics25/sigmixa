@@ -1,15 +1,20 @@
 import { diagnosticText } from '../../shared/diagnosticText';
+import { e2eIssueLines } from '../shared/e2eText';
 import { FRAME_TIMING_STYLES } from '../timing/frameTimingStyle';
 import { SIGNAL_LEGEND_STYLES } from '../shared/signalLegend';
 import { CHART_LANES_STYLES } from '../shared/chartLanes';
+import { CHART_VALUE_ZOOM_STYLES } from '../shared/chartValueZoom';
 import { COMPONENT_STYLES, DESIGN_TOKENS } from '../shared/designTokens';
-import { attachNumberStepper } from '../shared/numberStepper';
+import { CONDITION_INPUT_STYLES, ConditionInput, conditionProblem } from '../shared/conditionInput';
+import { CONDITION_FORM_STYLES, ConditionForm } from '../shared/conditionForm';
+import { CONDITION_SEARCH_STYLES } from './conditionSearchPanel';
+import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import { CHOICE_GROUP_STYLES, enhanceChoiceSelect, syncChoiceSelect } from '../shared/choiceGroup';
 import { DATA_TABLE_ROW_HEIGHT, DATA_TABLE_STYLES, FRAME_TABLE_LABELS, measureTableText, appendTableValue } from '../shared/dataTableStyle';
-import { ICON_BUTTON_STYLES, iconButton as styleIconButton } from '../shared/iconButton';
+import { ICON_BUTTON_STYLES, labeledIconButton } from '../shared/iconButton';
 import type { FrameFilter } from '../../core/frame/frameStore';
 import type { DiagnosticGroup } from '../../core/diagnostics/diagnosticTally';
-import type { LogViewState, RawRowDto, ToExtensionMessage, ToWebviewMessage } from '../../extension/editors/rawLogProtocol';
+import type { BusEventRowDto, LogViewState, RawRowDto, ToExtensionMessage, ToWebviewMessage } from '../../extension/editors/rawLogProtocol';
 import { autoFitColumns, fitColumnsToView, type SizingColumn } from '../shared/columnSizing';
 import { SignalTableView } from '../table/signalTableView';
 import { VisualizeView } from './visualizeView';
@@ -22,8 +27,13 @@ import { bindDecodedInspection, hideDecodedInspection } from './decodedInspectio
 import { addSelectionRange, removeSelectionIndex, selectionContains, selectionCount, type SelectionRange } from './selectionRanges';
 import { bindFindShortcut } from '../shared/findShortcut';
 import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
-import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeMode, timeRangeLabel, timeReference, timestampFromShownSeconds, typedSecondsLabel, typedSecondsOf, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
-import { timestampFromDisplay } from '../../core/time/timeFormat';
+import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, setTimeSpanEnd, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeRangeLabel, timeReference, boxTimestamp, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
+import { rawTimeBoundText } from './rawTimeBounds';
+import { timestampOfTimeLiteral } from '../../core/time/timeLiteral';
+import { rawBoxFilter, rawBoxParts, rawFormPart, rawFrameFilter, rawRangeInvalid, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
+import { createRawFormControls } from './rawFormOwner';
+import { FIND_BAR_STYLES, FindBar } from '../shared/findBar';
+import { markedRuns, rawFindTargets, type RawFindCell, type RawFindTargets } from './rawFind';
 
 declare function acquireVsCodeApi(): { postMessage(message: ToExtensionMessage): void; getState(): unknown; setState(value: unknown): void };
 
@@ -52,12 +62,17 @@ const columns: readonly SizingColumn<RawRowDto>[] = [
   { id: 'content', label: FRAME_TABLE_LABELS.content, minWidth: 180, maxWidth: 6000, flex: 5, value: contentSizingValue },
 ];
 
-interface SavedState { readonly regexEnabled?: boolean; readonly contentMode?: ContentMode; }
+interface SavedState { readonly contentMode?: ContentMode; }
 const saved = (vscode.getState() ?? {}) as SavedState;
 let contentMode: ContentMode = saved.contentMode === 'raw' ? 'raw' : 'decoded';
 let widths: Record<string, number> = { time: 112, direction: 68, canId: 96, name: 130, channel: 52, dlc: 54, length: 74, content: 360 };
 let rows = new Map<number, RawRowDto>();
 let total = 0;
+/** How many of the `total` rows are bus events. */
+let eventRows = 0;
+let busEventRows: readonly BusEventRowDto[] = [];
+let busEventTotal = 0;
+let busEventRowRequest: { readonly id: number; readonly index: number; readonly retried: boolean } | undefined;
 let requestId = 0;
 let latestPageRequestId = 0;
 let lastRequested = '';
@@ -83,7 +98,8 @@ let shownScope: 'file' | 'group' | undefined;
 let saveTimer: number | undefined;
 let drawFrame: number | undefined;
 let filterValid = true;
-let regexEnabled = saved.regexEnabled === true;
+/** The names a condition may use; undefined until the log's Signals are known. */
+let conditionNames: readonly ConditionSignalName[] | undefined;
 /** Column widths are not saved: every column is fitted to the content each time the log opens. */
 let automaticWidthsPending = true;
 let selectionRanges: SelectionRange[] = [];
@@ -96,11 +112,25 @@ let pagePending = true;
 let copyFeedbackTimer: number | undefined;
 let rowDrag: { anchor: number; base: SelectionRange[]; startX: number; startY: number; clientY: number; moved: boolean; frame?: number } | undefined;
 let ignoreRowClick = false;
+/** The find bar's search as a frame filter, while it is open with a valid text (undefined: nothing is searched or marked). */
+let findFilter: FrameFilter | undefined;
+/** What its matches mark (see `rawFindTargets`). */
+let findTargets: RawFindTargets | undefined;
+/** The match gone to last: selected, and marked more strongly. */
+let findRow: number | undefined;
+let pendingFindRow: number | undefined;
+/** The newest find request; an older answer is dropped. */
+let latestFindRequest = 0;
+/** A move asked while the rows it needs were still being searched: asked again as more are searched. */
+let findPending: { readonly direction: 'first' | 'next' | 'previous'; readonly from?: number } | undefined;
+/** Moves pressed while one was still on its way: each goes on from where the one before it lands, so none is lost. */
+let findQueued: ('next' | 'previous')[] = [];
+let findTimer: number | undefined;
 
 app.innerHTML = `
 <style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}
   *{box-sizing:border-box} body{padding:0;margin:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family)}
-  #app{height:100vh;display:flex;flex-direction:column;min-width:0}.tabs{display:flex;gap:var(--sm-space-2xs);padding:var(--sm-space-xs) var(--sm-space-md) 0;border-bottom:1px solid var(--vscode-panel-border);flex:0 0 auto}.tab{border-bottom-left-radius:0;border-bottom-right-radius:0;border-bottom-color:transparent}.tab.active{background:var(--vscode-tab-activeBackground,var(--vscode-editor-background));color:var(--vscode-tab-activeForeground,var(--vscode-foreground));border-bottom-color:var(--vscode-focusBorder)}
+  #app{position:relative;height:100vh;display:flex;flex-direction:column;min-width:0}.tabs{display:flex;gap:var(--sm-space-2xs);padding:var(--sm-space-xs) var(--sm-space-md) 0;border-bottom:1px solid var(--vscode-panel-border);flex:0 0 auto}.tab{border-bottom-left-radius:0;border-bottom-right-radius:0;border-bottom-color:transparent}.tab.active{background:var(--vscode-tab-activeBackground,var(--vscode-editor-background));color:var(--vscode-tab-activeForeground,var(--vscode-foreground));border-bottom-color:var(--vscode-focusBorder)}
   .view{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}.view[hidden]{display:none}.toolbar{display:flex;gap:var(--sm-space-md);align-items:center;padding:var(--sm-toolbar-padding);border-bottom:1px solid var(--vscode-panel-border);flex-wrap:wrap}
 
   button:hover:not(:disabled){background:var(--vscode-button-secondaryHoverBackground)}
@@ -108,10 +138,12 @@ app.innerHTML = `
   .grid{position:relative;overflow:auto;flex:1;min-height:120px}.header{position:sticky;top:0;z-index:5;display:grid;background:var(--vscode-editor-background);border-bottom:1px solid var(--vscode-panel-border)}
   .head{position:relative;padding:var(--sm-space-md) var(--sm-space-md);font-size:var(--sm-font-caption);font-weight:var(--sm-weight-legacy-650);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.resize{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize}.sticky-col{position:sticky;z-index:4;background:var(--vscode-editor-background)}.sticky-edge{box-shadow:1px 0 var(--vscode-panel-border)}.row:hover .sticky-col,.row.selected .sticky-col{background:var(--vscode-editor-background)}
   .sizer{position:relative;overflow-y:clip}.window{position:absolute;left:0;top:0}.row{position:relative;z-index:0;display:grid;height:${ROW_HEIGHT}px;border-bottom:1px solid color-mix(in srgb,var(--vscode-panel-border) 45%,transparent);align-items:center;cursor:default;user-select:none;-webkit-user-select:none}.grid.drag-selecting,.grid.drag-selecting .row{cursor:ns-resize}.row:hover{background:transparent}.row:not(.selected):hover::before{content:"";position:absolute;inset:0;z-index:5;pointer-events:none;background:color-mix(in srgb,var(--vscode-list-hoverBackground) 42%,transparent)}.row:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}.row.selected{background:transparent}.row.selected::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;background:var(--table-active-wash);border-left:2px solid var(--vscode-focusBorder);box-shadow:inset 0 1px var(--table-active-edge),inset 0 -1px var(--table-active-edge)}.selection-status{padding:var(--sm-space-2xs) var(--sm-space-sm);border-radius:var(--sm-radius-legacy-9);background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}.raw-empty{position:sticky;left:0;display:flex;width:min(520px,100%);margin:var(--sm-space-4xl) auto 0;padding:var(--sm-space-xl);z-index:6;align-items:center;justify-content:center;gap:var(--sm-space-md);color:var(--vscode-descriptionForeground);background:var(--vscode-editor-background);text-align:center}.raw-empty[hidden]{display:none}
-  .cell{padding:0 var(--sm-space-md);font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.content-cell{padding:0}.content-line{display:block;min-width:0;padding:0 var(--sm-space-md);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dir-Tx{color:var(--vscode-charts-blue)}.dir-Rx{color:var(--vscode-charts-green)}
+  .e2e-mark{margin-left:var(--sm-space-sm);padding:0 var(--sm-space-xs);border:1px solid var(--vscode-errorForeground);border-radius:var(--sm-radius-control);color:var(--vscode-errorForeground);font-family:var(--vscode-font-family);font-size:var(--sm-font-small)}.trace-e2e-failed{color:var(--vscode-errorForeground)}.cell{padding:0 var(--sm-space-md);font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.content-cell{padding:0}.content-line{display:block;min-width:0;padding:0 var(--sm-space-md);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dir-Tx{color:var(--vscode-charts-blue)}.dir-Rx{color:var(--vscode-charts-green)}
   .tag{display:inline-block;padding:var(--sm-space-2xs) var(--sm-space-sm);margin-right:var(--sm-space-xs);border-radius:var(--sm-radius-legacy-9);background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);font-family:var(--vscode-font-family);font-size:var(--sm-font-caption)}.row-warning{box-shadow:inset 3px 0 var(--vscode-editorWarning-foreground)}
   .context-menu{position:fixed;z-index:20;padding:var(--sm-space-xs);background:var(--vscode-menu-background,var(--vscode-editor-background));border:1px solid var(--vscode-menu-border,var(--vscode-panel-border));box-shadow:0 4px 14px #0006}.context-menu button{display:block;width:100%;text-align:left;background:transparent;border:0}.context-menu button:hover{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}
   details{border-top:1px solid var(--vscode-panel-border);max-height:170px;overflow:auto;padding:var(--sm-space-xs) var(--sm-space-md)}summary{cursor:pointer}.diag{padding:var(--sm-space-xs) 0;font-size:var(--sm-font-small)}.diag-warning{color:var(--vscode-editorWarning-foreground)}.diag-error{color:var(--vscode-editorError-foreground)}
+  .row.bus-error .cell{color:var(--vscode-errorForeground)}.row.bus-error{background:color-mix(in srgb,var(--vscode-errorForeground) 10%,transparent)}.row.bus-warning .cell{color:var(--vscode-editorWarning-foreground)}
+  #bus-events[hidden]{display:none}.bus-event-table{border-collapse:collapse;width:100%;font-family:var(--vscode-editor-font-family);font-size:var(--sm-font-small)}.bus-event-table th{text-align:left;font-family:var(--vscode-font-family);font-size:var(--sm-font-caption);font-weight:var(--sm-weight-semibold);padding:var(--sm-space-xs) var(--sm-space-md);white-space:nowrap;position:sticky;top:0;background:var(--vscode-editor-background)}.bus-event-table td{padding:var(--sm-space-2xs) var(--sm-space-md);white-space:nowrap}.bus-event-table .table-number{text-align:right}.bus-event-table tbody tr{cursor:pointer}.bus-event-table tbody tr:hover{background:var(--vscode-list-hoverBackground)}.bus-event-table tbody tr:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}.bus-event-table .bus-error{color:var(--vscode-errorForeground)}.bus-event-table .bus-warning{color:var(--vscode-editorWarning-foreground)}
   .signal-layout,.chart-layout{display:flex;flex:1;min-height:0;min-width:0}.signal-pane{width:250px;min-width:0;overflow:auto;border-right:1px solid var(--vscode-panel-border);background:var(--vscode-sideBar-background,var(--vscode-editor-background))}.signal-main{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}.view-toolbar{display:flex;align-items:center;gap:var(--sm-toolbar-gap);min-height:38px;padding:var(--sm-toolbar-padding);border-bottom:1px solid var(--vscode-panel-border);flex-wrap:wrap}.spacer{flex:1}.muted{color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}
   .toolbar-secondary{display:flex;align-items:center;gap:var(--sm-space-2xs);padding-left:var(--sm-space-sm);border-left:1px solid var(--vscode-panel-border)}.chart-navigation button.icon-button{margin-left:auto}
   .signal-selector{padding:var(--sm-space-md);overflow-anchor:none}.signal-selector>input{width:100%}.selector-group{margin-top:var(--sm-space-xs)}.selector-group-head{display:grid;grid-template-columns:24px 20px minmax(0,1fr);align-items:center;min-height:28px;font-weight:var(--sm-weight-semibold)}.selector-group-head>span,.selector-signal>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.selector-expand{padding:1px;background:transparent;border:0}.remove-source{display:flex;width:22px;height:22px;padding:var(--sm-space-xs);align-items:center;justify-content:center;color:var(--vscode-descriptionForeground);background:transparent;border:0}.remove-source:hover{color:var(--vscode-errorForeground);background:var(--vscode-toolbar-hoverBackground)}.remove-source svg{width:16px;height:16px;fill:currentColor}.selector-signal{position:relative;display:grid;grid-template-columns:20px minmax(0,1fr) 22px 22px;align-items:center;min-height:27px;padding-left:var(--sm-space-2xl);font-size:var(--sm-font-small)}.color-button{width:18px;height:18px;padding:0;border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-legacy-3);cursor:pointer;box-shadow:inset 0 0 0 1px #0002}.color-button:hover{filter:brightness(1.12)}
@@ -177,22 +209,20 @@ ${FRAME_TIMING_STYLES}
 
 .range-edge{display:inline-flex;align-items:center;gap:var(--sm-space-2xs);white-space:nowrap}.range-controls{border-left:0;background:transparent;gap:var(--sm-space-sm)}.visualize-card-actions .range-controls{padding:0}.visualize-card-actions .range-controls>strong,.visualize-card-actions .range-controls>.clip-range{display:none}.range-actions,.range-edge>.segmented{gap:var(--sm-space-2xs)}.visualize-card{position:relative}.visualize-card-nodata{display:none;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}.visualize-card.view-no-data .visualize-card-nodata{display:inline}.visualize-card.view-no-data .visualize-card-body,.visualize-card.view-no-data .view-resizer{display:none}.visualize-card.view-no-data{height:auto!important;min-height:0}.visualize-card.view-no-data .visualize-card-header{border-bottom:0}.visualize-card.view-no-data .visualize-card-header input{flex:0 0 auto;width:var(--title-width,120px);max-width:60%}.visualize-card .visualize-card-actions{visibility:hidden}.visualize-card:hover .visualize-card-actions,.visualize-card-actions:has(:focus-visible){visibility:visible}/* Like a notebook cell's toolbar: the actions sit on the card's top edge, outside the legend, and show on hover. */.visualize-card.title-inline{overflow:visible}.visualize-card.title-inline>.visualize-card-body{overflow:hidden;border-radius:var(--sm-radius-card)}.visualize-card.title-inline .visualize-card-header{position:absolute;top:-17px;right:var(--sm-space-lg);z-index:7;padding:0;border:0;background:transparent;flex-wrap:nowrap;pointer-events:none}.visualize-list{padding-top:var(--sm-space-md)}.visualize-card.title-inline .visualize-card-actions{pointer-events:auto;flex-wrap:nowrap;padding:0 var(--sm-space-xs);border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-card);background:var(--vscode-editorWidget-background,var(--vscode-editor-background));box-shadow:0 2px 8px rgba(0,0,0,.28)}.chart-legend .visualize-card-title,.trajectory-legend .visualize-card-title,.frame-timing-legend .visualize-card-title{flex:0 0 auto;width:var(--title-width,120px);max-width:100%;margin:0 var(--sm-space-sm) 0 0;padding:var(--sm-space-2xs) var(--sm-space-xs);text-align:left;font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold);background:transparent;border:0;color:var(--vscode-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.visualize-view>.view-toolbar .icon-text-button,.view-toolbar .visualize-range .icon-text-button{margin:0}.visualize-range{padding:0;flex-wrap:nowrap}.visualize-range .clip-range{flex:0 0 auto}.visualize-range[hidden],.visualize-zoom-all[hidden],.range-zoom-own[hidden],.zoom-in[hidden],.zoom-out[hidden],.zoom-all-in[hidden],.zoom-all-out[hidden]{display:none}.visualize-range .clip-range{white-space:nowrap}.visualize-context-menu{max-height:calc(100vh - 8px);max-width:calc(100vw - 8px);min-width:210px;overflow:auto;border-radius:var(--sm-radius-menu)}.visualize-context-menu button{display:flex;align-items:center;gap:var(--sm-space-md);min-height:28px;padding:var(--sm-space-xs) var(--sm-space-md);font-size:var(--sm-font-small);border:0;border-radius:var(--sm-radius-legacy-3)}.visualize-context-menu button .codicon{flex:0 0 16px;font-size:var(--sm-font-heading)}.visualize-context-menu button:disabled{opacity:.4;background:transparent;cursor:default}.visualize-context-menu button:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px;background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}.visualize-context-menu [role=separator]{height:1px;background:var(--vscode-menu-separatorBackground,var(--vscode-panel-border));margin:var(--sm-space-xs) var(--sm-space-sm)}
 ${ICON_BUTTON_STYLES}
-${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${COMPONENT_STYLES}</style>
-<div id="source-breadcrumb" style="display:none"></div><nav class="tabs" aria-label="${t('Log views', 'ログ表示')}"><button class="tab active" data-view="raw-view">${t('Raw Log', 'RAWログ')}</button><button class="tab" data-view="table-view">${t('Table', 'テーブル')}</button><button class="tab" data-view="visualize-view">Visualize</button><span class="spacer"></span><label class="view-scope-control" hidden>${t('View settings', '表示設定')} <select id="view-settings-scope" aria-label="${t('Where view settings are saved', '表示設定の保存先')}"><option value="file">${t('This file', 'ファイル個別')}</option><option value="group">${t('Shared in group', 'グループ共通')}</option></select></label></nav><div id="clip-scope" class="toolbar muted" hidden></div>
+${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${CHART_VALUE_ZOOM_STYLES}${COMPONENT_STYLES}${CONDITION_INPUT_STYLES}${CONDITION_FORM_STYLES}${CONDITION_SEARCH_STYLES}.search-box .condition-field>input{border:0;outline:0;background:transparent}.table-condition{display:flex;align-items:center;gap:var(--sm-space-md);padding:var(--sm-space-xs) var(--sm-space-md);border-bottom:1px solid var(--vscode-panel-border)}.table-condition .search-box{flex:1;min-width:200px}.table-condition .search-box button{cursor:default;opacity:1}.condition-form .content-mode button{padding:var(--sm-space-2xs) var(--sm-space-md)}.raw-keyword{width:260px}${FIND_BAR_STYLES}</style>
+<div id="source-breadcrumb" style="display:none"></div>
+<div id="editor-find-region" class="editor-find-region"><div id="raw-find-host"></div><div id="table-find-host" hidden></div></div>
+<nav class="tabs" aria-label="${t('Log views', 'ログ表示')}"><button class="tab active" data-view="raw-view">${t('Raw Log', 'RAWログ')}</button><button class="tab" data-view="table-view">${t('Table', 'テーブル')}</button><button class="tab" data-view="visualize-view">Visualize</button><span class="spacer"></span><label class="view-scope-control" hidden>${t('View settings', '表示設定')} <select id="view-settings-scope" aria-label="${t('Where view settings are saved', '表示設定の保存先')}"><option value="file">${t('This file', 'ファイル個別')}</option><option value="group">${t('Shared in group', 'グループ共通')}</option></select></label></nav><div id="clip-scope" class="toolbar muted" hidden></div>
 <section id="raw-view" class="view"><div class="toolbar">
-  <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Keyword', 'キーワード')}" aria-label="${t('Filter RAW Log by Frame name, Signal, CAN ID, or data', 'フレーム名・シグナル名・CAN ID・データのキーワードでRAWログを絞り込み')}"><button id="search-regex" type="button" title="${t('Use Regular Expression', '正規表現を使用')}" aria-label="${t('Use Regular Expression', '正規表現を使用')}" aria-pressed="false">.*</button></div>
-  <select id="direction" aria-label="${t('Filter by direction', '送受信方向で絞り込み')}"><option value="">${t('All directions', 'すべての方向')}</option><option value="Rx">${t('Rx only', 'Rxのみ')}</option><option value="Tx">${t('Tx only', 'Txのみ')}</option></select>
-  <select id="decoded" aria-label="${t('Filter by decoded result', 'デコード結果で絞り込み')}"><option value="">${t('All frames', 'すべてのフレーム')}</option><option value="true">${t('With decoded results', 'デコード結果あり')}</option><option value="false">${t('Without decoded results', 'デコード結果なし')}</option></select>
-  <select id="channel" aria-label="${t('Filter by channel', 'チャンネルで絞り込み')}"><option value="">${t('All channels', 'すべてのCH')}</option></select>
-  <input id="time-start" type="number" step="any" size="8" placeholder="${t('From (s)', '開始 (秒)')}" aria-label="${t('Filter start time', '開始時刻で絞り込み')}">
-  <input id="time-end" type="number" step="any" size="8" placeholder="${t('To (s)', '終了 (秒)')}" aria-label="${t('Filter end time', '終了時刻で絞り込み')}">
+  <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Condition or keyword', '条件・キーワード')}" aria-label="${t('Filter RAW Log by a condition or a keyword', '条件またはキーワードでRAWログを絞り込み')}"></div>
   <div id="content-mode" class="content-mode" role="group" aria-label="${t('CONTENT display', 'CONTENT表示')}"><button type="button" data-content-mode="raw">RAW</button><button type="button" data-content-mode="decoded">Decoded</button></div>
   <button id="cancel">${t('Cancel parsing', '解析を中止')}</button>
   <span id="selection-status" class="status selection-status" hidden></span><span id="result-status" class="status"></span><span id="filter-error" class="status" style="color:var(--vscode-errorForeground)" hidden></span><span id="status" class="status">${t('Opening…', '読み込み中…')}</span>
+  <button id="raw-find-open" type="button" class="find-open">${t('Find', '検索')}</button>
 </div>
 <div id="active-filters" class="active-filters" hidden aria-live="polite"></div>
 <div id="grid" class="grid" data-scrollbar="editor" role="table" aria-rowcount="0" aria-colcount="8" aria-multiselectable="true" tabindex="0"><div id="header" class="header" role="row"></div><div id="sizer" class="sizer"><div id="window" class="window"></div></div><div id="raw-empty" class="raw-empty" hidden><span id="raw-empty-text"></span><button id="raw-empty-clear" type="button">${t('Clear filters', 'フィルターを解除')}</button></div></div>
-<details id="diagnostics"><summary>${t('Diagnostics', '診断')} (0)</summary><div id="diag-list"></div></details></section>
+<details id="bus-events" open hidden><summary>${t('Bus events', 'バスイベント')} (0)</summary><table class="bus-event-table"><thead><tr><th class="table-number">TIME(S)</th><th class="table-number">CH</th><th>EVENT</th><th>CAN ID</th><th>DETAIL</th><th class="table-number">TEC</th><th class="table-number">REC</th><th>BEFORE</th><th>AFTER</th></tr></thead><tbody id="bus-event-list"></tbody></table></details><details id="diagnostics"><summary>${t('Diagnostics', '診断')} (0)</summary><div id="diag-list"></div></details></section>
 <section id="table-view" class="view" hidden></section><section id="visualize-view" class="view" hidden></section><div id="context-menu" class="context-menu" hidden></div>`;
 
 const grid = document.getElementById('grid')!;
@@ -200,7 +230,6 @@ const header = document.getElementById('header')!;
 const sizer = document.getElementById('sizer')!;
 const windowEl = document.getElementById('window')!;
 bindColumnHover(grid, (element) => element.closest<HTMLElement>('[data-column-index]')?.dataset.columnIndex, (column) => header.querySelectorAll<HTMLElement>(`.head[data-column-index="${column}"]`));
-styleIconButton(document.getElementById('search-regex') as HTMLButtonElement, 'regex', t('Use Regular Expression', '正規表現を使用'));
 const statusEl = document.getElementById('status')!;
 const resultStatusEl = document.getElementById('result-status')!;
 const cancelButton = document.getElementById('cancel') as HTMLButtonElement;
@@ -208,7 +237,7 @@ const cancelButton = document.getElementById('cancel') as HTMLButtonElement;
 function displayWidths(): Readonly<Record<string, number>> { return fitColumnsToView(columns, widths, grid.clientWidth); }
 function template(): string { const visible = displayWidths(); return columns.map((column) => `${Math.round(visible[column.id])}px`).join(' '); }
 function totalWidth(): number { const visible = displayWidths(); return columns.reduce((sum, column) => sum + visible[column.id], 0); }
-function persist(): void { vscode.setState({ regexEnabled, contentMode }); }
+function persist(): void { vscode.setState({ contentMode }); }
 
 function applyWidths(): void {
   const value = template();
@@ -245,8 +274,10 @@ function buildHeader(): void {
 }
 
 function displayValues(row: RawRowDto): readonly string[] {
-  return [timeCellText(row.time), row.direction, row.canId, row.name || '—', String(row.channel), String(row.dlc), String(row.length), contentValue(row)];
+  return [timeCellText(row.time), row.direction, row.canId, row.name || '—', String(row.channel), row.busEvent ? '' : String(row.dlc), row.busEvent ? '' : String(row.length), contentValue(row)];
 }
+/** How a bus event is marked: errors red, the warning level yellow, the return to Error Active as a frame is. */
+function busEventTone(kind: string): string { return kind === 'errorActive' ? '' : kind === 'errorWarning' ? 'bus-warning' : 'bus-error'; }
 
 function appendContent(cell: HTMLElement, row: RawRowDto): void {
   cell.classList.add('content-cell'); const line = document.createElement('span'); line.className = 'content-line';
@@ -358,7 +389,7 @@ function selectedInOrder(): readonly RawRowDto[] | undefined {
 }
 function tsvCell(value: string | number): string { return String(value).replace(/[\t\r\n]+/g, ' '); }
 const copyHeaders = () => [timeColumnHeading(), 'TX/RX', 'CAN ID', 'NAME', 'CH', 'DLC', 'LENGTH', 'CONTENT'];
-function rowValues(row: RawRowDto): readonly (string | number)[] { return [timeCopyText(row.time), row.direction, row.canId, row.name, row.channel, row.dlc, row.length, contentValue(row)]; }
+function rowValues(row: RawRowDto): readonly (string | number)[] { return [timeCopyText(row.time), row.direction, row.canId, row.name, row.channel, row.busEvent ? '' : row.dlc, row.busEvent ? '' : row.length, contentValue(row)]; }
 function selectedRowsAsText(selected: readonly RawRowDto[], includeHeader: boolean): string {
   const lines: string[] = includeHeader ? [copyHeaders().join('\t')] : [];
   for (const row of selected) lines.push(rowValues(row).map(tsvCell).join('\t'));
@@ -392,25 +423,28 @@ function draw(): void {
   const range = computeScaledVirtualRange(total, grid.scrollTop, viewportHeight(), ROW_HEIGHT); sizer.style.height = `${range.scrollHeight}px`;
   const gridTemplate = template(); const offsets = stickyOffsets(); windowEl.style.transform = `translateY(${range.windowTop}px)`; windowEl.replaceChildren();
   for (let index = range.start; index < range.end; index++) {
-    const row = rows.get(index); const selected = selectionContains(selectionRanges, index); const rowEl = document.createElement('div'); rowEl.className = `row${selected ? ' selected' : ''}${row?.diagnostics.length ? ' row-warning' : ''}`; rowEl.style.gridTemplateColumns = gridTemplate; rowEl.setAttribute('role', 'row'); rowEl.setAttribute('aria-selected', String(selected)); rowEl.dataset.rowIndex = String(index); rowEl.tabIndex = focusedIndex === index ? 0 : -1;
+    const row = rows.get(index); const selected = selectionContains(selectionRanges, index); const found = Boolean(findFilter && row?.found); const rowEl = document.createElement('div'); rowEl.className = `row${selected ? ' selected' : ''}${found ? ` find-match${index === findRow ? ' find-current' : ''}` : ''}${row?.diagnostics.length ? ' row-warning' : ''}${row?.busEvent && busEventTone(row.busEvent.kind) ? ` ${busEventTone(row.busEvent.kind)}` : ''}`; rowEl.style.gridTemplateColumns = gridTemplate; rowEl.setAttribute('role', 'row'); rowEl.setAttribute('aria-selected', String(selected)); rowEl.dataset.rowIndex = String(index); rowEl.tabIndex = focusedIndex === index ? 0 : -1;
     const values = row ? displayValues(row) : ['', '', t('Loading…', '読み込み中…'), '', '', '', '', ''];
     values.forEach((value, columnIndex) => {
       const cell = document.createElement('div'); cell.className = `cell${columnIndex < 4 ? ' sticky-col' : ''}${columnIndex === 3 ? ' sticky-edge' : ''}${columnIndex === 1 && row ? ` dir-${row.direction}` : ''}`; cell.dataset.columnIndex = String(columnIndex); cell.classList.toggle('table-number', ['time', 'dlc', 'length'].includes(columns[columnIndex].id)); cell.classList.toggle('table-name', columns[columnIndex].id === 'name'); cell.classList.toggle('table-center', ['channel', 'direction'].includes(columns[columnIndex].id)); if (columnIndex < 4) cell.style.left = `${offsets[columnIndex]}px`; cell.title = columnIndex === 3 && row?.diagnostics.length ? `${value || 'Unnamed frame'} · ${row.diagnostics.map((item) => diagnosticText(item.message, document.documentElement.lang)).join(' · ')}` : value; cell.setAttribute('role', 'cell');
       if (columnIndex === 7 && row) appendContent(cell, row);
       else cell.textContent = columnIndex === 3 && row?.diagnostics.length ? `⚠ ${value || '—'}` : value;
+      if (columnIndex === 3 && row?.e2e) { const mark = document.createElement('span'); mark.className = 'e2e-mark'; mark.textContent = 'E2E'; mark.title = e2eIssueLines(row.e2e).join('\n'); mark.setAttribute('aria-label', `E2E: ${mark.title}`); cell.appendChild(mark); }
+      if (found && row) markFound(cell, columns[columnIndex].id, row);
       rowEl.appendChild(cell);
     });
+    if (found && !rowEl.querySelector('.find-hit')) rowEl.firstElementChild?.classList.add('find-hit');
     if (row) {
       rowEl.addEventListener('mousedown', (event) => beginRowDrag(index, event));
       rowEl.addEventListener('click', (event) => { if (ignoreRowClick) { event.preventDefault(); return; } selectRow(index, row, event); rowEl.focus({ preventScroll: true }); });
-      rowEl.addEventListener('dblclick', () => openOrRegister(row));
+      rowEl.addEventListener('dblclick', () => { if (!row.busEvent) openOrRegister(row); });
       rowEl.addEventListener('contextmenu', (event) => { event.preventDefault(); if (!selectionContains(selectionRanges, index)) { selectionRanges = [{ start: index, end: index }]; selectionAnchor = index; focusedIndex = index; refreshSelectionStyles(); } showContextMenu(row, event.clientX, event.clientY); });
     }
     if (row) rowEl.dataset.loaded = 'true';
     windowEl.appendChild(rowEl);
   }
   fitVisibleColumns();
-  requestRange(range.start, range.end);
+  if (pendingFindRow === undefined) requestRange(range.start, range.end);
 }
 
 /** No column cuts off what is on screen: widen any column whose header or loaded cells overflow. */
@@ -428,32 +462,32 @@ function scheduleDraw(): void { if (drawFrame !== undefined) return; drawFrame =
 
 function requestRange(start: number, end: number, force = false): void {
   if (!filterValid) return;
-  const offset = Math.max(0, Math.floor(start / PAGE_SIZE) * PAGE_SIZE); const key = `${offset}:${JSON.stringify(filter)}`;
+  const offset = Math.max(0, Math.floor(start / PAGE_SIZE) * PAGE_SIZE); const key = `${offset}:${JSON.stringify(filter)}:${JSON.stringify(findFilter ?? null)}`;
   if (!force && key === lastRequested) return;
   lastRequested = key;
   latestPageRequestId = ++requestId;
-  vscode.postMessage({ type: 'pageRequest', requestId: latestPageRequestId, offset, limit: Math.max(PAGE_SIZE * 2, end - start), filter });
+  vscode.postMessage({ type: 'pageRequest', requestId: latestPageRequestId, offset, limit: Math.max(PAGE_SIZE * 2, end - start), filter, ...(findFilter ? { find: findFilter } : {}) });
 }
 
 let filterTimer: number | undefined;
-type ActiveFilter = { readonly label: string; readonly clearIds: readonly string[] };
-function clearAllFilters(): void {
-  for (const id of ['search', 'direction', 'decoded', 'channel', 'time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = '';
-  updateFilter();
-}
+type ActiveFilter = { readonly label: string; clear(): void };
+function clearAllFilters(): void { conditionInput.value = ''; rawForm.read(); updateFilter(); }
 /** The filter is still being applied to the rest of the log; the count shown so far grows. */
 let searching = false;
 function updateResultStatus(): void {
   const source = unfilteredFrameCount ?? sourceFrameCount;
   if (!filterValid) { resultStatusEl.textContent = `— ${t('frames', 'フレーム')}`; return; }
+  const frames = total - eventRows;
+  // Listing bus events only, the count is of those.
+  if (filter.busEvents) { resultStatusEl.textContent = `${pagePending ? '…' : total.toLocaleString()} / ${busEventTotal.toLocaleString()} ${t('bus events', '件のバスイベント')}`; return; }
   resultStatusEl.textContent = activeFilterCount
-    ? `${pagePending ? '…' : `${total.toLocaleString()}${searching ? '…' : ''}`} / ${source.toLocaleString()} ${t('frames', 'フレーム')}`
-    : `${(pagePending ? source : total).toLocaleString()} ${t('frames', 'フレーム')}`;
+    ? `${pagePending ? '…' : `${frames.toLocaleString()}${searching ? '…' : ''}`} / ${source.toLocaleString()} ${t('frames', 'フレーム')}`
+    : `${(pagePending ? source : frames).toLocaleString()} ${t('frames', 'フレーム')}`;
 }
 function updateEmptyState(): void {
   const empty = document.getElementById('raw-empty')!; const clear = document.getElementById('raw-empty-clear') as HTMLButtonElement;
   const show = !pagePending && !parsing && !searching && filterValid && total === 0; empty.hidden = !show; if (!show) return;
-  document.getElementById('raw-empty-text')!.textContent = activeFilterCount ? t('No frames match the active filters.', '有効なフィルターに一致するフレームがありません。') : t('No CAN frames were found in this file.', 'このファイルにCANフレームがありません。');
+  document.getElementById('raw-empty-text')!.textContent = filter.busEvents ? t('No bus events match the active filters.', '有効なフィルターに一致するバスイベントがありません。') : activeFilterCount ? t('No frames match the active filters.', '有効なフィルターに一致するフレームがありません。') : t('No CAN frames were found in this file.', 'このファイルにCANフレームがありません。');
   clear.hidden = activeFilterCount === 0;
 }
 function renderActiveFilters(filters: readonly ActiveFilter[]): void {
@@ -464,7 +498,7 @@ function renderActiveFilters(filters: readonly ActiveFilter[]): void {
   for (const filter of filters) {
     const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'filter-chip'; chip.title = `${filter.label} · ${t('Click to remove', 'クリックして解除')}`;
     const label = document.createElement('span'); label.textContent = filter.label; const close = document.createElement('b'); close.textContent = '×'; close.setAttribute('aria-hidden', 'true'); chip.append(label, close);
-    chip.addEventListener('click', () => { for (const id of filter.clearIds) (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value = ''; updateFilter(); }); host.appendChild(chip);
+    chip.addEventListener('click', () => filter.clear()); host.appendChild(chip);
   }
   if (filters.length > 1) {
     const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'clear-filters'; clear.textContent = t('Clear all', 'すべて解除');
@@ -474,52 +508,42 @@ function renderActiveFilters(filters: readonly ActiveFilter[]): void {
 function updateFilter(): void {
   window.clearTimeout(filterTimer);
   filterTimer = window.setTimeout(() => {
-    const searchInput = document.getElementById('search') as HTMLInputElement; const search = searchInput.value.trim();
-    const direction = (document.getElementById('direction') as HTMLSelectElement).value as 'Rx' | 'Tx' | '';
-    const decodedText = (document.getElementById('decoded') as HTMLSelectElement).value;
-    const channelText = (document.getElementById('channel') as HTMLSelectElement).value;
-    const startText = (document.getElementById('time-start') as HTMLInputElement).value;
-    const endText = (document.getElementById('time-end') as HTMLInputElement).value;
-    const channel = channelText ? Number(channelText) : undefined;
-    // Typed in the shown base (seconds from the start, or Unix seconds); the filter takes the log's own timestamps.
-    const typedStart = startText ? Number(startText) : undefined;
-    const typedEnd = endText ? Number(endText) : undefined;
-    const timeStart = typedStart === undefined ? undefined : timestampFromShownSeconds(typedStart);
-    const timeEnd = typedEnd === undefined ? undefined : timestampFromShownSeconds(typedEnd);
-    let invalidRegex = false; if (search && regexEnabled) try { void new RegExp(search, 'i'); } catch { invalidRegex = true; }
-    const invalidRange = timeStart !== undefined && timeEnd !== undefined && timeStart > timeEnd;
-    filterValid = !invalidRegex && !invalidRange; searchInput.setAttribute('aria-invalid', String(invalidRegex)); document.getElementById('search-box')!.classList.toggle('invalid', invalidRegex);
-    document.getElementById('search-box')!.classList.toggle('filtered', Boolean(search));
-    for (const [id, active] of [['direction', Boolean(direction)], ['decoded', Boolean(decodedText)], ['channel', Number.isFinite(channel)], ['time-start', Number.isFinite(timeStart)], ['time-end', Number.isFinite(timeEnd)]] as const) document.getElementById(id)!.classList.toggle('filtered', active);
-    (document.getElementById('time-start') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange)); (document.getElementById('time-end') as HTMLInputElement).setAttribute('aria-invalid', String(invalidRange));
-    const error = document.getElementById('filter-error')!; error.hidden = filterValid; error.textContent = invalidRegex ? t('Invalid Regular Expression', '正規表現が不正です') : invalidRange ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : '';
+    const searchInput = document.getElementById('search') as HTMLInputElement; const text = searchInput.value.trim();
+    // The box's text is all the filter: made from it alone each time, so nothing of an earlier text is left (the form only shows it).
+    const box = rawBoxFilter(text, boxTimestamp);
+    const { condition, keyword = '', direction, channel, timeStart, timeEnd } = box; const regex = Boolean(box.regex); const decodedText = box.decoded ?? '';
+    // `time > 10` and `time < 10` leave out the row at exactly 10 s; the form's fields (>=, <=) keep it.
+    const startExclusive = Boolean(box.timeStartExclusive); const endExclusive = Boolean(box.timeEndExclusive);
+    const bounds = startExclusive || endExclusive ? rawTimeRange(rawBoxParts(text).parts.map((part) => part.field), boxTimestamp) : {};
+    // A condition waits for the log's Signal names before it is checked and sent.
+    conditionInput.refresh();
+    if (condition && !conditionNames) return;
+    const problem = text ? conditionInput.problem?.text : undefined;
+    const invalidRange = rawRangeInvalid(box);
+    filterValid = !problem && !invalidRange; searchInput.setAttribute('aria-invalid', String(Boolean(problem))); document.getElementById('search-box')!.classList.toggle('invalid', Boolean(problem || invalidRange));
+    document.getElementById('search-box')!.classList.toggle('filtered', Boolean(text));
+    filterControls.setRangeInvalid(invalidRange);
+    const error = document.getElementById('filter-error')!; error.hidden = filterValid; error.textContent = problem ? problem : invalidRange ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : '';
     const activeFilters: ActiveFilter[] = [];
-    if (search && !invalidRegex) activeFilters.push({ label: regexEnabled ? `/${search}/` : `${t('Keyword', 'キーワード')}: ${search}`, clearIds: ['search'] });
-    if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clearIds: ['direction'] });
-    if (decodedText) activeFilters.push({ label: decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clearIds: ['decoded'] });
-    if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clearIds: ['channel'] });
-    if (Number.isFinite(timeStart)) activeFilters.push({ label: `${t('From', '開始')} ${timeLabel(timeStart!)}`, clearIds: ['time-start'] });
-    if (Number.isFinite(timeEnd)) activeFilters.push({ label: `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clearIds: ['time-end'] });
+    // A filter is removed by taking its parts out of the text.
+    const clearing = (...fields: RawFormPart['field'][]) => () => rawForm.removeParts((part, only) => fields.includes(rawFormPart(part, only)?.field as RawFormPart['field']));
+    if (condition && !problem) activeFilters.push({ label: ConditionInput.label(condition), clear: () => rawForm.clearConditions() });
+    if (keyword && !problem) activeFilters.push({ label: regex ? `/${keyword}/` : `${t('Keyword', 'キーワード')}: ${keyword}`, clear: clearing('keyword') });
+    if (direction) activeFilters.push({ label: direction === 'Rx' ? t('Rx only', 'Rxのみ') : t('Tx only', 'Txのみ'), clear: clearing('dir') });
+    if (decodedText) activeFilters.push({ label: decodedText === 'e2e' ? t('E2E errors', 'E2Eエラー') : decodedText === 'bus' ? t('Bus events', 'バスイベント') : decodedText === 'true' ? t('With decoded results', 'デコード結果あり') : t('Without decoded results', 'デコード結果なし'), clear: clearing('decoded') });
+    if (Number.isFinite(channel)) activeFilters.push({ label: `CH ${channel}`, clear: clearing('ch') });
+    if (Number.isFinite(timeStart)) activeFilters.push({ label: startExclusive ? rawTimeBoundText(bounds.from!) : `${t('From', '開始')} ${timeLabel(timeStart!)}`, clear: clearing('from') });
+    if (Number.isFinite(timeEnd)) activeFilters.push({ label: endExclusive ? rawTimeBoundText(bounds.to!) : `${t('To', '終了')} ${timeLabel(timeEnd!)}`, clear: clearing('to') });
     renderActiveFilters(activeFilters);
-    if (!filterValid) { latestPageRequestId = ++requestId; selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; pagePending = false; rows.clear(); total = 0; lastRequested = ''; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); draw(); return; }
-    filter = {
-      ...(search ? { search, searchRegex: regexEnabled, searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
-      ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd } : {}),
-      ...(decodedText ? { decoded: decodedText === 'true' } : {}),
-    };
+    if (!filterValid) { latestPageRequestId = ++requestId; selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; pagePending = false; rows.clear(); total = 0; lastRequested = ''; findRow = undefined; pendingFindRow = undefined; findPending = undefined; latestFindRequest = ++requestId; vscode.postMessage({ type: 'findClose', view: 'raw' }); if (findFilter) findBar.setCount({ total: 0, complete: true }); updateSelectionStatus(); updateResultStatus(); updateEmptyState(); draw(); return; }
+    filter = rawFrameFilter(box, contentMode);
     selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); total = 0; pagePending = true; lastRequested = ''; grid.scrollTop = 0; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); draw();
+    // The search looks in the rows the new filter shows, from the top.
+    if (findFilter) { findRow = undefined; pendingFindRow = undefined; requestFind('first', 0); }
   }, 180);
 }
 
-function updateChannelOptions(channels: readonly number[]): void {
-  const select = document.getElementById('channel') as HTMLSelectElement;
-  const current = Array.from(select.options).slice(1).map((option) => Number(option.value));
-  if (current.length === channels.length && current.every((channel, index) => channel === channels[index])) return;
-  const selected = select.value;
-  select.replaceChildren(new Option(t('All channels', 'すべてのCH'), ''));
-  for (const channel of channels) select.add(new Option(`CH ${channel}`, String(channel)));
-  if (Array.from(select.options).some((option) => option.value === selected)) select.value = selected;
-}
+function updateChannelOptions(channels: readonly number[]): void { filterControls.setChannels(channels); findControls.setChannels(channels); }
 
 function measure(text: string): number { return measureTableText(text); }
 
@@ -546,7 +570,34 @@ function diagnosticSpan(group: DiagnosticGroup): string {
 function diagnosticTotal(): number { return sourceDiagnosticGroups.length + analysisDiagnosticGroups.length; }
 function showDiagnosticStatus(): void {
   if (parsing) return;
-  statusEl.textContent = `${parseCancelled ? `${t('Cancelled', '中止')} · ` : ''}${diagnosticTotal().toLocaleString()} ${t('diagnostics', '件の診断')}`;
+  statusEl.textContent = `${parseCancelled ? `${t('Cancelled', '中止')} · ` : ''}${busEventTotal ? `${busEventTotal.toLocaleString()} ${t(busEventTotal === 1 ? 'bus event' : 'bus events', '件のバスイベント')} · ` : ''}${diagnosticTotal().toLocaleString()} ${t('diagnostics', '件の診断')}`;
+}
+
+/** A time difference to a neighbouring frame, in ms with its sign. */
+function deltaText(ms: number): string { const digits = Math.abs(ms) >= 100 ? 0 : Math.abs(ms) >= 10 ? 1 : 2; const text = Math.abs(ms).toFixed(digits); return `${Number(text) === 0 ? '' : ms < 0 ? '−' : '+'}${text} ms`; }
+function showBusEvents(): void {
+  const panel = document.getElementById('bus-events') as HTMLDetailsElement; panel.hidden = busEventTotal === 0;
+  panel.querySelector('summary')!.textContent = `${t('Bus events', 'バスイベント')} (${busEventTotal.toLocaleString()})`;
+  const body = document.getElementById('bus-event-list')!; body.replaceChildren();
+  for (const item of busEventRows) {
+    const tr = document.createElement('tr'); tr.tabIndex = 0; tr.dataset.busEventIndex = String(item.index);
+    const neighbour = (value: BusEventRowDto['before']) => value ? `${value.canId} (${deltaText(value.deltaMs)})` : '—';
+    const cells: [string, string?, string?][] = [
+      [timeCellText(item.time), 'table-number'], [String(item.channel), 'table-number'], [item.label, busEventTone(item.kind)], [item.canId], [item.detail],
+      [item.tec === undefined ? '' : String(item.tec), 'table-number'], [item.rec === undefined ? '' : String(item.rec), 'table-number'],
+      [neighbour(item.before), '', item.before?.name], [neighbour(item.after), '', item.after?.name],
+    ];
+    for (const [text, className, title] of cells) { const td = document.createElement('td'); td.textContent = text; if (className) td.className = className; td.title = title ? `${text} · ${title}` : text; tr.appendChild(td); }
+    const go = () => showBusEventRow(item.index, false);
+    tr.addEventListener('click', go); tr.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); go(); } });
+    body.appendChild(tr);
+  }
+}
+/** Shows a bus event's RAW log row; when the filter hides it, the filters are cleared and it is looked for again. */
+function showBusEventRow(index: number, retried: boolean): void {
+  activateView('raw-view');
+  busEventRowRequest = { id: ++requestId, index, retried };
+  vscode.postMessage({ type: 'busEventRowRequest', requestId: busEventRowRequest.id, index, filter });
 }
 function showDiagnostics(): void {
   document.querySelector('#diagnostics summary')!.textContent = `${t('Diagnostics', '診断')} (${diagnosticTotal().toLocaleString()})`;
@@ -573,7 +624,7 @@ function showContextMenu(row: RawRowDto, x: number, y: number): void {
   showActionMenu([
     { label: count === 1 ? t('Copy Row', '行をコピー') : t(`Copy ${count} Rows`, `${count}行をコピー`), icon: 'copy', run: copySelectedRows },
     { label: count === 1 ? t('Open Row in Text Editor', '行をテキストエディタで開く') : t(`Open ${count} Rows in Text Editor`, `${count}行をテキストエディタで開く`), icon: 'go-to-file', run: openSelectedRows },
-    row.definitionId ? { label: t('Open Frame Definition', 'フレーム定義を開く'), icon: 'layers', run: () => openOrRegister(row) } : { label: t('Register CAN Frame', 'CANフレームを登録'), icon: 'add', run: () => openOrRegister(row) },
+    ...(row.busEvent ? [] : [row.definitionId ? { label: t('Open Frame Definition', 'フレーム定義を開く'), icon: 'layers', run: () => openOrRegister(row) } : { label: t('Register CAN Frame', 'CANフレームを登録'), icon: 'add', run: () => openOrRegister(row) }]),
   ], t('RAW Log row actions', 'RAWログの行の操作'), x, y, rowElement, { scroller: grid });
 }
 
@@ -594,12 +645,13 @@ function initializeSignalViews(initial: LogViewState | undefined): void {
   if (tableView || visualizeView) return;
   logViewState = initial ?? {};
   const { rawWidths: _rawWidths, tableWidths: _tableWidths, ...withoutWidths } = logViewState; logViewState = withoutWidths;
-  tableView = new SignalTableView(document.getElementById('table-view')!, logViewState, postViewMessage, saveLogViewState);
+  tableView = new SignalTableView(document.getElementById('table-view')!, document.getElementById('table-find-host')!, logViewState, postViewMessage, saveLogViewState);
   visualizeView = new VisualizeView(document.getElementById('visualize-view')!, logViewState, postViewMessage, saveLogViewState);
   activateView(logViewState.activeTab ?? 'raw-view');
 }
 
 function activateView(id: string): void {
+  findBar.setViewVisible(id === 'raw-view');
   document.querySelectorAll<HTMLElement>('.view').forEach((view) => { view.hidden = view.id !== id; });
   document.querySelectorAll<HTMLElement>('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === id));
   if (id === 'table-view') { visualizeView?.hide(); tableView?.show(); }
@@ -611,10 +663,10 @@ function activateView(id: string): void {
 window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   const message = event.data;
   tableView?.handle(message); visualizeView?.handle(message);
-  if (message.type === 'init') { const scope = document.getElementById('view-settings-scope') as HTMLSelectElement; scope.parentElement!.hidden = false; shownScope = message.viewSettingsScope ?? 'file'; scope.value = shownScope; syncChoiceSelect(scope); document.getElementById('source-breadcrumb')!.textContent = [message.place, message.fileName, message.clip?.name].filter(Boolean).join(' › '); setTimeReference(message.timeReference); setTimeDisplayMode(isShownTimeMode(message.viewState?.timeDisplay) ? message.viewState.timeDisplay : undefined); syncTimeFilterTitles(); initializeSignalViews(message.viewState); updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = message.parsing; pagePending = true; cancelButton.hidden = !parsing; openedClip = message.clip ? { fileName: message.fileName, ...message.clip } : undefined; renderClipScope(); parseCancelled = false; if (parsing) statusEl.textContent = `${message.fileName} · ${t('parsing', '解析中')}`; else showDiagnosticStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); if (!message.parsing) requestAutomaticWidths(message.frames); }
+  if (message.type === 'init') { const scope = document.getElementById('view-settings-scope') as HTMLSelectElement; scope.parentElement!.hidden = false; shownScope = message.viewSettingsScope ?? 'file'; scope.value = shownScope; syncChoiceSelect(scope); document.getElementById('source-breadcrumb')!.textContent = [message.place, message.fileName, message.clip?.name].filter(Boolean).join(' › '); setTimeSpanEnd(message.timeEnd); setTimeReference(message.timeReference); setTimeDisplayMode(isShownTimeMode(message.viewState?.timeDisplay) ? message.viewState.timeDisplay : undefined); syncTimeFilterTitles(); initializeSignalViews(message.viewState); updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = message.parsing; pagePending = true; cancelButton.hidden = !parsing; openedClip = message.clip ? { fileName: message.fileName, ...message.clip } : undefined; renderClipScope(); parseCancelled = false; if (parsing) statusEl.textContent = `${message.fileName} · ${t('parsing', '解析中')}`; else showDiagnosticStatus(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); if (!message.parsing) requestAutomaticWidths(message.frames); vscode.postMessage({ type: 'conditionNamesRequest' }); }
   else if (message.type === 'page') {
     if (message.requestId !== latestPageRequestId) return;
-    total = message.total; pagePending = false; searching = message.complete === false; if (!activeFilterCount) unfilteredFrameCount = message.total;
+    total = message.total; eventRows = message.events ?? 0; pagePending = false; searching = message.complete === false; if (!activeFilterCount) unfilteredFrameCount = message.total - (message.events ?? 0);
     for (let i = 0; i < message.rows.length; i++) {
       const row = message.rows[i]; rows.set(message.offset + i, row);
     }
@@ -622,17 +674,37 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
       const center = topRowIndex();
       for (const index of rows.keys()) if (Math.abs(index - center) > PAGE_SIZE * 3) rows.delete(index);
     }
+    if (pendingFindRow !== undefined && pendingFindRow < total && !(searching && eventRows)) {
+      const row = pendingFindRow; pendingFindRow = undefined; goToFindRow(row);
+    }
     draw();
     showDiagnostics();
     updateResultStatus(); updateEmptyState();
   }
   // A filter over a large log is read in the background: ask for the shown rows again as matches come in.
-  else if (message.type === 'searchProgress') requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true);
-  else if (message.type === 'progress') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = true; cancelButton.hidden = false; const percent = message.totalBytes ? Math.floor(message.bytesRead / message.totalBytes * 100) : 0; statusEl.textContent = `${t('Parsing', '解析中')} ${percent}%`; updateResultStatus(); updateEmptyState(); requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
-  else if (message.type === 'parseComplete') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = false; pagePending = true; cancelButton.hidden = true; parseCancelled = message.cancelled; showDiagnosticStatus(); showDiagnostics(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); requestAutomaticWidths(message.frames); }
+  else if (message.type === 'conditionNames') { conditionNames = message.names; conditionInput.refresh(); rawForm.refresh(); if (conditionInput.value.trim()) updateFilter(); findInput.refresh(); findForm.refresh(); if (findBar.isOpen && findBar.text) applyFind(true); }
+  else if (message.type === 'findResult') { if (message.view === 'raw') takeFindResult(message); }
+  else if (message.type === 'findProgress') refreshFind();
+  else if (message.type === 'searchProgress') {
+    const top = pendingFindRow ?? topRowIndex(); requestRange(top, top + PAGE_SIZE, true);
+  }
+  // The E2E check found more failed frames: rows away from the shown ones are dropped, the shown ones asked again.
+  else if (message.type === 'e2eChanged') { const center = topRowIndex(); for (const index of rows.keys()) if (Math.abs(index - center) > PAGE_SIZE) rows.delete(index); requestRange(center, center + PAGE_SIZE, true); refreshFind(); }
+  else if (message.type === 'progress') { updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = true; cancelButton.hidden = false; const percent = message.totalBytes ? Math.floor(message.bytesRead / message.totalBytes * 100) : 0; statusEl.textContent = `${t('Parsing', '解析中')} ${percent}%`; updateResultStatus(); updateEmptyState(); requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); refreshFind(); }
+  else if (message.type === 'parseComplete') {
+    // The whole log is read: a time of day in the box may now fall on its next day (a log past midnight).
+    if (setTimeSpanEnd(message.timeEnd)) { if ((document.getElementById('search') as HTMLInputElement).value.trim()) { rawForm.read(); updateFilter(); } if (findBar.text) { findForm.read(); applyFind(); } }
+    refreshFind();
+    updateChannelOptions(message.channels); sourceFrameCount = message.frames; parsing = false; pagePending = true; cancelButton.hidden = true; parseCancelled = message.cancelled; showDiagnosticStatus(); showDiagnostics(); updateResultStatus(); updateEmptyState(); requestRange(0, PAGE_SIZE, true); requestAutomaticWidths(message.frames); vscode.postMessage({ type: 'conditionNamesRequest' }); }
   else if (message.type === 'analysisDiagnostics') {
     analysisDiagnosticGroups = message.groups;
     showDiagnostics(); showDiagnosticStatus();
+  }
+  else if (message.type === 'busEvents') { busEventRows = message.rows; busEventTotal = message.total; showBusEvents(); showDiagnosticStatus(); updateResultStatus(); if (!parsing || filter.busEvents) requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
+  else if (message.type === 'busEventRow') {
+    const pending = busEventRowRequest; if (!pending || pending.id !== message.requestId) return; busEventRowRequest = undefined;
+    if (message.row === undefined) { if (!pending.retried) { conditionInput.value = ''; rawForm.read(); document.querySelectorAll<HTMLSelectElement>('#raw-view select').forEach((select) => syncChoiceSelect(select)); updateFilter(); window.setTimeout(() => showBusEventRow(pending.index, true), 250); } return; }
+    moveRowFocus(message.row, false); refreshSelectionStyles();
   }
   else if (message.type === 'sourceDiagnostics') {
     sourceDiagnosticGroups = message.groups;
@@ -652,19 +724,64 @@ window.addEventListener('message', (event: MessageEvent<ToWebviewMessage>) => {
   }
   else if (message.type === 'rowsCopied') showCopyFeedback(message.count);
   else if (message.type === 'timeReference') setTimeReference(message.reference);
-  else if (message.type === 'definitionsChanged') { selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); pagePending = true; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); showDiagnostics(); lastRequested = ''; requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); }
+  else if (message.type === 'definitionsChanged') { resetFind(); selectionRanges = []; selectionAnchor = undefined; focusedIndex = undefined; rows.clear(); pagePending = true; updateSelectionStatus(); updateResultStatus(); updateEmptyState(); showDiagnostics(); lastRequested = ''; requestRange(topRowIndex(), topRowIndex() + PAGE_SIZE, true); vscode.postMessage({ type: 'conditionNamesRequest' }); }
 });
 
 grid.addEventListener('scroll', scheduleDraw);
 window.addEventListener('resize', () => { applyWidths(); scheduleDraw(); });
 document.getElementById('search')!.addEventListener('input', updateFilter);
-const regexButton = document.getElementById('search-regex')!; regexButton.classList.toggle('active', regexEnabled); regexButton.setAttribute('aria-pressed', String(regexEnabled)); regexButton.addEventListener('click', () => { regexEnabled = !regexEnabled; regexButton.classList.toggle('active', regexEnabled); regexButton.setAttribute('aria-pressed', String(regexEnabled)); persist(); updateFilter(); });
-document.getElementById('direction')!.addEventListener('change', updateFilter);
-document.getElementById('decoded')!.addEventListener('change', updateFilter);
-document.getElementById('channel')!.addEventListener('change', updateFilter);
-for (const id of ['time-start', 'time-end']) attachNumberStepper(document.getElementById(id) as HTMLInputElement);
-document.getElementById('time-start')!.addEventListener('input', updateFilter);
-document.getElementById('time-end')!.addEventListener('input', updateFilter);
+/** The form's own rows under the filter box, and under the find bar's box (the same rows, each writing its own box). */
+const filterControls = createRawFormControls('');
+const findControls = createRawFormControls('find-');
+/** Each part of the box checked on its own (a keyword is no condition); with `or`, the whole box as one condition. */
+function rawProblem(text: string): ReturnType<typeof conditionProblem> {
+  if (!conditionNames) return undefined;
+  const { parts, or, complete } = rawBoxParts(text);
+  if (!complete) {
+    const message = 'Expected a condition or keyword'; const japanese = '条件またはキーワードが必要です';
+    return { message, japanese, start: Math.max(0, text.trimEnd().length - 1), end: text.trimEnd().length, text: t(message, japanese) };
+  }
+  if (or) return conditionProblem(text, conditionNames);
+  // The frame filter and the keyword are no conditions: written twice, they cannot be kept as written.
+  const repeated = rawRepeatedPart(parts.map((part) => part.field));
+  if (repeated !== undefined) {
+    const part = parts[repeated]; const keyword = rawFormPart(part.text, false)?.field === 'keyword';
+    const [message, japanese] = keyword ? ['Write one keyword (a regular expression for several).', 'キーワードは1つだけ書いてください（複数なら正規表現で）'] : ['Write the frame filter once.', 'フレームの絞り込みは1つだけ書いてください'];
+    return { message, japanese, start: part.start, end: part.end, text: t(message, japanese) };
+  }
+  for (const part of parts) {
+    if (part.field) {
+      const keyword = part.field;
+      if (keyword.field === 'from' || keyword.field === 'to') {
+        const read = timestampOfTimeLiteral(keyword.bound.value, timeReference());
+        if ('error' in read) return { ...read.error, start: part.start, end: part.end, text: t(read.error.message, read.error.japanese) };
+      }
+      if (keyword.field === 'ch' && Number(keyword.value) > 0xffffffff) {
+        const message = 'Channel number is out of range'; const japanese = 'チャネル番号が範囲外です';
+        return { message, japanese, start: part.start, end: part.end, text: t(message, japanese) };
+      }
+      if (keyword.field === 'keyword' && keyword.regex) try { void new RegExp(keyword.value, 'i'); } catch { return { message: 'Invalid Regular Expression', japanese: '正規表現が不正です', start: part.start, end: part.end, text: t('Invalid Regular Expression', '正規表現が不正です') }; }
+      continue;
+    }
+    const problem = conditionProblem(part.text, conditionNames);
+    if (problem) return { ...problem, start: problem.start + part.start, end: problem.end + part.start };
+  }
+  return undefined;
+}
+const RAW_FIELDS = [
+  { label: 'dir', detail: t('direction · Tx, Rx', '方向 · Tx, Rx'), insert: 'dir' }, { label: 'ch', detail: t('channel', 'チャネル'), insert: 'ch' },
+  { label: 'time', detail: t('time · seconds from the start, Unix seconds or 10:00:00', '時刻 · 開始からの秒・Unix秒・10:00:00'), insert: 'time' }, { label: 'id', detail: 'CAN ID', insert: 'id' },
+];
+const RAW_INPUT_OPTIONS: ConstructorParameters<typeof ConditionInput>[3] = {
+  problemOf: rawProblem,
+  extras: {
+    fields: RAW_FIELDS,
+    values: (field) => field === 'dir' ? [{ label: 'Tx', detail: t('sent', '送信'), insert: 'Tx' }, { label: 'Rx', detail: t('received', '受信'), insert: 'Rx' }]
+      : field === 'ch' ? Array.from(filterControls.channel.options).slice(1).map((option) => ({ label: option.value, detail: option.text, insert: option.value })) : [],
+  },
+};
+const conditionInput = new ConditionInput(document.getElementById('search') as HTMLInputElement, () => conditionNames ?? [], () => { /* the search input's own listener updates the filter */ }, RAW_INPUT_OPTIONS);
+const rawForm = new ConditionForm(conditionInput, () => conditionNames ?? [], updateFilter, { owner: filterControls.owner }); rawForm.element.id = 'raw-condition-form'; filterControls.bind(rawForm);
 document.getElementById('raw-empty-clear')!.addEventListener('click', clearAllFilters);
 function updateContentModeButtons(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-content-mode]').forEach((button) => { const active = button.dataset.contentMode === contentMode; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
@@ -675,6 +792,8 @@ function updateContentModeButtons(): void {
 document.querySelectorAll<HTMLButtonElement>('[data-content-mode]').forEach((button) => button.addEventListener('click', () => {
   const next = button.dataset.contentMode as ContentMode; if (next === contentMode) return;
   contentMode = next; updateContentModeButtons(); persist(); scheduleDraw(); requestAutoFit('content', null);
+  // The keyword is looked for in the CONTENT shown.
+  if (findBar.isOpen && findBar.text) applyFind();
   if ((document.getElementById('search') as HTMLInputElement).value.trim()) updateFilter();
 }));
 cancelButton.addEventListener('click', () => { vscode.postMessage({ type: 'cancelParsing' }); cancelButton.disabled = true; statusEl.textContent = t('Cancelling…', '中止しています…'); });
@@ -700,23 +819,165 @@ document.addEventListener('keydown', (event) => {
 });
 document.querySelectorAll<HTMLElement>('.tab').forEach((tab) => tab.addEventListener('click', () => activateView(tab.dataset.view ?? 'raw-view')));
 
-/** Typed filter seconds are explained on the inputs: seconds from the start, or (without a start) the log's seconds. */
-function syncTimeFilterTitles(): void { for (const id of ['time-start', 'time-end']) (document.getElementById(id) as HTMLInputElement).title = typedSecondsLabel(); }
-// The time filter keeps the same moments: its typed numbers (also ones not yet applied) are rewritten in the new base.
-let typedBase = { mode: timeMode(), reference: timeReference() };
+/** The time fields take any way of writing a time and show the format times are shown in. */
+function syncTimeFilterTitles(): void { filterControls.syncTimeTitles(); findControls.syncTimeTitles(); }
+// The box's times mean what their writing says, so switching the format leaves the box as it is (C190): only the time
+// fields show its times again in the new format. A start learned later moves the timestamps they stand for.
+let filterReference = JSON.stringify(timeReference());
 onTimeDisplayChange(() => {
   syncTimeFilterTitles(); buildHeader(); scheduleDraw(); renderClipScope();
-  const previous = typedBase; typedBase = { mode: timeMode(), reference: timeReference() };
-  let rewritten = false;
-  for (const id of ['time-start', 'time-end']) {
-    const input = document.getElementById(id) as HTMLInputElement; const typed = input.value ? Number(input.value) : Number.NaN;
-    if (!Number.isFinite(typed)) continue;
-    const timestamp = timestampFromDisplay(typed, previous.mode === 'datetime' ? 'relative' : previous.mode, previous.reference);
-    input.value = String(Number(typedSecondsOf(timestamp).toFixed(6))); rewritten = true;
-  }
-  if (rewritten) updateFilter();
+  const boxed = Boolean((document.getElementById('search') as HTMLInputElement).value.trim());
+  if (boxed) rawForm.read();
+  if (findBar.text) findForm.read();
+  const reference = JSON.stringify(timeReference()); if (reference === filterReference) return;
+  filterReference = reference; if (boxed) updateFilter(); if (findBar.isOpen && findBar.text) applyFind();
 });
 
-updateContentModeButtons(); buildHeader(); draw(); bindFindShortcut(); vscode.postMessage({ type: 'ready' });
+// The find bar: searches inside the filter without hiding rows; each match is gone to (selected) and marked.
+const findBar: FindBar = new FindBar(document.getElementById('raw-find-host')!, {
+  placeholder: t('Condition or keyword', '条件・キーワード'),
+  changed: () => scheduleFind(),
+  go: (direction) => goFind(direction),
+  closed: () => closeFind(),
+  regex: { active: () => findControls.regex, disabled: () => findControls.regexDisabled, toggle: () => findControls.toggleRegex() },
+  visible: () => !(document.getElementById('raw-view') as HTMLElement).hidden,
+  form: { element: (): HTMLElement => findForm.element, reposition: () => findForm.reposition(), close: () => findForm.close() },
+});
+const findInput = new ConditionInput(findBar.input, () => conditionNames ?? [], () => { /* the bar's own listener searches again */ }, RAW_INPUT_OPTIONS);
+const findForm = new ConditionForm(findInput, () => conditionNames ?? [], () => scheduleFind(), { owner: findControls.owner }); findForm.element.id = 'raw-find-form'; findControls.bind(findForm);
+function scheduleFind(): void { window.clearTimeout(findTimer); findTimer = window.setTimeout(() => applyFind(), 180); }
+labeledIconButton(document.getElementById('raw-find-open') as HTMLButtonElement, 'search', t('Find', '検索')).addEventListener('click', () => findBar.open());
+
+/** Reads the find bar's text again (`force`: also when it searches as before, e.g. once the definitions changed) and searches. */
+function applyFind(force = false): void {
+  window.clearTimeout(findTimer); findTimer = undefined;
+  if (!findBar.isOpen) return;
+  findBar.refreshRegex(); findInput.refresh();
+  const text = findBar.text;
+  if (!text) { findBar.setProblem(undefined); resetFind(); return; }
+  const box = rawBoxFilter(text, boxTimestamp);
+  // A condition waits for the log's Signal names before it is checked (they come with `conditionNames`).
+  if (box.condition && !conditionNames) return;
+  const problem = findInput.problem?.text ?? (rawRangeInvalid(box) ? t('Start time must not exceed end time', '開始時刻は終了時刻以前にしてください') : undefined);
+  findBar.setProblem(problem);
+  if (problem) { resetFind(); return; }
+  const next = rawFrameFilter(box, contentMode);
+  if (!Object.keys(next).length) { resetFind(); return; }
+  const same = JSON.stringify(next) === JSON.stringify(findFilter);
+  findTargets = rawFindTargets(text, conditionNames ?? []);
+  if (same && !force) { scheduleDraw(); return; }
+  findFilter = next;
+  findRow = undefined; pendingFindRow = undefined; findBar.setCount({ total: 0, complete: false });
+  // Keep cached row text, clearing old marks until the host answers for the new search.
+  const top = topRowIndex(); const kept = Math.floor(top / PAGE_SIZE) * PAGE_SIZE;
+  for (const [index, row] of rows) {
+    if (index < kept || index >= kept + PAGE_SIZE * 2) rows.delete(index);
+    else if (row.found) rows.set(index, { ...row, found: undefined });
+  }
+  scheduleDraw();
+  lastRequested = ''; requestRange(top, top + PAGE_SIZE, true);
+  requestFind('first', focusedIndex ?? topRowIndex());
+}
+
+/** No search: nothing is marked and no answer is waited for (the bar keeps its text). */
+function resetFind(): void {
+  if (findFilter) vscode.postMessage({ type: 'findClose', view: 'raw' });
+  findFilter = undefined; findTargets = undefined; findRow = undefined; pendingFindRow = undefined; findPending = undefined; findQueued = []; latestFindRequest = ++requestId;
+  findBar.setCount(undefined); scheduleDraw();
+}
+
+function closeFind(): void {
+  window.clearTimeout(findTimer); findTimer = undefined; resetFind();
+  // As VS Code's editor: the focus goes back to where the search went.
+  const target = windowEl.querySelector<HTMLElement>(`.row[data-row-index="${focusedIndex}"]`) ?? grid; target.focus({ preventScroll: true });
+}
+
+function requestFind(direction: 'first' | 'next' | 'previous' | 'count', from?: number): void {
+  if (!findFilter) return;
+  if (!filterValid) { findBar.setCount({ total: 0, complete: true }); return; }
+  if (direction === 'first') findQueued = [];
+  if (direction !== 'count') findPending = { direction, from };
+  latestFindRequest = ++requestId;
+  vscode.postMessage({ type: 'findRequest', requestId: latestFindRequest, view: 'raw', text: findBar.text, filter, find: findFilter, from, direction });
+}
+
+/** ↑ / ↓, Enter, F3: the next or previous match from the selected row (wrapping around). */
+function goFind(direction: 'next' | 'previous'): void {
+  const typing = findTimer !== undefined;
+  if (typing) {
+    const before = findFilter; applyFind();
+    if (direction === 'next' && before !== findFilter) return;
+  }
+  // A move still on its way: this one starts where it lands.
+  if (!typing && findPending && findPending.direction !== 'first') { findQueued.push(direction); return; }
+  requestFind(direction, pendingFindRow ?? focusedIndex ?? findRow);
+}
+
+/** More of the log was searched (or read): the count again, and a move that waited for matches is tried again. */
+function refreshFind(): void {
+  if (!findFilter) return;
+  if (findPending) requestFind(findPending.direction, findPending.from); else requestFind('count', pendingFindRow ?? findRow);
+}
+
+function takeFindResult(result: Extract<ToWebviewMessage, { type: 'findResult' }>): void {
+  if (result.requestId !== latestFindRequest || !findFilter) return;
+  let index = result.index;
+  if (result.row !== undefined) {
+    findPending = undefined;
+    if (result.row >= total || (searching && eventRows)) {
+      pendingFindRow = result.row;
+      requestRange(result.row, result.row + PAGE_SIZE, true);
+    } else { pendingFindRow = undefined; goToFindRow(result.row); }
+  }
+  else if (findPending) { index = undefined; if (result.complete) { findPending = undefined; findQueued = []; } }
+  findBar.setCount({ total: result.total, complete: result.complete, index });
+  const queued = result.row !== undefined ? findQueued.shift() : undefined;
+  if (queued) requestFind(queued, result.row);
+}
+
+/** The match gone to is the only row selected, scrolled to the middle when it is off screen. */
+function goToFindRow(row: number): void {
+  findRow = row; selectionRanges = [{ start: row, end: row }]; selectionAnchor = row; focusedIndex = row; updateSelectionStatus();
+  const map = scrollMap(); const height = viewportHeight(); const top = map.contentOffset(grid.scrollTop);
+  const rowTop = row * ROW_HEIGHT;
+  if (rowTop < top || rowTop + ROW_HEIGHT > top + height) grid.scrollTop = Math.max(0, Math.round(map.scrollTopFor(Math.max(0, rowTop - (height - ROW_HEIGHT) / 2))));
+  scheduleDraw();
+}
+
+/** Marks what the search found in one cell of a found row: a frame field's cell whole, a Signal's "Name = value", the keyword where written. */
+function markFound(cell: HTMLElement, column: string, row: RawRowDto): void {
+  const targets = findTargets; if (!targets) return;
+  if (targets.cells.has(column as RawFindCell)) { cell.classList.add('find-hit'); return; }
+  const keyword = targets.keyword;
+  if (column === 'content') {
+    const line = cell.querySelector<HTMLElement>('.content-line'); if (!line) return;
+    if (contentMode === 'raw' || !row.decodedContent) { markTextIn(line, keyword); return; }
+    row.decodedContent.split('  ·  ').forEach((tag, index) => {
+      const chip = line.children[index] as HTMLElement | undefined; if (!chip) return;
+      const name = tag.split('=')[0].trim();
+      const signal = targets.signals.some((item) => item.name === name && (!item.frame || item.frame === row.name));
+      if (signal || (keyword && markedRuns(tag, keyword).some(([, marked]) => marked))) chip.classList.add('find-hit');
+    });
+  } else if (keyword && (column === 'name' || column === 'canId')) {
+    if (!markTextIn(cell, keyword) && column === 'canId' && markedRuns(`0x${row.canId}`, keyword).some(([, marked]) => marked)) cell.classList.add('find-hit');
+  }
+}
+
+/** Wraps the keyword's places in an element's leading text in marks; false when there are none. */
+function markTextIn(element: HTMLElement, keyword: RegExp | undefined): boolean {
+  const node = element.firstChild; if (!keyword || !(node instanceof Text)) return false;
+  const runs = markedRuns(node.data, keyword); if (!runs.some(([, marked]) => marked)) return false;
+  const fragment = document.createDocumentFragment();
+  for (const [text, marked] of runs) { if (marked) { const mark = document.createElement('mark'); mark.className = 'find-hit'; mark.textContent = text; fragment.appendChild(mark); } else fragment.appendChild(document.createTextNode(text)); }
+  node.replaceWith(fragment); return true;
+}
+
+updateContentModeButtons(); buildHeader(); draw(); vscode.postMessage({ type: 'ready' });
+// ⌘F opens the find bar of the view shown (the filter box is still there to click).
+bindFindShortcut(document, () => {
+  if (!(document.getElementById('raw-view') as HTMLElement).hidden) { findBar.open(); return true; }
+  if (!(document.getElementById('table-view') as HTMLElement).hidden && tableView) { tableView.openFind(); return true; }
+  return false;
+});
 
 for (const [id, label] of [['view-settings-scope', t('Where view settings are saved', '表示設定の保存先')]] as const) enhanceChoiceSelect(document.getElementById(id) as HTMLSelectElement, label);

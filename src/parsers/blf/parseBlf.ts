@@ -4,17 +4,23 @@ import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { CanFrame } from '../../core/frame/canFrame';
 import type { TimeReference } from '../../core/time/timeFormat';
 import { ByteGather, ReadBudget } from '../readBudget';
+import { BUS_EVENT_CODE, BUS_EVENT_LABELS, CAN_CORE_ERROR_TYPES, stateFromCounters, type BusEvent } from '../../core/frame/busEvent';
 
 export const LOG_CONTAINER = 10;
 const CAN_MESSAGE = 1;
 const CAN_MESSAGE_2 = 86;
 const CAN_FD_MESSAGE = 100;
 const CAN_FD_MESSAGE_64 = 101;
-/** Error and overload frames are bus events; they are not imported, but each one is reported (as an ASC ErrorFrame row is). */
+/** Error and overload frames, and the driver's error counters, are read as bus events. */
 const CAN_ERROR = 2;
 const CAN_OVERLOAD = 3;
+const CAN_DRIVER_ERROR = 31;
 const CAN_ERROR_EXT = 73;
+const CAN_DRIVER_ERROR_EXT = 74;
 const CAN_FD_ERROR_64 = 104;
+/** CanErrorFrameExt / CanFdErrorFrame64 `flags`: the Vector CAN core error code (in `flagsExt`) and the error position are valid. */
+const CORE_CODE_VALID = 0x2;
+const CORE_POSITION_VALID = 0x4;
 /**
  * Objects that only describe the measurement, not traffic on a bus: CAN_STATISTIC (4), APP_TRIGGER (5), ENV_* (6–9),
  * REALTIMECLOCK (51), APP_TEXT (65), GLOBAL_MARKER (96), and RESTORE_POINT_CONTAINER (115, file structure written after
@@ -276,12 +282,56 @@ export function parseBlfObjects(
           : undefined;
     if (frame === null) report('BLF_MESSAGE_TRUNCATED', 'warning', `BLF CAN object ${header.objectType} is shorter than its public layout and was skipped.`, offset, { objectType: header.objectType });
     else if (frame) append(frame);
-    else if (header.objectType === CAN_ERROR || header.objectType === CAN_ERROR_EXT || header.objectType === CAN_FD_ERROR_64) report('BLF_ERROR_FRAME', 'warning', 'CAN error frame was not imported.', offset, { objectType: header.objectType });
-    else if (header.objectType === CAN_OVERLOAD) report('BLF_OVERLOAD_FRAME', 'warning', 'CAN overload frame was not imported.', offset, { objectType: header.objectType });
+    else if (BUS_EVENT_OBJECTS.has(header.objectType)) {
+      const event = busEvent(buffer, header, startTimestamp);
+      if (event) report(BUS_EVENT_CODE, 'info', BUS_EVENT_LABELS[event.kind], offset, event as unknown as Record<string, string | number | boolean>);
+      else report('BLF_MESSAGE_TRUNCATED', 'warning', `BLF CAN object ${header.objectType} is shorter than its public layout and was skipped.`, offset, { objectType: header.objectType });
+    }
     else if (!DESCRIPTIVE_OBJECTS.has(header.objectType)) report('BLF_OBJECT_UNSUPPORTED', 'warning', `BLF object type ${header.objectType} was not imported.`, offset, { objectType: header.objectType });
     offset += header.objectSize;
   }
   return { rest: buffer.subarray(offset), stopped: false };
+}
+
+const BUS_EVENT_OBJECTS: ReadonlySet<number> = new Set([CAN_ERROR, CAN_OVERLOAD, CAN_DRIVER_ERROR, CAN_ERROR_EXT, CAN_DRIVER_ERROR_EXT, CAN_FD_ERROR_64]);
+
+/** The bus event a BLF object records (layouts as the Vector BLF library documents them); undefined when the object is too short. */
+function busEvent(buffer: Buffer, header: ObjectHeader, startTimestamp: number): BusEvent | undefined {
+  const p = header.offset + header.headerSize; const size = header.offset + header.objectSize - p;
+  const timestamp = startTimestamp + timestampSeconds(header.timestamp, header.flags);
+  const coreFields = (flags: number, codeExt: number, position: number) => ({
+    ...(flags & CORE_CODE_VALID && CAN_CORE_ERROR_TYPES[(codeExt >> 6) & 0x3f] ? { errorType: CAN_CORE_ERROR_TYPES[(codeExt >> 6) & 0x3f] } : {}),
+    ...(flags & CORE_POSITION_VALID ? { position } : {}),
+  });
+  switch (header.objectType) {
+    // CanErrorFrame / CanOverloadFrame: <H channel, H length / reserved, L reserved>.
+    case CAN_ERROR: case CAN_OVERLOAD:
+      return size < 2 ? undefined : { timestamp, channel: buffer.readUInt16LE(p), kind: header.objectType === CAN_ERROR ? 'errorFrame' : 'overloadFrame' };
+    // CanDriverError(Ext): <H channel, B TX errors, B RX errors, L error code, …>: the counters give the state.
+    case CAN_DRIVER_ERROR: case CAN_DRIVER_ERROR_EXT: {
+      if (size < 4) return undefined;
+      const tec = buffer.readUInt8(p + 2); const rec = buffer.readUInt8(p + 3);
+      return { timestamp, channel: buffer.readUInt16LE(p), kind: stateFromCounters(tec, rec), tec, rec };
+    }
+    // CanErrorFrameExt: <H channel, H length, L flags, B ecc, B position, B dlc, x, L frame length ns, L id, H flagsExt, …>.
+    case CAN_ERROR_EXT: {
+      if (size < 22) return undefined;
+      const flags = buffer.readUInt32LE(p + 4); const flagsExt = buffer.readUInt16LE(p + 20); const id = buffer.readUInt32LE(p + 16);
+      return { timestamp, channel: buffer.readUInt16LE(p), kind: 'errorFrame', ...(flags & CORE_CODE_VALID ? { ...decodeCanId(id), direction: flagsExt & 0x20 ? 'Rx' : 'Tx' } : {}), ...coreFields(flags, flagsExt, buffer.readUInt8(p + 9)) };
+    }
+    // CanFdErrorFrame64: <B channel, B dlc, B valid bytes, B ecc, H flags, H errorCodeExt, H extFlags, B, B, L id, …, H errorPosition at 40>.
+    case CAN_FD_ERROR_64: {
+      if (size < 16) return undefined;
+      const flags = buffer.readUInt16LE(p + 4); const codeExt = buffer.readUInt16LE(p + 6); const extFlags = buffer.readUInt16LE(p + 8);
+      const position = size >= 42 ? buffer.readUInt16LE(p + 40) : undefined;
+      return {
+        timestamp, channel: buffer.readUInt8(p), kind: 'errorFrame',
+        ...(flags & CORE_CODE_VALID ? { ...decodeCanId(buffer.readUInt32LE(p + 12)), direction: codeExt & 0x20 ? 'Rx' : 'Tx', phase: extFlags & 0x1f ? 'Data' : 'Arbitration' } : {}),
+        ...coreFields(position === undefined ? flags & ~CORE_POSITION_VALID : flags, codeExt, position ?? 0),
+      };
+    }
+    default: return undefined;
+  }
 }
 
 function classicFrame(buffer: Buffer, header: ObjectHeader, startTimestamp: number): Omit<CanFrame, 'id' | 'sourceId'> | null {

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { busEventOf } from '../src/core/frame/busEvent';
 import assert from 'node:assert/strict';
 import * as zlib from 'zlib';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
@@ -241,7 +242,9 @@ test('sorted data groups are merged by time; SD payloads, DZ blocks and data lis
   for (let i = 0; i + 1 < groups.length; i++) mdf.link(groups[i], 0, groups[i + 1]);
   mdf.link(header, 0, groups[0]);
   const { frames, diagnostics, reference } = await parse(mdf.build());
-  assert.deepEqual(codes(diagnostics), ['MDF_ERROR_FRAME:warning', 'MDF_GROUP_UNSUPPORTED:info']);
+  assert.deepEqual(codes(diagnostics), ['BUS_EVENT:info', 'MDF_GROUP_UNSUPPORTED:info']);
+  // The error frame is read as a bus event, its ErrorType (1) named.
+  assert.deepEqual(busEventOf(diagnostics[0]), { timestamp: 0.25, channel: 1, kind: 'errorFrame', errorType: 'Bit error' });
   assert.match(diagnostics[1].message, /LIN1/);
   assert.deepEqual(frames.map(row), [
     [0.1, 1, 'Rx', 0x100, false, 2, 2, '1 1'],
@@ -400,6 +403,34 @@ test('measured signals of an MF4 log are in its Signal catalog, grouped by chann
   } finally { doc.dispose(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test('Visualize\'s condition search covers measured values after the last CAN frame of an MF4 log', async () => {
+  // CAN frames from 0 to 1 s; a measured Speed from 0 to 5 s, positive from 2 s on.
+  const mdf = new Mdf();
+  const header = hd(mdf, 0n);
+  const canGroup = dg(mdf, 0, sortedCanGroup(mdf), mdf.add('##DT', [], Buffer.concat([0, 0.5, 1].map((seconds, i) => sortedRecord(seconds, 0x100, i)))));
+  const measuredList = chain([
+    (next) => cn(mdf, 't', { type: 2, sync: 1, dataType: 4, bits: 64, next }),
+    (next) => cn(mdf, 'Speed', { dataType: 4, byteOffset: 8, bits: 32, next }),
+  ]);
+  const records = Buffer.alloc(12 * 6);
+  [0, 0, 2, 3, 4, 5].forEach((speed, i) => { records.writeDoubleLE(i, 12 * i); records.writeFloatLE(speed, 12 * i + 8); });
+  const measuredGroup = dg(mdf, 0, cg(mdf, 0, 12, measuredList, 'Ref', 0), mdf.add('##DT', [], records));
+  mdf.link(header, 0, canGroup); mdf.link(canGroup, 0, measuredGroup);
+  const root = mkdtempSync(path.join(tmpdir(), 'sigmixa-mdf-condition-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
+  const file = path.join(root, 'mixed.mf4'); writeFileSync(file, mdf.build());
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    const summary = await doc.whenReady(); assert.equal(summary.framesParsed, 3);
+    const found = async (start: string, end?: string, margin = 0) => (await doc.findConditionIntervals({ start, end, margin }, () => false))?.intervals;
+    assert.deepEqual(await found('[Ref].[Speed] > 0'), [{ start: 2, end: 5 }], 'to the end of the measured values, not cut at the last frame');
+    assert.deepEqual(await found('[Ref].[Speed] > 0', '[Ref].[Speed] >= 4'), [{ start: 2, end: 4 }]);
+    assert.deepEqual(await found('[Ref].[Speed] > 0', undefined, 1), [{ start: 1, end: 5 }], 'margins stop at the end of the log');
+    assert.deepEqual(await found('[Ref].[Speed] > 0 for 10s'), [], 'met only after the log ends');
+  } finally { doc.dispose(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test('structure members and array elements are Signals of their own; a group may take its time from another (MDF 4.2)', async () => {
   const mdf = new Mdf();
   const header = hd(mdf, 0n);
@@ -517,6 +548,77 @@ test('a value-to-text table whose entries name numeric conversions converts thos
   assert.equal(seriesLabel(signals[0], 0), 'Off'); assert.equal(seriesLabel(signals[0], 1), undefined);
 });
 
+/** A sorted group of one float time master and one float value, with its records. */
+function measuredGroup(mdf: Mdf, conversion: Link, samples: readonly [number, number][]): { group: Ref; data: Ref } {
+  const channels = chain([(next) => cn(mdf, 't', { type: 2, sync: 1, dataType: 4, bits: 64, next }), (next) => cn(mdf, 'Value', { dataType: 4, byteOffset: 8, bits: 64, conversion, next })]);
+  const group = cg(mdf, 0, 16, channels, 'G', 0);
+  const records = Buffer.alloc(16 * samples.length); samples.forEach(([time, value], i) => { records.writeDoubleLE(time, 16 * i); records.writeDoubleLE(value, 16 * i + 8); });
+  return { group, data: mdf.add('##DT', [], records) };
+}
+
+test('a value range to text (CC type 8) range [1, 1) holds nothing: raw 1.0 takes the default, as asammdf does', async () => {
+  const mdf = new Mdf();
+  const header = hd(mdf, 0n);
+  const table = cc(mdf, 8, [1, 1, 2, 3]); mdf.link(table, 4, mdf.text('Empty')); mdf.link(table, 5, mdf.text('Two')); mdf.link(table, 6, mdf.text('Other'));
+  const { group, data } = measuredGroup(mdf, table, [[0, 1], [1, 2.5]]);
+  mdf.link(header, 0, dg(mdf, 0, group, data));
+  const { signals } = await parse(mdf.build());
+  assert.equal(seriesLabel(signals[0], 0), 'Other');
+  assert.equal(seriesLabel(signals[0], 1), 'Two');
+});
+
+test('a value-to-text entry with a NaN key never names a NaN sample: it takes the default, as asammdf does', async () => {
+  const mdf = new Mdf();
+  const header = hd(mdf, 0n);
+  const table = cc(mdf, 7, [Number.NaN, 1]); mdf.link(table, 4, mdf.text('Not a number')); mdf.link(table, 5, mdf.text('One')); mdf.link(table, 6, mdf.text('Other'));
+  const { group, data } = measuredGroup(mdf, table, [[0, Number.NaN], [1, 1]]);
+  mdf.link(header, 0, dg(mdf, 0, group, data));
+  const { signals } = await parse(mdf.build());
+  assert.notEqual(seriesLabel(signals[0], 0), 'Not a number');
+  assert.equal(seriesLabel(signals[0], 1), 'One');
+});
+
+test('a record whose time master is invalid (NaN) is left out without moving the times of the records after it', async () => {
+  const mdf = new Mdf();
+  const header = hd(mdf, 0n);
+  const { group, data } = measuredGroup(mdf, 0, [[0, 10], [Number.NaN, 20], [2, 30]]);
+  mdf.link(header, 0, dg(mdf, 0, group, data));
+  const { signals } = await parse(mdf.build());
+  const pairs = Array.from(signals[0].times).map((time, i) => [time, signals[0].values[i]]).filter(([time]) => Number.isFinite(time));
+  assert.deepEqual(pairs, [[0, 10], [2, 30]]);
+});
+
+test('frames of sorted groups come out in time order, also when one group holds more frames than the merge keeps waiting', async () => {
+  const mdf = new Mdf();
+  const header = hd(mdf, 0n);
+  const many = 70_000;
+  const records = Buffer.concat(Array.from({ length: many }, (_, i) => sortedRecord(0.001 + i * 0.001, 0x100, i & 0xff)));
+  const late = dg(mdf, 0, sortedCanGroup(mdf), mdf.add('##DT', [], sortedRecord(0.0005, 0x200, 1)));
+  const first = dg(mdf, 0, sortedCanGroup(mdf), mdf.add('##DT', [], records));
+  mdf.link(first, 0, late); mdf.link(header, 0, first);
+  const { frames } = await parse(mdf.build());
+  assert.equal(frames.length, many + 1);
+  for (let i = 1; i < frames.length; i++) if (frames[i].timestamp < frames[i - 1].timestamp) assert.fail(`frame ${i} at ${frames[i].timestamp} s comes after ${frames[i - 1].timestamp} s`);
+  assert.equal(frames[0].canId, 0x200);
+});
+
+test('record IDs above 2^53 are never taken for one another: read apart, or refused', async () => {
+  const mdf = new Mdf();
+  const header = hd(mdf, 0n);
+  const a = sortedCanGroup(mdf); const b = sortedCanGroup(mdf);
+  // 8-byte record IDs 2^53 and 2^53 + 1, which are one number once they become a JavaScript number.
+  mdf.blockBody(a).writeBigUInt64LE(2n ** 53n, 0); mdf.blockBody(b).writeBigUInt64LE(2n ** 53n + 1n, 0);
+  mdf.link(a, 0, b);
+  const record = (id: bigint, seconds: number, canId: number) => { const r = Buffer.alloc(8 + 19); r.writeBigUInt64LE(id, 0); sortedRecord(seconds, canId, 1).copy(r, 8); return r; };
+  const data = Buffer.concat([record(2n ** 53n, 0.1, 0x111), record(2n ** 53n + 1n, 0.2, 0x222)]);
+  // Different record lengths would hide the mix-up: both groups use the same layout, so only the ID tells them apart.
+  mdf.link(header, 0, dg(mdf, 8, a, mdf.add('##DT', [], data)));
+  // Read apart, or refused as too large: never read with another group's channels.
+  const result = await parse(mdf.build()).catch((error: Error) => error);
+  if (result instanceof Error) assert.match(result.message, /record ID.*too large/);
+  else assert.deepEqual(result.frames.map((frame) => [frame.timestamp, frame.canId]), [[0.1, 0x111], [0.2, 0x222]]);
+});
+
 test('an MF4 file with neither CAN frames nor readable signals is an error', async () => {
   const mdf = new Mdf();
   const header = hd(mdf, 0n);
@@ -589,4 +691,22 @@ test('a CAN frame whose time the logger marked invalid is reported and not impor
   const { frames, diagnostics } = await parse(mdf.build());
   assert.deepEqual(frames.map((frame) => frame.data[0]), [1, 3]);
   assert.deepEqual(codes(diagnostics), ['MDF_TIME_INVALID:warning']);
+});
+
+test('an array that steps backwards out of the record is not read, and the rest of the log still is', async () => {
+  const mdf = new Mdf();
+  const header = hd(mdf, 0n);
+  // Two uint16 elements from byte offset 8 of the record, 2 bytes apart backwards then forwards again: the second backwards one lands before the record.
+  const ca = (() => { const body = Buffer.alloc(24); body.writeUInt16LE(1, 2); body.writeInt32LE(-10, 8); body.writeBigUInt64LE(2n, 16); return mdf.add('##CA', [0], body); })();
+  const channels = chain([
+    (next) => cn(mdf, 't', { type: 2, sync: 1, dataType: 4, bits: 64, next }),
+    (next) => cn(mdf, 'Speed', { byteOffset: 8, bits: 16, next }),
+    (next) => cn(mdf, 'Back', { byteOffset: 8, bits: 16, composition: ca, next }),
+  ]);
+  const group = cg(mdf, 0, 10, channels, 'Body', 0);
+  const record = (seconds: number, value: number) => { const body = Buffer.alloc(10); body.writeDoubleLE(seconds, 0); body.writeUInt16LE(value, 8); return body; };
+  mdf.link(header, 0, dg(mdf, 0, group, mdf.add('##DT', [], Buffer.concat([record(1, 5), record(2, 6)]))));
+  const { signals } = await parse(mdf.build());
+  assert.deepEqual(Array.from(signals.find((item) => item.channel === 'Speed')!.values), [5, 6]);
+  assert.ok(!signals.some((item) => item.channel === 'Back[1]'), 'an element before the record is not read');
 });

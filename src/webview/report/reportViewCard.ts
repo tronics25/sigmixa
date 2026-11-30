@@ -241,9 +241,9 @@ export class ReportViewCard implements ComparisonCard {
       return { ...row, count: Math.round(bins.reduce((sum, value) => sum + value, 0)), times: undefined, bins, eventTimes: undefined };
     });
     const gaps = rows.flatMap((row) => row.gaps.map((gap) => ({ ...gap, row }))).sort((left, right) => left.start - right.start); const gapCount = rows.reduce((sum, row) => sum + row.gapCount, 0);
-    let action: HTMLButtonElement | undefined;
+    let action: HTMLElement | undefined;
     if (gapCount && gaps.length) {
-      let cursor = -1; action = document.createElement('button'); action.type = 'button'; action.className = 'frame-timing-gaps';
+      let cursor = -1; const gapButton = document.createElement('button'); gapButton.type = 'button'; gapButton.className = 'frame-timing-gaps'; action = gapButton;
       action.textContent = t(`${gapCount.toLocaleString()} gap(s)`, `欠落の疑い ${gapCount.toLocaleString()}件`); action.title = t('Select the next gap as the time range', '次の欠落の範囲を選択');
       // As in Visualize: the gap becomes the selected time range; the view moves only when the gap is not in it.
       action.addEventListener('click', () => {
@@ -252,6 +252,20 @@ export class ReportViewCard implements ComparisonCard {
         const full = axis.full ?? { start: span.start - this.anchor, end: span.end - this.anchor }; const target = viewShowing(axis.view ?? full, full, selected);
         if (target) axis.setView(target);
       });
+    }
+    // As in Visualize: the next failed E2E frame becomes the selected time range, half a base cycle to each side.
+    const failures = rows.flatMap((row) => (row.e2e?.issues ?? []).map((issue) => ({ time: issue.time, half: (row.periodMs ?? 10) / 2000 }))).sort((left, right) => left.time - right.time);
+    const e2eCount = rows.reduce((sum, row) => sum + (row.e2e?.count ?? 0), 0);
+    if (e2eCount && failures.length) {
+      let cursor = -1; const button = document.createElement('button'); button.type = 'button'; button.className = 'frame-timing-gaps frame-timing-e2e';
+      button.textContent = t(`${e2eCount.toLocaleString()} E2E error(s)`, `E2Eエラー ${e2eCount.toLocaleString()}件`); button.title = t('Select the next E2E error as the time range', '次のE2Eエラーを時間範囲に選択');
+      button.addEventListener('click', () => {
+        cursor = (cursor + 1) % failures.length; const failure = failures[cursor]; const axis = this.host.time; const selected = { start: failure.time - failure.half - this.anchor, end: failure.time + failure.half - this.anchor };
+        this.host.setSelection(selected);
+        const full = axis.full ?? { start: span.start - this.anchor, end: span.end - this.anchor }; const target = viewShowing(axis.view ?? full, full, selected);
+        if (target) axis.setView(target);
+      });
+      if (action) { const both = document.createElement('span'); both.className = 'frame-timing-actions'; both.append(action, button); action = both; } else action = button;
     }
     let drawn: FrameTimingRowDto[] = [];
     return {

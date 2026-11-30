@@ -1,6 +1,8 @@
 import type { CanFrame } from './canFrame';
 import { formatCanId } from './canId';
 import { finishScan, SCAN_STEP, WidestPicker } from './widestText';
+import type { TimeReference } from '../time/timeFormat';
+import { compareTimes } from '../time/timeLiteral';
 
 export interface FrameFilter {
   readonly search?: string;
@@ -12,13 +14,27 @@ export interface FrameFilter {
   readonly channel?: number;
   readonly timeStart?: number;
   readonly timeEnd?: number;
+  /** `timeStart` / `timeEnd` are strict (`time > timeStart`, `time < timeEnd`): a frame at exactly that time is left out. */
+  readonly timeStartExclusive?: boolean;
+  readonly timeEndExclusive?: boolean;
   readonly decoded?: boolean;
+  /** Only frames that failed their E2E check. */
+  readonly e2eFailures?: boolean;
+  /** The RAW log lists bus events only (see busEventRows); the frame store is never asked with it. */
+  readonly busEvents?: boolean;
+  /** A condition (see conditionExpression.ts); rows are matched through `FrameQueryContext.condition`. */
+  readonly condition?: string;
 }
 
 export interface FrameQueryContext {
   readonly cacheKey: string;
   readonly additionalSearchText?: (frame: CanFrame) => string;
   readonly isDecoded?: (frame: CanFrame) => boolean;
+  readonly isE2EFailure?: (frame: CanFrame) => boolean;
+  /** The rows `FrameFilter.condition` matches; absent (or an invalid condition): none. `candidates`: the only rows it can match, ascending. */
+  readonly condition?: { matches(ordinal: number): boolean; readonly candidates?: ArrayLike<number> };
+  /** The log's clock, by which the time bounds are compared with rows at the log's time resolution (`withinTimeFilter`). */
+  readonly timeReference?: TimeReference;
 }
 
 export interface FramePageQuery {
@@ -96,15 +112,27 @@ function plainMatch(frame: CanFrame, search: string, withPayload: boolean, conte
   return (context?.additionalSearchText?.(frame) ?? '').toLowerCase().includes(search);
 }
 
-function matches(frame: CanFrame, filter: FrameFilter | undefined, context?: FrameQueryContext, searchPattern?: RegExp | null): boolean {
+/**
+ * Whether a time is inside a filter's time range, its strict bounds left out. Compared in ticks of the log's time
+ * resolution (`compareTimes`, `reference`: the log's clock), so a bound at a row's instant is that row's time exactly.
+ */
+export function withinTimeFilter(timestamp: number, filter: FrameFilter, reference?: TimeReference): boolean {
+  if (filter.timeStart === undefined && filter.timeEnd === undefined) return true;
+  if (filter.timeStart !== undefined) { const order = compareTimes(timestamp, filter.timeStart, reference); if (filter.timeStartExclusive ? order <= 0 : order < 0) return false; }
+  if (filter.timeEnd !== undefined) { const order = compareTimes(timestamp, filter.timeEnd, reference); if (filter.timeEndExclusive ? order >= 0 : order > 0) return false; }
+  return true;
+}
+
+function matches(frame: CanFrame, ordinal: number, filter: FrameFilter | undefined, context?: FrameQueryContext, searchPattern?: RegExp | null): boolean {
   if (!filter) return true;
+  if (filter.condition?.trim() && !context?.condition?.matches(ordinal)) return false;
   if (filter.canIds?.length && !filter.canIds.includes(frame.canId)) return false;
   if (filter.canIdRefs?.length && !filter.canIdRefs.some((item) => item.canId === frame.canId && item.extended === frame.extended)) return false;
   if (filter.direction && frame.direction !== filter.direction) return false;
   if (filter.channel !== undefined && frame.channel !== filter.channel) return false;
-  if (filter.timeStart !== undefined && frame.timestamp < filter.timeStart) return false;
-  if (filter.timeEnd !== undefined && frame.timestamp > filter.timeEnd) return false;
+  if (!withinTimeFilter(frame.timestamp, filter, context?.timeReference)) return false;
   if (filter.decoded !== undefined && (context?.isDecoded?.(frame) ?? false) !== filter.decoded) return false;
+  if (filter.e2eFailures && !(context?.isE2EFailure?.(frame) ?? false)) return false;
   const search = filter.search?.trim().toLowerCase();
   if (search) {
     // The payload is searched unless only decoded text is searched and the frame has some.
@@ -275,7 +303,7 @@ export class ChunkedFrameStore implements FrameStore {
       this.count++;
       appendIndex(this.canRefIndexes, canKey(frame.canId, frame.extended), ordinal);
       if (this.routeIndexed) { appendIndex(this.channelIndexes, frame.channel, ordinal); appendIndex(this.directionIndexes, frame.direction, ordinal); }
-      if (this.cachedFilterKey !== undefined && matches(frame, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
+      if (this.cachedFilterKey !== undefined && matches(frame, ordinal, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
     }
     if (frames.length) this.version++;
   }
@@ -333,7 +361,7 @@ export class ChunkedFrameStore implements FrameStore {
           channelIndex.push(ordinal);
           if (flags & FLAG_TX) (txIndex ??= directionIndex('Tx')).push(ordinal); else (rxIndex ??= directionIndex('Rx')).push(ordinal);
         }
-        if (this.cachedFilterKey !== undefined && matches(this.frameAt(ordinal)!, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
+        if (this.cachedFilterKey !== undefined && matches(this.frameAt(ordinal)!, ordinal, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
       }
       from = to;
     }
@@ -383,7 +411,9 @@ export class ChunkedFrameStore implements FrameStore {
   query(query: FramePageQuery, context?: FrameQueryContext, options?: { readonly wait?: boolean }): FramePage {
     const offset = Math.max(0, Math.floor(query.offset));
     const limit = Math.min(2000, Math.max(1, Math.floor(query.limit)));
-    const needsContext = Boolean(query.filter?.search?.trim() || query.filter?.decoded !== undefined);
+    const needsContext = Boolean(query.filter?.search?.trim() || query.filter?.decoded !== undefined || query.filter?.e2eFailures || query.filter?.condition?.trim()
+      // The time bounds are compared on the log's clock (`withinTimeFilter`), so they need its `timeReference` too.
+      || query.filter?.timeStart !== undefined || query.filter?.timeEnd !== undefined);
     const activeContext = needsContext ? context : undefined;
     const filterKey = `${JSON.stringify(query.filter ?? {})}:${activeContext?.cacheKey ?? ''}`;
     if (filterKey === '{}:') {
@@ -399,7 +429,7 @@ export class ChunkedFrameStore implements FrameStore {
       this.cachedContext = activeContext;
       this.cachedSearchPattern = compileSearchPattern(query.filter);
       this.cachedMatches = new OrdinalIndex(); this.appendedMatches = new OrdinalIndex();
-      this.scanLimit = this.count; this.scan = this.candidateOrdinals(query.filter)[Symbol.iterator]();
+      this.scanLimit = this.count; this.scan = this.candidateOrdinals(query.filter, activeContext)[Symbol.iterator]();
     }
     // Read only as far as this page needs, and for a short time: the rest is read by `continueScan`, so a search over a
     // large log never holds up the extension.
@@ -426,8 +456,10 @@ export class ChunkedFrameStore implements FrameStore {
         for (const ordinal of this.appendedMatches.values()) this.cachedMatches.push(ordinal);
         this.appendedMatches = new OrdinalIndex(); this.scan = undefined; return;
       }
+      // A condition decides from the ordinal alone, before the frame is made.
+      if (this.cachedFilter?.condition?.trim() && !this.cachedContext?.condition?.matches(next.value)) { if (++read % 256 === 0 && performance.now() >= deadline) return; continue; }
       const frame = this.frameAt(next.value);
-      if (frame && matches(frame, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) this.cachedMatches.push(next.value);
+      if (frame && matches(frame, next.value, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) this.cachedMatches.push(next.value);
       if (++read % 256 === 0 && performance.now() >= deadline) return;
     }
   }
@@ -445,6 +477,12 @@ export class ChunkedFrameStore implements FrameStore {
   /** The CAN IDs that have frames, in the order their first frame came. */
   canRefs(): readonly { readonly canId: number; readonly extended: boolean }[] {
     return [...this.canRefIndexes.keys()].map((key) => ({ canId: Number(key.slice(2)), extended: key.startsWith('e') }));
+  }
+
+  /** The ordinals of one CAN ID's frames in file order, read live: frames appended later show up in `length` and `at`. */
+  canRefOrdinals(canId: number, extended: boolean): { readonly length: number; at(index: number): number } | undefined {
+    const index = this.canRefIndexes.get(canKey(canId, extended)); if (!index) return undefined;
+    return { get length() { return index.length; }, at: (at: number) => index.at(at)! };
   }
 
   /** Per CAN ID: true when its frames came in time order, else a sorted copy of their times; kept until frames change. */
@@ -526,10 +564,10 @@ export class ChunkedFrameStore implements FrameStore {
     const fixed = new Map<string, CanFrame>();
     const perId = new Map<number, CanFrame>();
     let first: CanFrame | undefined; let last: CanFrame | undefined; let scanned = 0;
-    for (const ordinal of this.candidateOrdinals(filter)) {
+    for (const ordinal of this.candidateOrdinals(filter, context)) {
       if (++scanned % SCAN_STEP === 0) yield;
       const frame = this.frameAt(ordinal); if (!frame) continue;
-      if (!matches(frame, filter, context, searchPattern)) continue;
+      if (!matches(frame, ordinal, filter, context, searchPattern)) continue;
       if (!first || frame.timestamp < first.timestamp) first = frame;
       if (!last || frame.timestamp > last.timestamp) last = frame;
       const id = frame.extended ? -1 - frame.canId : frame.canId;
@@ -541,6 +579,34 @@ export class ChunkedFrameStore implements FrameStore {
     const chosen = new Map<string, CanFrame>();
     for (const frame of [first, last, ...perId.values(), ...fixed.values(), ...content.items()]) if (frame) chosen.set(frame.id, frame);
     return Array.from(chosen.values());
+  }
+
+  timestampAt(ordinal: number): number { return this.chunks[Math.floor(ordinal / this.chunkSize)].timestamps[ordinal % this.chunkSize]; }
+
+  /**
+   * How many frames the last page query matched (every frame after an unfiltered one) up to and including `timestamp`,
+   * by halving (frames are stored in file order, which logs keep in time order, give or take a little). A filter still
+   * being applied counts the matches found so far.
+   */
+  rankAtTime(timestamp: number): number {
+    const filtered = this.cachedFilterKey !== undefined;
+    const count = filtered ? this.cachedMatches.length : this.count;
+    const at = (index: number) => this.timestampAt(filtered ? this.cachedMatches.at(index)! : index);
+    return frameRankAtTime(count, timestamp, at);
+  }
+
+  /**
+   * The frame on `channel` closest to `timestamp` on one side (at or before it for -1, after it for 1), looked for among
+   * at most `maxScan` frames from where the time falls; undefined when there is none so near.
+   */
+  frameNearTime(timestamp: number, channel: number, side: -1 | 1, maxScan = 512): CanFrame | undefined {
+    let low = 0; let high = this.count;
+    while (low < high) { const middle = (low + high) >>> 1; if (this.timestampAt(middle) <= timestamp) low = middle + 1; else high = middle; }
+    for (let ordinal = side < 0 ? low - 1 : low, scanned = 0; ordinal >= 0 && ordinal < this.count && scanned < maxScan; ordinal += side, scanned++) {
+      const chunk = this.chunks[Math.floor(ordinal / this.chunkSize)]; const at = ordinal % this.chunkSize;
+      if (chunk.channels[at] === channel && (side < 0 ? chunk.timestamps[at] <= timestamp : chunk.timestamps[at] > timestamp)) return this.frameAt(ordinal);
+    }
+    return undefined;
   }
 
   adjacentTimestamp(timestamp: number, direction: -1 | 1, range?: { readonly start: number; readonly end: number }): number | undefined {
@@ -572,6 +638,13 @@ export class ChunkedFrameStore implements FrameStore {
     this.timestampCacheGeneration = -1;
     this.timestampCache = new Float64Array();
     this.idPrefixes.length = 0; this.prefixIndex.clear(); this.otherIds.clear(); this.prefixOffsets = []; this.idOrdinals = undefined; this.lastPrefix = undefined;
+  }
+
+  /** The payload, channel and time of a frame, without making its ID text (for checks that run over every frame of a CAN ID). */
+  payloadAt(ordinal: number): { readonly data: Uint8Array; readonly channel: number; readonly timestamp: number } | undefined {
+    if (ordinal < 0 || ordinal >= this.count) return undefined;
+    const chunk = this.chunks[Math.floor(ordinal / this.chunkSize)]; const at = ordinal % this.chunkSize; const offset = chunk.dataOffsets[at];
+    return { data: chunk.data.subarray(offset, offset + chunk.payloadLength(at)), channel: chunk.channels[at], timestamp: chunk.timestamps[at] };
   }
 
   private frameAt(ordinal: number): CanFrame | undefined {
@@ -614,7 +687,10 @@ export class ChunkedFrameStore implements FrameStore {
     for (const [direction, index] of ([['Rx', rx], ['Tx', tx]] as const).slice().sort((left, right) => (left[1].at(0) ?? Infinity) - (right[1].at(0) ?? Infinity))) if (index.length) this.directionIndexes.set(direction, index);
   }
 
-  private candidateOrdinals(filter: FrameFilter | undefined): Iterable<number> {
+  private candidateOrdinals(filter: FrameFilter | undefined, context?: FrameQueryContext): Iterable<number> {
+    const conditionList = filter?.condition?.trim() ? context?.condition?.candidates : undefined;
+    if (conditionList) return arrayValues(conditionList);
+    if (filter?.condition?.trim() && !context?.condition) return [];
     if (filter?.direction || filter?.channel !== undefined) this.indexRoutes();
     const constrained: OrdinalIndex[] = [];
     if (filter?.direction) { const index = this.directionIndexes.get(filter.direction); if (!index) return []; constrained.push(index); }
@@ -659,9 +735,32 @@ export function nearestInSorted(timestamps: ArrayLike<number>, timestamp: number
 
 function lowerBound(values: ArrayLike<number>, target: number): number { let low = 0; let high = values.length; while (low < high) { const middle = (low + high) >>> 1; if (values[middle] < target) low = middle + 1; else high = middle; } return low; }
 function upperBound(values: ArrayLike<number>, target: number): number { let low = 0; let high = values.length; while (low < high) { const middle = (low + high) >>> 1; if (values[middle] <= target) low = middle + 1; else high = middle; } return low; }
+/** The insertion rank used to merge bus events into the RAW Log's frame order. */
+export function frameRankAtTime(count: number, timestamp: number, at: (index: number) => number): number {
+  let low = 0; let high = count;
+  while (low < high) { const middle = (low + high) >>> 1; if (at(middle) <= timestamp) low = middle + 1; else high = middle; }
+  return low;
+}
+
+/**
+ * A test of one frame against a filter, as a page query applies it (`frame` makes the frame only when it is needed: a
+ * condition decides from the ordinal alone). Undefined when the filter keeps every frame.
+ */
+export function frameMatcher(filter: FrameFilter | undefined, context?: FrameQueryContext): ((ordinal: number, frame: () => CanFrame | undefined) => boolean) | undefined {
+  if (!filter || JSON.stringify(filter) === '{}') return undefined;
+  const pattern = compileSearchPattern(filter); const condition = Boolean(filter.condition?.trim());
+  if (condition && !context?.condition) return () => false;
+  if (condition && Object.keys(filter).length === 1) return (ordinal) => context!.condition!.matches(ordinal);
+  return (ordinal, frame) => {
+    if (condition && !context?.condition?.matches(ordinal)) return false;
+    const made = frame(); return made !== undefined && matches(made, ordinal, filter, context, pattern);
+  };
+}
+
 function compileSearchPattern(filter: FrameFilter | undefined): RegExp | null | undefined { if (!filter?.searchRegex || !filter.search?.trim()) return undefined; try { return new RegExp(filter.search, 'i'); } catch { return null; } }
 function canKey(canId: number, extended: boolean): string { return `${extended ? 'e' : 's'}:${canId}`; }
 function appendIndex<K>(map: Map<K, OrdinalIndex>, key: K, ordinal: number): void { let index = map.get(key); if (!index) { index = new OrdinalIndex(); map.set(key, index); } index.push(ordinal); }
+function* arrayValues(values: ArrayLike<number>): IterableIterator<number> { for (let index = 0; index < values.length; index++) yield values[index]; }
 function* allOrdinals(count: number): IterableIterator<number> { for (let index = 0; index < count; index++) yield index; }
 
 /** Stable k-way merge for independently append-sorted ordinal indexes. */
