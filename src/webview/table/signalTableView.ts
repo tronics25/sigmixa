@@ -134,6 +134,8 @@ export class SignalTableView {
   private latestFindRequest = 0;
   /** A move that found nothing yet. */
   private findPending: { readonly direction: 'first' | 'next' | 'previous'; readonly from?: number } | undefined;
+  /** Moves pressed while one was still on its way: each goes on from where the one before it lands, so none is lost. */
+  private findQueued: ('next' | 'previous')[] = [];
   private findTimer: number | undefined;
   private conditionNames: readonly ConditionSignalName[] | undefined;
   private conditionTimer: number | undefined;
@@ -225,7 +227,7 @@ export class SignalTableView {
 
   private resetFind(): void {
     if (this.findText) this.post({ type: 'findClose', view: 'table' });
-    this.findText = undefined; this.findCells = undefined; this.findRow = undefined; this.pendingFindRow = undefined; this.findPending = undefined; this.latestFindRequest = ++this.counter;
+    this.findText = undefined; this.findCells = undefined; this.findRow = undefined; this.pendingFindRow = undefined; this.findPending = undefined; this.findQueued = []; this.latestFindRequest = ++this.counter;
     this.findBar.setCount(undefined); this.draw();
   }
 
@@ -242,16 +244,20 @@ export class SignalTableView {
       this.post({ type: 'findClose', view: 'table' });
       this.findBar.setCount({ total: 0, complete: true }); return;
     }
+    if (direction === 'first') this.findQueued = [];
     if (direction !== 'count') this.findPending = { direction, from };
     this.latestFindRequest = ++this.counter;
     this.post({ type: 'findRequest', requestId: this.latestFindRequest, view: 'table', text: this.findText, selectedIds, from, direction });
   }
 
   private goFind(direction: 'next' | 'previous'): void {
-    if (this.findTimer !== undefined) {
+    const typing = this.findTimer !== undefined;
+    if (typing) {
       const before = this.findText; this.applyFind();
       if (direction === 'next' && before !== this.findText) return;
     }
+    // A move still on its way: this one starts where it lands.
+    if (!typing && this.findPending && this.findPending.direction !== 'first') { this.findQueued.push(direction); return; }
     this.requestFind(direction, this.pendingFindRow ?? this.focusedIndex ?? this.findRow);
   }
 
@@ -262,8 +268,10 @@ export class SignalTableView {
     if (result.requestId !== this.latestFindRequest || !this.findText) return;
     let index = result.index;
     if (result.row !== undefined) { this.findPending = undefined; this.pendingFindRow = result.row; }
-    else if (this.findPending) { index = undefined; if (result.complete) this.findPending = undefined; }
+    else if (this.findPending) { index = undefined; if (result.complete) { this.findPending = undefined; this.findQueued = []; } }
     this.findBar.setCount({ total: result.total, complete: result.complete, index });
+    const queued = result.row !== undefined ? this.findQueued.shift() : undefined;
+    if (queued) { this.requestFind(queued, result.row); return; }
     // Pages fetched while the search was running lacked match flags. Refresh them on demand.
     const start = this.pendingFindRow ?? this.topRowIndex();
     const offset = Math.floor(start / PAGE_SIZE) * PAGE_SIZE;

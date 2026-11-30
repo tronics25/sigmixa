@@ -122,6 +122,8 @@ let pendingFindRow: number | undefined;
 let latestFindRequest = 0;
 /** A move asked while the rows it needs were still being searched: asked again as more are searched. */
 let findPending: { readonly direction: 'first' | 'next' | 'previous'; readonly from?: number } | undefined;
+/** Moves pressed while one was still on its way: each goes on from where the one before it lands, so none is lost. */
+let findQueued: ('next' | 'previous')[] = [];
 let findTimer: number | undefined;
 
 app.innerHTML = `
@@ -879,7 +881,7 @@ function applyFind(force = false): void {
 /** No search: nothing is marked and no answer is waited for (the bar keeps its text). */
 function resetFind(): void {
   if (findFilter) vscode.postMessage({ type: 'findClose', view: 'raw' });
-  findFilter = undefined; findTargets = undefined; findRow = undefined; pendingFindRow = undefined; findPending = undefined; latestFindRequest = ++requestId;
+  findFilter = undefined; findTargets = undefined; findRow = undefined; pendingFindRow = undefined; findPending = undefined; findQueued = []; latestFindRequest = ++requestId;
   findBar.setCount(undefined); scheduleDraw();
 }
 
@@ -892,6 +894,7 @@ function closeFind(): void {
 function requestFind(direction: 'first' | 'next' | 'previous' | 'count', from?: number): void {
   if (!findFilter) return;
   if (!filterValid) { findBar.setCount({ total: 0, complete: true }); return; }
+  if (direction === 'first') findQueued = [];
   if (direction !== 'count') findPending = { direction, from };
   latestFindRequest = ++requestId;
   vscode.postMessage({ type: 'findRequest', requestId: latestFindRequest, view: 'raw', text: findBar.text, filter, find: findFilter, from, direction });
@@ -899,10 +902,13 @@ function requestFind(direction: 'first' | 'next' | 'previous' | 'count', from?: 
 
 /** ↑ / ↓, Enter, F3: the next or previous match from the selected row (wrapping around). */
 function goFind(direction: 'next' | 'previous'): void {
-  if (findTimer !== undefined) {
+  const typing = findTimer !== undefined;
+  if (typing) {
     const before = findFilter; applyFind();
     if (direction === 'next' && before !== findFilter) return;
   }
+  // A move still on its way: this one starts where it lands.
+  if (!typing && findPending && findPending.direction !== 'first') { findQueued.push(direction); return; }
   requestFind(direction, pendingFindRow ?? focusedIndex ?? findRow);
 }
 
@@ -922,8 +928,10 @@ function takeFindResult(result: Extract<ToWebviewMessage, { type: 'findResult' }
       requestRange(result.row, result.row + PAGE_SIZE, true);
     } else { pendingFindRow = undefined; goToFindRow(result.row); }
   }
-  else if (findPending) { index = undefined; if (result.complete) findPending = undefined; }
+  else if (findPending) { index = undefined; if (result.complete) { findPending = undefined; findQueued = []; } }
   findBar.setCount({ total: result.total, complete: result.complete, index });
+  const queued = result.row !== undefined ? findQueued.shift() : undefined;
+  if (queued) requestFind(queued, result.row);
 }
 
 /** The match gone to is the only row selected, scrolled to the middle when it is off screen. */
