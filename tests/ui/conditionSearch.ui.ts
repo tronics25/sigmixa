@@ -5,37 +5,10 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { start } from './check';
+import { chooseSignals, openView, setSignal, typeCondition, until } from './prepare';
 import { host, Uri } from './vscodeHost';
 
 const SPEED = '[Vehicle Speed]';
-/** Waits until `check` is true (it may look at the page). */
-async function until(check: () => Promise<boolean>, what: string): Promise<void> {
-  for (const started = Date.now(); Date.now() - started < 20_000; await new Promise((resolve) => setTimeout(resolve, 100))) if (await check()) return;
-  throw new Error(`Timed out waiting for ${what}`);
-}
-
-/** Checks or unchecks a Signal in a Signal list. Its groups start collapsed, so the list's own search shows the Signal first. */
-async function setSignal(selector: import('playwright').Locator, name: string, checked = true): Promise<void> {
-  const filter = selector.locator('input[type="search"]').first();
-  await filter.fill(name);
-  // The Signal itself, not one whose name only contains it ("Speed" in "Vehicle Speed"); a unit may follow in brackets.
-  const exact = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\(.*\\))?$`);
-  await selector.locator('.selector-signal').filter({ hasText: exact }).first().locator('input').setChecked(checked);
-  await filter.fill('');
-}
-
-/**
- * Types a condition into the Table's box once the Table has taken its Signals. Rarely, text typed in the same moment the
- * first rows arrive is gone afterwards (seen only in these tests, under load); it is typed again until it stays.
- */
-async function fillTableCondition(page: import('playwright').Page, text: string): Promise<void> {
-  const input = page.locator('.table-condition-input');
-  await until(async () => {
-    if (await input.inputValue() === text) return true;
-    await input.fill(text); await new Promise((resolve) => setTimeout(resolve, 400));
-    return await input.inputValue() === text;
-  }, `the Table's condition ${text}`);
-}
 
 /** How far the coloured text is off the input's own text, where the caret goes: [start, width] in px. */
 async function misalignment(page: import('playwright').Page, selector: string): Promise<[number, number]> {
@@ -53,7 +26,7 @@ test('the RAW Log filters rows by a condition, offers names while typing and say
   const harness = await start();
   try {
     const screen = await harness.openLog('basic/sigmixa-basic.asc'); const page = screen.page;
-    await page.locator('[data-view="raw-view"]').first().click(); await harness.settle(400);
+    await openView(harness, page, 'raw-view');
     const all = await page.locator('#result-status').innerText();
     // A name typed with its spaces and no brackets: Tab puts the whole name in, alone as no other frame has it, and
     // the comparisons are offered next; the condition filters as soon as it is whole.
@@ -104,7 +77,7 @@ test('RAW and Table filter by a bracketed Signal name and direction', async () =
   const harness = await start();
   try {
     const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
-    await page.locator('[data-view="raw-view"]').first().click();
+    await openView(harness, page, 'raw-view');
     const search = page.locator('#search');
     const rawStatus = page.locator('#result-status');
     const tableStatus = page.locator('.table-status');
@@ -125,8 +98,8 @@ test('RAW and Table filter by a bracketed Signal name and direction', async () =
     await count(rawStatus, 0);
     assert.equal(await page.locator('#filter-error').isHidden(), true);
 
-    await page.locator('[data-view="table-view"]').first().click();
-    await setSignal(page.locator('.table-selector'), 'Brake Pressure');
+    await openView(harness, page, 'table-view');
+    await chooseSignals(page.locator('.table-selector'), ['Brake Pressure']);
     const tableSearch = page.locator('.table-condition-input');
     await tableSearch.click();
     const tableForm = page.locator('.condition-form:visible');
@@ -152,7 +125,7 @@ test('the form under the RAW Log\'s box writes the condition, and the condition 
   const harness = await start();
   try {
     const screen = await harness.openLog('basic/sigmixa-basic.asc'); const page = screen.page;
-    await page.locator('[data-view="raw-view"]').first().click(); await harness.settle(400);
+    await openView(harness, page, 'raw-view');
     const search = page.locator('#search'); const form = page.locator('#raw-condition-form');
     assert.equal(await page.locator('#direction').count() + await page.locator('#channel').count(), 2);
     assert.equal(await page.locator('#raw-view > .toolbar #channel, #raw-view > .toolbar #time-start').count(), 0, 'the toolbar has one box; the form holds the rest');
@@ -243,8 +216,7 @@ test('clicking the RAW condition form dismisses suggestions and keeps the form o
   const harness = await start();
   try {
     const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
-    // The sample opens on Visualize; the RAW Log's box is on its own tab (given a moment to take the log's names, as the other tests do).
-    await page.locator('[data-view="raw-view"]').first().click(); await harness.settle(400);
+    await openView(harness, page, 'raw-view');
     const search = page.locator('#search');
     const form = page.locator('#raw-condition-form');
     const suggestions = page.locator('.condition-choices');
@@ -281,8 +253,7 @@ test('clicking the duration field keeps the RAW form open during Signal updates'
   const harness = await start();
   try {
     const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
-    // The sample opens on Visualize; the RAW Log's box is on its own tab (given a moment to take the log's names, as the other tests do).
-    await page.locator('[data-view="raw-view"]').first().click(); await harness.settle(400);
+    await openView(harness, page, 'raw-view');
     const search = page.locator('#search');
     await search.click();
     const form = page.locator('#raw-condition-form');
@@ -315,17 +286,16 @@ test('Table Signal presence filters show rows only when the Signal is checked', 
   const harness = await start();
   try {
     const { page, errors } = await harness.openLog('basic/sigmixa-basic.asc');
-    await page.locator('[data-view="table-view"]').first().click();
+    await openView(harness, page, 'table-view');
     const selector = page.locator('.table-selector');
-    await setSignal(selector, 'Heartbeat Counter', false);
-    await setSignal(selector, 'Door Module State');
+    await chooseSignals(selector, ['Door Module State']);
     const condition = page.locator('.table-condition-input');
     const status = page.locator('.table-status');
     const header = page.locator('.signal-grid-header [data-column-id="sig-heartbeat-counter"]');
     const matching = page.locator('.signal-grid-row[data-loaded]');
     const zero = async () => /^0 \/ [\d,]+ event rows$/.test(await status.innerText());
 
-    await fillTableCondition(page, '[Heartbeat Counter]');
+    await typeCondition(page.locator('.table-condition-input'), '[Heartbeat Counter]');
     await until(zero, 'no rows when Heartbeat Counter is unchecked');
     assert.equal(await header.count(), 0);
     assert.equal(await matching.count(), 0);
@@ -348,10 +318,12 @@ test('the Table shows only the rows a condition matches, with the count of all r
   const harness = await start();
   try {
     const screen = await harness.openLog('basic/sigmixa-basic.asc'); const page = screen.page;
-    await page.locator('[data-view="table-view"]').first().click(); await harness.settle(600);
+    await openView(harness, page, 'table-view');
+    await chooseSignals(page.locator('.table-selector'), ['Vehicle Speed']);
     await until(async () => /event rows$/.test(await page.locator('.table-status').innerText()), 'the Table rows of the chosen Signals');
     const before = await page.locator('.table-status').innerText();
-    await page.locator('.table-condition-input').fill(`${SPEED} > 50`); await harness.settle(800);
+    await typeCondition(page.locator('.table-condition-input'), `${SPEED} > 50`);
+    await until(async () => /^[\d,]+ \/ [\d,]+ event rows$/.test(await page.locator('.table-status').innerText()), 'the rows the condition matches');
     const after = await page.locator('.table-status').innerText();
     assert.match(after, /^[\d,]+ \/ [\d,]+ event rows$/, after); assert.notEqual(after, before);
     for (const gap of await misalignment(page, '.table-condition-input')) assert.ok(gap < 1, `coloured text off by ${gap}px`);
@@ -368,12 +340,9 @@ test('C200: the Table Export CSV button saves only the filtered rows', async () 
     const target = harness.file('table-export.csv');
     fs.writeFileSync(harness.file(file), 'Time,Speed,Brake\n0,12,0\n1,13,1\n2,14,0\n3,15,1\n');
     const { page, errors } = await harness.openLog(file);
-    await page.locator('[data-view="table-view"]').first().click();
-    // The log opens with the workspace's shared Table selection: start from none, then Speed alone.
-    const all = page.locator('.table-selector .selector-all input');
-    await all.check(); await all.uncheck();
-    await setSignal(page.locator('.table-selector'), 'Speed');
-    await fillTableCondition(page, '[Brake] == 1');
+    await openView(harness, page, 'table-view');
+    await chooseSignals(page.locator('.table-selector'), ['Speed']);
+    await typeCondition(page.locator('.table-condition-input'), '[Brake] == 1');
     await until(async () => /^2 \/ 4 event rows$/.test(await page.locator('.table-status').innerText()), 'the filtered rows');
     host.answer = (question) => question.kind === 'saveDialog' ? Uri.file(target) : undefined;
     await page.locator('.table-export').click();
@@ -387,7 +356,7 @@ test('Visualize finds intervals by a start and an end condition, marks them, and
   const harness = await start();
   try {
     const screen = await harness.openLog('basic/sigmixa-basic.asc'); const page = screen.page;
-    await page.locator('[data-view="visualize-view"]').first().click(); await harness.settle(600);
+    await openView(harness, page, 'visualize-view');
     await page.locator('.condition-search-toggle').click();
     assert.equal(await page.locator('#visualize-condition').isVisible(), true); assert.equal(await page.locator('#visualize-options').isVisible(), false, 'one side panel at a time');
     assert.equal(await page.locator('.condition-run').isDisabled(), true, 'nothing to search yet');
@@ -437,13 +406,13 @@ test('Table and Visualize preserve the order of neighbouring rows on an absolute
     const file = 'condition-clock.csv';
     fs.writeFileSync(harness.file(file), 'Time,Speed,Brake\n1788084000,1,0\n1788084000.0000003,1,1\n1788084000.0000005,1,1\n');
     const { page, errors } = await harness.openLog(file);
-    await page.locator('[data-view="table-view"]').first().click();
-    await setSignal(page.locator('.table-selector'), 'Speed');
+    await openView(harness, page, 'table-view');
+    await chooseSignals(page.locator('.table-selector'), ['Speed']);
     await until(async () => /^3 event rows$/.test(await page.locator('.table-status').innerText()), 'all three Table rows');
-    await fillTableCondition(page, '[Speed] > 0 for 0.0000004s');
+    await typeCondition(page.locator('.table-condition-input'), '[Speed] > 0 for 0.0000004s');
     await until(async () => /^1 \/ 3 event rows$/.test(await page.locator('.table-status').innerText()), 'the row after the hold deadline');
 
-    await page.locator('[data-view="visualize-view"]').first().click();
+    await openView(harness, page, 'visualize-view');
     await page.locator('.condition-search-toggle').click();
     await page.locator('#condition-start').fill('[Speed] > 0');
     await page.locator('#condition-end').fill('[Brake] > 0');
@@ -467,13 +436,13 @@ test('a clock boundary between samples takes effect in the Table and Visualize',
     const file = 'condition-clock-boundaries.csv';
     fs.writeFileSync(harness.file(file), 'Time,Speed\n0,1\n15,1\n20,1\n');
     const { page, errors } = await harness.openLog(file);
-    await page.locator('[data-view="table-view"]').first().click();
-    await setSignal(page.locator('.table-selector'), 'Speed');
+    await openView(harness, page, 'table-view');
+    await chooseSignals(page.locator('.table-selector'), ['Speed']);
     await until(async () => /^3 event rows$/.test(await page.locator('.table-status').innerText()), 'all three Table rows');
-    await fillTableCondition(page, '[Speed] > 0 and time >= 10 for 1s');
+    await typeCondition(page.locator('.table-condition-input'), '[Speed] > 0 and time >= 10 for 1s');
     await until(async () => /^2 \/ 3 event rows$/.test(await page.locator('.table-status').innerText()), 'the two Table rows after the clock boundary');
 
-    await page.locator('[data-view="visualize-view"]').first().click();
+    await openView(harness, page, 'visualize-view');
     await page.locator('.condition-search-toggle').click();
     await page.locator('#condition-start').fill('time >= 10');
     await page.locator('.condition-margin').fill('0');
@@ -491,7 +460,7 @@ test('a RAW duration condition starts at the clock boundary between received fra
     const file = 'condition-raw-clock-hold.asc';
     fs.writeFileSync(harness.file(file), 'base hex timestamps absolute\n0 1 100 Rx d 1 00\n15 1 100 Rx d 1 00\n20 1 100 Rx d 1 00\n');
     const { page, errors } = await harness.openLog(file);
-    await page.locator('[data-view="raw-view"]').first().click();
+    await openView(harness, page, 'raw-view');
     const status = page.locator('#result-status');
     await until(async () => /^3 frames$/.test(await status.innerText()), 'all three RAW frames');
     await page.locator('#search').fill('time >= 10 for 1s');
@@ -507,7 +476,7 @@ test('C202: selecting result #2001 labels it on the graph', async () => {
     const rows = Array.from({ length: 4003 }, (_, index) => `${index},${index % 2}`);
     fs.writeFileSync(harness.file(file), ['Time,Speed', ...rows, ''].join('\n'));
     const { page, errors } = await harness.openLog(file);
-    await page.locator('[data-view="visualize-view"]').first().click();
+    await openView(harness, page, 'visualize-view');
     const graph = page.locator('.visualize-card[data-kind="graph"]').first();
     await graph.locator('.visualize-card-title').click();
     await setSignal(page.locator('#visualize-options .signal-selector:visible').first(), 'Speed');
@@ -542,8 +511,8 @@ test('Signal forms combine conditions with OR in Table and Visualize', async () 
     const file = 'signal-or.csv';
     fs.writeFileSync(harness.file(file), 'Time,Speed,Brake\n0,0,0\n1,20,0\n2,0,1\n3,0,0\n');
     const { page, errors } = await harness.openLog(file);
-    await page.locator('[data-view="table-view"]').first().click();
-    await setSignal(page.locator('.table-selector'), 'Speed');
+    await openView(harness, page, 'table-view');
+    await chooseSignals(page.locator('.table-selector'), ['Speed']);
     const tableCondition = page.locator('.table-condition-input');
     // Clicked as a user does: the form under the box opens while it has focus.
     await tableCondition.click();
@@ -564,7 +533,7 @@ test('Signal forms combine conditions with OR in Table and Visualize', async () 
     assert.equal(await tableCondition.inputValue(), '[Speed] > 10 or [Brake] == 1');
     await until(async () => /^2 \/ 4 event rows$/.test(await page.locator('.table-status').innerText()), 'either branch is sufficient');
 
-    await page.locator('[data-view="visualize-view"]').first().click();
+    await openView(harness, page, 'visualize-view');
     await page.locator('.condition-search-toggle').click();
     const startCondition = page.locator('#condition-start');
     await startCondition.fill('[Speed] > 10 and [Brake] == 1');
