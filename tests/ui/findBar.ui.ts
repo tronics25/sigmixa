@@ -3,18 +3,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from './check';
+import { chooseSignals, openView, setSignal, until } from './prepare';
 
 const SPEED = '[Vehicle Speed]';
-async function until(check: () => Promise<boolean>, what: string): Promise<void> {
-  for (const started = Date.now(); Date.now() - started < 20_000; await new Promise((resolve) => setTimeout(resolve, 100))) if (await check()) return;
-  throw new Error(`Timed out waiting for ${what}`);
-}
 
 test('the find bar searches the RAW Log and the Table inside their filters, moving between matches', async () => {
   const harness = await start();
   try {
     const screen = await harness.openLog('basic/sigmixa-basic.asc'); const page = screen.page;
-    await page.locator('[data-view="raw-view"]').first().click(); await harness.settle(400);
+    await openView(harness, page, 'raw-view');
     const tabs = page.locator('#app > .tabs');
     const rawLayout = () => Promise.all([tabs.boundingBox(), page.locator('#raw-view > .toolbar').boundingBox(), page.locator('#grid').boundingBox()]);
     const closedRawLayout = await rawLayout();
@@ -65,12 +62,13 @@ test('the find bar searches the RAW Log and the Table inside their filters, movi
     await until(async () => (await count.innerText()) === '' && await page.locator('#grid .find-match').count() === 0, 'an empty keyword clears matches');
     await bar.locator('.find-input').fill('dir == Tx &&');
     await until(async () => (await bar.locator('.find-input').getAttribute('aria-invalid')) === 'true', 'an incomplete conjunction shows an error');
-    assert.ok(await bar.locator('.find-input').getAttribute('title'));
+    // The box turns red as it is typed; the reason (on hover) comes when the search is applied, a moment later.
+    await until(async () => Boolean(await bar.locator('.find-input').getAttribute('title')), 'the reason on hover');
 
-    await page.locator('[data-view="table-view"]').first().click();
+    await openView(harness, page, 'table-view');
     assert.equal(await bar.isHidden(), true, 'the RAW bar is hidden when Table is active');
-    const speed = page.locator('.table-selector .selector-signal', { hasText: 'Vehicle Speed' }).locator('input');
-    await speed.check(); await harness.settle(600);
+    const selector = page.locator('.table-selector');
+    await chooseSignals(selector, ['Vehicle Speed']); await harness.settle(600);
     const tableLayout = () => Promise.all([tabs.boundingBox(), page.locator('.table-condition').boundingBox(), page.locator('.signal-grid').boundingBox()]);
     const closedTableLayout = await tableLayout();
     assert.ok(closedTableLayout.every(Boolean));
@@ -87,10 +85,12 @@ test('the find bar searches the RAW Log and the Table inside their filters, movi
     await until(async () => (await page.locator('.signal-grid-row.find-current.selected').count()) === 1, 'the Table match is marked and selected');
     assert.ok(await page.locator('.signal-grid-row.find-current .find-hit').count() > 0, 'its cell is marked');
     assert.equal(await tableBar.locator('.find-regex').isDisabled(), true, 'the Table has no keyword');
-    await speed.uncheck();
+    await setSignal(selector, 'Vehicle Speed', false);
     await until(async () => (await tableBar.locator('.find-count').innerText()) === '0 / 0', 'unchecking the last Signal clears the results');
-    await speed.check();
+    await setSignal(selector, 'Vehicle Speed');
     await until(async () => (await page.locator('.signal-grid-row.find-current.selected').count()) === 1, 'checking the Signal restores the selected match');
+    // Checking the Signal moved the focus to the Signal list; Esc closes the bar from its box, as in VS Code's find widget.
+    await tableBar.locator('.find-input').click();
     await closeChoices(); await page.keyboard.press('Escape');
     await until(() => tableBar.isHidden(), 'Esc closes the Table bar');
     assert.deepEqual(await tableLayout(), closedTableLayout, 'closing Find leaves the Table layout in place');
