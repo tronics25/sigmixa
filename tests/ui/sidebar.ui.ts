@@ -46,7 +46,10 @@ test('every sidebar command does something on every kind of row, without an erro
         await harness.settle(150);
         // A refusal that says why ("Not done. …: this group already has it") is an answer; any other error is a failure.
         const errors = host.messages.filter((message) => message.kind === 'error' && !/^(Not done\.|実行できませんでした。)/.test(message.text));
-        const did = host.questions.length || host.messages.length || harness.screens.length > screens || host.commandsRun.length > 1 || host.clipboard || host.externalLinks.length;
+        // A command may answer by changing the tree alone (a folder made an analysis group shows as a group).
+        const shown = (list: readonly (Row | undefined)[]) => JSON.stringify(list.map((item) => item && [item.contextValue, item.label]));
+        const did = host.questions.length || host.messages.length || harness.screens.length > screens || host.commandsRun.length > 1 || host.clipboard || host.externalLinks.length
+          || (entry.onRow && shown(await rows(entry.view)) !== shown(all));
         if (errors.length) failures.push(`${name}: ${errors.map((message) => message.text).join('; ')}`);
         else if (!did) failures.push(`${name}: did nothing`);
         for (const screen of harness.screens.slice(screens)) if (screen.errors.length) failures.push(`${name}: the screen it opened has errors: ${screen.errors.join('; ')}`);
