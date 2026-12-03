@@ -19,7 +19,7 @@ A free, open-source alternative for offline CAN log analysis.
 
 ## Features
 
-- Import Vector ASC and BLF for Classic CAN and CAN FD, ASAM MDF (MF4 CAN bus logging and measured signals, MDF 3 measured signals) and CSV files of measured values. Large logs load on several threads, with progress, cancellation and diagnostics.
+- Import Vector ASC and BLF for Classic CAN and CAN FD, ASAM MDF (MF4 CAN bus logging, such as [CANedge](https://www.csselectronics.com/products/can-bus-data-logger-4g-lte-canedge3-gnss) logs, and measured signals, MDF 3 measured signals) and CSV files of measured values. Large logs load on several threads, with progress, cancellation and diagnostics.
 - Define Signals visually with Intel/Motorola byte order, signed values, Scale/Offset, value labels and Multiplexing; import or export DBC definitions.
 - Create Derived Signals with expressions, linear interpolation, low-pass filters and moving averages.
 - Inspect RAW Logs and Signal Tables with filtering, multi-row copy, VS Code text-editor integration and CSV export.

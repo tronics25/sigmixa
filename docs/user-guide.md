@@ -34,7 +34,7 @@ An analysis group bundles Frame definitions and view settings for one thing you 
 
 Each level stores its settings in its own `.sigmixa/project.json`. Workspaces from SigMixa 1.x load as the workspace level.
 
-Logs are ASC or BLF files with Classic CAN or CAN FD records, CSV files of measured values, or ASAM MDF files: MF4 with CAN bus logging and measured signals, and MDF 3 with measured signals. Measured signals are listed under **MF4 ·** (or **MDF ·**) and their channel group, next to the Signals decoded from CAN; members of structures and elements of arrays are listed under their structure or array. Parsing progress, cancellation and diagnostics appear in the log view.
+Logs are ASC or BLF files with Classic CAN or CAN FD records, CSV files of measured values, or ASAM MDF files: MF4 with CAN bus logging (e.g. [CANedge](https://www.csselectronics.com/products/can-bus-data-logger-4g-lte-canedge3-gnss) logs) and measured signals, and MDF 3 with measured signals. Measured signals are listed under **MF4 ·** (or **MDF ·**) and their channel group, next to the Signals decoded from CAN; members of structures and elements of arrays are listed under their structure or array. Parsing progress, cancellation and diagnostics appear in the log view.
 
 ## 2. Define Frames and Signals
 
