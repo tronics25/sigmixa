@@ -33,12 +33,12 @@ test('imports standard/extended Frames and Intel/Motorola Signals', () => {
   assert.deepEqual([extended.canId, extended.extended, extended.frameLength], [0x18ff50e5, true, 12]);
 });
 
-test('DBC-imported Scale selects shifts or ordinary conversion automatically', () => {
+test('DBC-imported Scale decodes RAW × Scale + Offset, with power-of-two Scale keeping its fraction', () => {
   const result = importDbc('BO_ 291 ScaleTest: 2 ECU\n SG_ Binary : 0|8@1+ (0.0625,0.9) [0|16] "" ECU\n SG_ Decimal : 8|8@1+ (0.01,0) [0|3] "" ECU\n');
   assert.deepEqual(result.diagnostics, []);
   const decoded = decodeManualFrame({ id: 'log:1', sourceId: 'log', timestamp: 1, canId: 291, extended: false, direction: 'Rx', channel: 1, dlcCode: 2, dataLength: 2, data: Uint8Array.from([36, 225]) }, result.frames[0]);
   assert.deepEqual(decoded.diagnostics, []);
-  assert.deepEqual(decoded.decoded.map((entry) => entry.sample.value), [2.9, 2.25]);
+  assert.deepEqual(decoded.decoded.map((entry) => entry.sample.value), [3.15, 2.25]);
   assert.deepEqual(exportDbc(result.frames).diagnostics, []);
 });
 

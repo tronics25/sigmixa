@@ -36,7 +36,7 @@ test('each Signal Scale automatically selects arithmetic and feeds Derived Signa
     { ...direct, name: 'Speed', conversion: { type: 'scale-offset', lsb: 1/16, lsbText: '1/16', offset: 0 } },
     { ...direct, id: 'percent', name: 'Percent', byteOffset: 1, conversion: { type: 'scale-offset', lsb: .01, lsbText: '1/100', offset: 0 } },
   ], derivedSignals: [{ id: 'derived', name: 'Derived', unit: '', operation: { type: 'expression', expression: '[Speed] + 0.25' } }] };
-  assert.deepEqual(decodeManualFrame(frame([36, 225]), fractional).decoded.map((entry) => entry.sample.value), [2, 2.25, 2.25]);
+  assert.deepEqual(decodeManualFrame(frame([36, 225]), fractional).decoded.map((entry) => entry.sample.value), [2.25, 2.25, 2.5]);
 });
 
 test('multiplexed decoder emits only Signals active for the raw Multiplexer value', () => {

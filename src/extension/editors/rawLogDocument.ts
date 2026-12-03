@@ -33,6 +33,7 @@ import { parseAscFile, type AscParseSummary } from '../../parsers/asc/parseAscSt
 import { parseBlfFile, type BlfParseSummary } from '../../parsers/blf/parseBlf';
 import { isCsvLogFileName, parseCsvLogFile } from '../../parsers/csv/parseCsvLog';
 import { isMdfFileName, parseMdfFile, seriesLabel, type MdfParseSummary, type MdfSignalSeries } from '../../parsers/mdf/parseMdf';
+import { expandMfcToTemp, isMfcFileName, type ExpandedMfc } from '../../parsers/mdf/mfc';
 import { canDecodeInParallel, canDecodeStoredInParallel, canLoadInParallel, decodeStoredInParallel, loadAscInParallel, loadBlfInParallel, loadMdfInParallel, parallelLoadSettings, type LoadedChunk, type ParallelLoadOptions } from '../../parsers/parallel/parallelLoad';
 import type { PackedSignals } from '../../parsers/parallel/packedFrames';
 import { ROW_DONE, ROW_SIGNALS, type DecodeSpec } from '../../parsers/parallel/chunkDecoder';
@@ -148,6 +149,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   private reference?: TimeReference;
   /** Measured signals stored in an MF4 log: added to the Signal store with External CSV sources, after the frames. */
   private mdfSignals: readonly MdfSignalSeries[] = [];
+  /** A CANedge .MFC log's expanded MF4 copy (read in its place), removed when the document closes. */
+  private expandedMfc?: ExpandedMfc;
   /** The E2E check of the frames, run in steps as frames come and whenever the E2E settings change. */
   private readonly e2e = new E2EScan();
   private e2eTask?: Promise<void>;
@@ -167,7 +170,6 @@ export class RawLogDocument implements vscode.CustomDocument {
     this.pluginHost = new PluginHost(pluginRegistry, project.frames, project.plugins, project.pluginBindings);
     this.registerSignalDefinitions(this.signalStore, project.frames);
     const sourceId = uri.toString();
-    const blf = path.extname(filePath).toLowerCase() === '.blf';
     const common = {
       sourceId,
       signal: this.abortController.signal,
@@ -214,18 +216,30 @@ export class RawLogDocument implements vscode.CustomDocument {
         this.publishAnalysisDiagnostics(this.analysisDiagnostics);
       },
     };
-    // MDF records are read here, in order; a large log's frames are decoded on worker threads meanwhile.
-    const mdf = isMdfFileName(filePath); const csv = isCsvLogFileName(filePath);
-    const inParallel = csv ? false : mdf ? canDecodeInParallel(filePath) : canLoadInParallel(filePath);
     const onSignals = (series: readonly MdfSignalSeries[]) => {
       this.mdfSignals = series; this.measuredTimes = undefined;
       let start = Infinity; let end = -Infinity;
       for (const item of series) for (const time of item.times) if (Number.isFinite(time)) { if (time < start) start = time; if (time > end) end = time; }
       if (start <= end) this.mdfRange = { start, end };
     };
-    // A CSV log holds measured signals only, as an MDF file without frames: read here, its columns as Signals.
-    const parse: Promise<LogParseSummary> = csv ? parseCsvLogFile(filePath, { ...sequential, onSignals }) : mdf ? (inParallel ? loadMdfInParallel(filePath, { ...parallel, onSignals }) : parseMdfFile(filePath, { ...sequential, onSignals })) : blf ? (inParallel ? loadBlfInParallel(filePath, parallel) : parseBlfFile(filePath, sequential))
-      : (inParallel ? loadAscInParallel(filePath, parallel) : parseAscFile(filePath, sequential));
+    // `logPath`: the file read, the log itself or (for a CANedge .MFC log) its expanded MF4 copy.
+    const read = (logPath: string): Promise<LogParseSummary> => {
+      // MDF records are read here, in order; a large log's frames are decoded on worker threads meanwhile.
+      const mdf = isMdfFileName(logPath); const csv = isCsvLogFileName(logPath); const blf = path.extname(logPath).toLowerCase() === '.blf';
+      const inParallel = csv ? false : mdf ? canDecodeInParallel(logPath) : canLoadInParallel(logPath);
+      // A CSV log holds measured signals only, as an MDF file without frames: read here, its columns as Signals.
+      return csv ? parseCsvLogFile(logPath, { ...sequential, onSignals }) : mdf ? (inParallel ? loadMdfInParallel(logPath, { ...parallel, onSignals }) : parseMdfFile(logPath, { ...sequential, onSignals })) : blf ? (inParallel ? loadBlfInParallel(logPath, parallel) : parseBlfFile(logPath, sequential))
+        : (inParallel ? loadAscInParallel(logPath, parallel) : parseAscFile(logPath, sequential));
+    };
+    // A CANedge compressed log is expanded to a temporary MF4 file first, kept while the document is open.
+    const parse: Promise<LogParseSummary> = isMfcFileName(filePath)
+      ? expandMfcToTemp(filePath, { signal: this.abortController.signal, onProgress: ({ bytesRead, totalBytes }) => common.onProgress({ framesParsed: 0, bytesRead, totalBytes }) }).then((expanded) => {
+        if (!expanded) return { bytesRead: 0, totalBytes: 0, linesRead: 0, framesParsed: 0, diagnostics: 0, cancelled: true } satisfies MdfParseSummary;
+        this.expandedMfc = expanded;
+        if (this.disposed) { void this.removeExpandedMfc(); return { bytesRead: 0, totalBytes: 0, linesRead: 0, framesParsed: 0, diagnostics: 0, cancelled: true } satisfies MdfParseSummary; }
+        return read(expanded.filePath);
+      })
+      : read(filePath);
     this.parseTask = parse.then(async (summary) => {
       this.parsing = false;
       if (!summary.cancelled) this.appendMeasured(this.signalStore);
@@ -632,7 +646,8 @@ export class RawLogDocument implements vscode.CustomDocument {
     })().finally(() => { this.traceBuild = undefined; });
   }
 
-  dispose(): void { this.disposed = true; if (this.searchStep) clearImmediate(this.searchStep); if (this.findStepHandle) clearImmediate(this.findStepHandle); this.cancel(); this.cancelAnalysis(); this.pluginHost.dispose(); this.updates.dispose(); void this.parseTask; }
+  dispose(): void { this.disposed = true; if (this.searchStep) clearImmediate(this.searchStep); if (this.findStepHandle) clearImmediate(this.findStepHandle); this.cancel(); this.cancelAnalysis(); this.pluginHost.dispose(); this.updates.dispose(); void this.parseTask.finally(() => this.removeExpandedMfc()); }
+  private async removeExpandedMfc(): Promise<void> { const expanded = this.expandedMfc; this.expandedMfc = undefined; await expanded?.remove(); }
 
   async rebuildSignals(project: SigMixaProject, revision: number, force = false): Promise<void> {
     if (!force && revision === this.analysisRevision) { this.setProject(project, revision); return; }

@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- CANedge compressed logs (`.MFC`) open like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open, and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.
+
 ## 2.6.0 - 2026-12-01
 
 - Added **condition search**. Write a condition such as `[Engine].[Speed] > 3000 and [Gear] == "D"` to find the moments it holds. Name a Signal as `[Frame].[Signal]` (or `[Signal]` when only one Frame has that name), compare with `>` `>=` `<` `<=` `==` `!=`, test for a change with `changes`, combine with `and`, `or` and `not`, and add `for 3s` to require that it lasts. Frame fields such as `id`, `ch`, `dir`, `dlc`, `data[n]` and `time` can be used too. While you type, the box offers Signal names, comparisons and values, and a condition that cannot be used is marked with the reason. A form under the box builds the same condition without typing.
