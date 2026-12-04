@@ -2,6 +2,8 @@ import { SEND_MODES } from '../timing/sendingPattern';
 import type { ManualDerivedSignalDefinition, ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
 import { formatCanId, parseCanId } from '../frame/canId';
 import { E2E_PROFILES, type E2EConfig, type E2EDataIdMode } from '../e2e/e2e';
+import type { DbcAttributes, DbcAttributeValue, ManualSignalGroup } from '../manual/manualDefinition';
+import { DBC_ATTRIBUTE_OBJECT_TYPES, DBC_ATTRIBUTE_VALUE_TYPES, DBC_SOURCE_ENCODINGS, compactDbcDatabase, type DbcAttributeDefinition, type DbcDatabase, type DbcEnvironmentVariable, type DbcNode, type DbcValueTable } from '../dbc/database';
 
 export const CURRENT_PROJECT_SCHEMA_VERSION = 4 as const;
 
@@ -17,6 +19,8 @@ export interface AnalysisGroup {
   readonly viewState?: unknown;
   readonly definitionDependencies?: Pick<SigMixaProject, 'plugins' | 'pluginBindings' | 'externalCsvSources' | 'lookupTables' | 'calculations'>;
   readonly frames: readonly ManualFrameDefinition[];
+  /** What the DBC imported into this level holds besides its Frames. */
+  readonly database?: DbcDatabase;
 }
 
 export type FrameDefinitionStub = ManualFrameDefinition;
@@ -114,6 +118,8 @@ export interface SigMixaProjectV1 {
   readonly lookupTables: readonly LookupTableDefinition[];
   readonly calculations: readonly CalculationDefinition[];
   readonly viewStates: Readonly<Record<string, unknown>>;
+  /** What the DBC imported into the workspace level holds besides its Frames. Absent when there is none. */
+  readonly database?: DbcDatabase;
 }
 
 export type SigMixaProject = SigMixaProjectV1;
@@ -179,7 +185,7 @@ export function migrateProject(value: unknown, issues?: string[]): SigMixaProjec
     analysisGroups: Array.isArray(candidate.analysisGroups) ? skipInvalid(candidate.analysisGroups, (value) => {
       const group = record(value);
       if (typeof group.id !== 'string' || !group.id || typeof group.name !== 'string') throw new Error('Invalid analysis group.');
-      return { id: group.id, name: group.name, ...(typeof group.folder === 'string' ? { folder: group.folder } : {}), ...(typeof group.parentId === 'string' ? { parentId: group.parentId } : {}), ...(Array.isArray(group.addedLogs) ? { addedLogs: group.addedLogs.map(String) } : {}), sourcePaths: Array.isArray(group.sourcePaths) ? group.sourcePaths.map(String) : [], frames: Array.isArray(group.frames) ? group.frames.map(coerceFrame) : [], viewState: group.viewState, definitionDependencies: group.definitionDependencies ? dependencySettings(group.definitionDependencies) : undefined };
+      return { id: group.id, name: group.name, ...(typeof group.folder === 'string' ? { folder: group.folder } : {}), ...(typeof group.parentId === 'string' ? { parentId: group.parentId } : {}), ...(Array.isArray(group.addedLogs) ? { addedLogs: group.addedLogs.map(String) } : {}), sourcePaths: Array.isArray(group.sourcePaths) ? group.sourcePaths.map(String) : [], frames: Array.isArray(group.frames) ? group.frames.map(coerceFrame) : [], viewState: group.viewState, definitionDependencies: group.definitionDependencies ? dependencySettings(group.definitionDependencies) : undefined, ...databaseField(group.database) };
     }, issues) : [],
     logPaths: Array.isArray(candidate.logPaths) ? [...new Set(candidate.logPaths.map(String))] : [],
     ...(Array.isArray(candidate.addedLogs) ? { addedLogs: [...new Set(candidate.addedLogs.map(String).filter(Boolean))] } : {}),
@@ -190,6 +196,7 @@ export function migrateProject(value: unknown, issues?: string[]): SigMixaProjec
     lookupTables: Array.isArray(candidate.lookupTables) ? candidate.lookupTables.map(coerceLookupTable) : [],
     calculations: Array.isArray(candidate.calculations) ? candidate.calculations.map(coerceCalculation) : [],
     viewStates: candidate.viewStates && typeof candidate.viewStates === 'object' ? candidate.viewStates as Readonly<Record<string, unknown>> : {},
+    ...databaseField(candidate.database),
   };
 }
 
@@ -298,6 +305,11 @@ function coerceSignal(value: unknown): ManualSignalDefinition {
     minimum: signal.minimum === undefined ? undefined : Number(signal.minimum),
     maximum: signal.maximum === undefined ? undefined : Number(signal.maximum),
     multiplexing,
+    ...optional('receivers', stringList(signal.receivers)),
+    ...optional('comment', typeof signal.comment === 'string' ? signal.comment : undefined),
+    ...optional('attributes', attributes(signal.attributes)),
+    ...optional('nodeAttributes', nodeAttributes(signal.nodeAttributes)),
+    ...optional('valueTableName', typeof signal.valueTableName === 'string' ? signal.valueTableName : undefined),
   };
 }
 
@@ -338,7 +350,72 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
     derivedSignals: Array.isArray(frame.derivedSignals) ? frame.derivedSignals.map(coerceDerivedSignal) : [],
     origin,
     ...(frame.e2e !== undefined ? { e2e: coerceE2E(frame.e2e) } : {}),
+    ...optional('transmitter', typeof frame.transmitter === 'string' && frame.transmitter ? frame.transmitter : undefined),
+    ...optional('extraTransmitters', stringList(frame.extraTransmitters)),
+    ...optional('comment', typeof frame.comment === 'string' ? frame.comment : undefined),
+    ...optional('attributes', attributes(frame.attributes)),
+    ...optional('nodeAttributes', nodeAttributes(frame.nodeAttributes)),
+    ...optional('canFd', frame.canFd === true ? true : undefined),
+    ...optional('signalGroups', Array.isArray(frame.signalGroups) ? frame.signalGroups.flatMap((item): ManualSignalGroup[] => {
+      const group = record(item); const signalIds = stringList(group.signalIds);
+      return typeof group.name === 'string' && signalIds ? [{ name: group.name, repetitions: finite(group.repetitions) ?? 1, signalIds }] : [];
+    }) : undefined),
+    ...optional('unsupportedStatements', stringList(frame.unsupportedStatements)),
   };
+}
+
+// DBC data: every field is optional and checked; malformed entries are dropped instead of failing the whole project.
+/** `{ [key]: value }`, or nothing when the value is missing or empty, so data without DBC fields is stored as before. */
+function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
+  return value === undefined || (Array.isArray(value) && !value.length) ? {} : { [key]: value } as { [P in K]?: V };
+}
+function finite(value: unknown): number | undefined { return typeof value === 'number' && Number.isFinite(value) ? value : undefined; }
+function stringList(value: unknown): string[] | undefined { return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined; }
+function attributeValue(value: unknown): DbcAttributeValue | undefined { return typeof value === 'string' ? value : finite(value); }
+function attributes(value: unknown): DbcAttributes | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value).flatMap(([key, item]) => { const parsed = attributeValue(item); return parsed === undefined ? [] : [[key, parsed] as const]; });
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+function nodeAttributes(value: unknown): Readonly<Record<string, DbcAttributes>> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value).flatMap(([node, item]) => { const parsed = attributes(item); return parsed ? [[node, parsed] as const] : []; });
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+function labels(value: unknown): Readonly<Record<string, string>> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+}
+function databaseField(value: unknown): { database?: DbcDatabase } { const database = coerceDbcDatabase(value); return database ? { database } : {}; }
+
+export function coerceDbcDatabase(value: unknown): DbcDatabase | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const data = record(value);
+  const list = <T>(items: unknown, coerce: (item: Record<string, unknown>) => T | undefined): T[] | undefined => Array.isArray(items) ? items.flatMap((item) => { if (!item || typeof item !== 'object') return []; const parsed = coerce(record(item)); return parsed === undefined ? [] : [parsed]; }) : undefined;
+  const text = (item: unknown) => typeof item === 'string' ? item : undefined;
+  return compactDbcDatabase({
+    version: text(data.version), newSymbols: stringList(data.newSymbols), bitTiming: text(data.bitTiming), comment: text(data.comment), attributes: attributes(data.attributes),
+    nodes: list(data.nodes, (node): DbcNode | undefined => typeof node.name === 'string' && node.name ? { name: node.name, ...optional('comment', text(node.comment)), ...optional('attributes', attributes(node.attributes)) } : undefined),
+    valueTables: list(data.valueTables, (table): DbcValueTable | undefined => typeof table.name === 'string' && table.name ? { name: table.name, values: labels(table.values) ?? {} } : undefined),
+    attributeDefinitions: list(data.attributeDefinitions, (definition): DbcAttributeDefinition | undefined => {
+      const objectType = DBC_ATTRIBUTE_OBJECT_TYPES.find((type) => type === definition.objectType); const valueType = DBC_ATTRIBUTE_VALUE_TYPES.find((type) => type === definition.valueType);
+      if (typeof definition.name !== 'string' || !definition.name || objectType === undefined || !valueType) return undefined;
+      return { name: definition.name, objectType, valueType, ...optional('minimum', finite(definition.minimum)), ...optional('maximum', finite(definition.maximum)), ...(valueType === 'ENUM' ? { values: stringList(definition.values) ?? [] } : {}), ...optional('default', attributeValue(definition.default)) };
+    }),
+    environmentVariables: list(data.environmentVariables, (variable): DbcEnvironmentVariable | undefined => {
+      if (typeof variable.name !== 'string' || !variable.name) return undefined;
+      const type = variable.type === 1 || variable.type === 2 ? variable.type : 0;
+      return {
+        name: variable.name, type, minimum: finite(variable.minimum) ?? 0, maximum: finite(variable.maximum) ?? 0, unit: text(variable.unit) ?? '', initialValue: finite(variable.initialValue) ?? 0, id: finite(variable.id) ?? 0,
+        accessType: text(variable.accessType) || 'DUMMY_NODE_VECTOR0', accessNodes: stringList(variable.accessNodes) ?? [],
+        ...optional('dataSize', finite(variable.dataSize)), ...optional('comment', text(variable.comment)), ...optional('attributes', attributes(variable.attributes)),
+        ...optional('nodeAttributes', nodeAttributes(variable.nodeAttributes)), ...optional('valueLabels', labels(variable.valueLabels)),
+      };
+    }),
+    independentSignals: Array.isArray(data.independentSignals) ? data.independentSignals.filter((item) => item && typeof item === 'object').map(coerceSignal) : undefined,
+    unknownStatements: stringList(data.unknownStatements),
+    sourceEncoding: DBC_SOURCE_ENCODINGS.find((encoding) => encoding === data.sourceEncoding),
+  });
 }
 
 /** E2E settings as saved. Values out of range are kept, so the Frame editor reports them instead of losing them. */

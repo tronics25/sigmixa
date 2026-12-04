@@ -1,0 +1,170 @@
+VERSION "1.2.3"
+
+
+NS_ : 
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	CAT_DEF_
+	CAT_
+	FILTER
+	BA_DEF_DEF_
+	EV_DATA_
+	ENVVAR_DATA_
+	SGTYPE_
+	SGTYPE_VAL_
+	BA_DEF_SGTYPE_
+	BA_SGTYPE_
+	SIG_TYPE_REF_
+	VAL_TABLE_
+	SIG_GROUP_
+	SIG_VALTYPE_
+	SIGTYPE_VALTYPE_
+	BO_TX_BU_
+	BA_DEF_REL_
+	BA_REL_
+	BA_DEF_DEF_REL_
+	BU_SG_REL_
+	BU_EV_REL_
+	BU_BO_REL_
+	SG_MUL_VAL_
+
+BS_: 500 : 12,34
+
+BU_: Engine Gateway Dashboard VeryLongNodeNameThatExceedsTheLi
+
+VAL_TABLE_ GearTable 3 "Drive" 2 "Neutral" 1 "Reverse" 0 "Park" ;
+VAL_TABLE_ OnOff 1 "On" 0 "Off" ;
+
+
+BO_ 256 EngineStatus: 8 Engine
+ SG_ EngineSpeed : 0|16@1+ (0.25,0) [0|16383.75] "rpm" Gateway,Dashboard
+ SG_ CoolantTemp : 23|8@0- (1,-40) [-40|87] "degC" Dashboard
+ SG_ Gear : 24|4@1+ (1,0) [0|3] "" Dashboard
+ SG_ Lamp : 28|1@1+ (1,0) [0|1] "" Dashboard
+
+BO_ 2566869221 ExtendedStatus: 8 Gateway
+ SG_ Ratio : 0|32@1- (1,0) [0|0] "" Dashboard
+ SG_ Precise : 32|32@1- (0.001,0) [-2147483.648|2147483.647] "m" Vector__XXX
+
+BO_ 2147484160 FdShort: 8 Engine
+ SG_ Counter : 0|8@1+ (1,0) [0|255] "" Dashboard
+
+BO_ 768 FdLong: 64 Engine
+ SG_ Big : 7|64@0- (1,0) [0|0] "" Dashboard
+ SG_ Single : 64|32@1- (1,0) [0|0] "m/s" Dashboard
+
+BO_ 512 Muxed: 8 Gateway
+ SG_ Mode M : 0|4@1+ (1,0) [0|15] "" Dashboard
+ SG_ Inner m3M : 4|4@1+ (1,0) [0|15] "" Dashboard
+ SG_ ValueA m1 : 8|8@1+ (1,0) [0|255] "" Dashboard
+ SG_ ValueB m2 : 8|16@1+ (0.1,0) [0|6553.5] "V" Dashboard
+ SG_ Leaf m5 : 24|8@1+ (1,0) [0|255] "" Dashboard
+ SG_ Plain : 56|8@1+ (1,0) [0|255] "" Dashboard
+
+BO_ 1024 LongMessageNameThatIsDefinitelyO: 8 VeryLongNodeNameThatExceedsTheLi
+ SG_ ThisSignalNameIsLongerThanThirty : 0|8@1+ (1,0) [0|255] "" Engine
+
+BO_ 2365484286 J1939Frame: 8 Engine
+ SG_ WheelSpeed : 0|16@1+ (0.00390625,0) [0|255.99609375] "km/h" Dashboard
+
+BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX
+ SG_ Orphan : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+BO_TX_BU_ 256 : Gateway,Dashboard;
+
+EV_ EngineMode: 0 [0|3] "" 1 1 DUMMY_NODE_VECTOR1 Engine,Gateway;
+EV_ EnvVarWithAVeryLongNameBeyondThe: 1 [0|100.5] "%" 0 2 DUMMY_NODE_VECTOR0 Vector__XXX;
+EV_ DataVar: 0 [0|0] "" 0 3 DUMMY_NODE_VECTOR8000 Dashboard;
+
+ENVVAR_DATA_ DataVar: 4;
+
+SGTYPE_ TempType : 8@1+ (1,-40) [-40|215] "degC" 0 , OnOff;
+CAT_DEF_ 1 Powertrain 0;
+
+CM_ "Network comment
+spanning two lines with a \"quote\"";
+CM_ BU_ Engine "The engine ECU";
+CM_ BO_ 256 "Engine status; sent every 10 ms";
+CM_ SG_ 256 EngineSpeed "Crankshaft speed";
+CM_ SG_ 512 Leaf "Selected by Inner";
+CM_ EV_ EngineMode "Mode of the engine";
+CM_ SG_ 3221225472 Orphan "Not sent in any frame";
+BA_DEF_  "BusType" STRING ;
+BA_DEF_  "ProtocolType" STRING ;
+BA_DEF_  "DBName" STRING ;
+BA_DEF_ BU_  "NodeLayerModules" STRING ;
+BA_DEF_ BU_  "ILUsed" ENUM  "No","Yes";
+BA_DEF_ BO_  "GenMsgCycleTime" INT 0 65535;
+BA_DEF_ BO_  "GenMsgSendType" ENUM  "Cyclic","NotUsed","IfActive","CyclicIfActive","CyclicAndSpontaneous","Spontaneous","NoMsgSendType";
+BA_DEF_ BO_  "VFrameFormat" ENUM  "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_ BO_  "GenMsgDelayTime" HEX 0 65535;
+BA_DEF_ SG_  "GenSigStartValue" FLOAT 0 10000000000;
+BA_DEF_ SG_  "GenSigSendType" ENUM  "Cyclic","OnWrite";
+BA_DEF_ SG_  "SystemSignalLongSymbol" STRING ;
+BA_DEF_ BO_  "SystemMessageLongSymbol" STRING ;
+BA_DEF_ BU_  "SystemNodeLongSymbol" STRING ;
+BA_DEF_ EV_  "SystemEnvVarLongSymbol" STRING ;
+BA_DEF_ EV_  "EnvPriority" INT 0 10;
+BA_DEF_REL_ BU_SG_REL_  "GenSigTimeoutTime" INT 0 65535;
+BA_DEF_REL_ BU_BO_REL_  "GenMsgTimeout" INT 0 65535;
+BA_DEF_REL_ BU_EV_REL_  "EnvAccess" ENUM  "Read","Write";
+BA_DEF_DEF_  "BusType" "CAN";
+BA_DEF_DEF_  "ProtocolType" "";
+BA_DEF_DEF_  "DBName" "";
+BA_DEF_DEF_  "NodeLayerModules" "";
+BA_DEF_DEF_  "ILUsed" "No";
+BA_DEF_DEF_  "GenMsgCycleTime" 0;
+BA_DEF_DEF_  "GenMsgSendType" "NoMsgSendType";
+BA_DEF_DEF_  "VFrameFormat" "StandardCAN";
+BA_DEF_DEF_  "GenMsgDelayTime" 0;
+BA_DEF_DEF_  "GenSigStartValue" 0;
+BA_DEF_DEF_  "GenSigSendType" "Cyclic";
+BA_DEF_DEF_  "SystemSignalLongSymbol" "";
+BA_DEF_DEF_  "SystemMessageLongSymbol" "";
+BA_DEF_DEF_  "SystemNodeLongSymbol" "";
+BA_DEF_DEF_  "SystemEnvVarLongSymbol" "";
+BA_DEF_DEF_  "EnvPriority" 5;
+BA_DEF_DEF_REL_ "GenSigTimeoutTime" 0;
+BA_DEF_DEF_REL_ "GenMsgTimeout" 100;
+BA_DEF_DEF_REL_ "EnvAccess" "Read";
+BA_ "BusType" "CAN FD";
+BA_ "ProtocolType" "";
+BA_ "DBName" "Full";
+BA_ "ILUsed" BU_ Engine 1;
+BA_ "NodeLayerModules" BU_ Gateway "CANoeILNVector.dll";
+BA_ "SystemNodeLongSymbol" BU_ VeryLongNodeNameThatExceedsTheLi "VeryLongNodeNameThatExceedsTheLimitOfCANdb";
+BA_ "GenMsgCycleTime" BO_ 256 10;
+BA_ "GenMsgSendType" BO_ 256 0;
+BA_ "GenMsgDelayTime" BO_ 256 255;
+BA_ "VFrameFormat" BO_ 2147484160 15;
+BA_ "VFrameFormat" BO_ 768 14;
+BA_ "GenMsgCycleTime" BO_ 768 100;
+BA_ "GenMsgSendType" BO_ 768 5;
+BA_ "VFrameFormat" BO_ 2365484286 3;
+BA_ "SystemMessageLongSymbol" BO_ 1024 "LongMessageNameThatIsDefinitelyOver32";
+BA_ "GenSigStartValue" SG_ 256 EngineSpeed 800.5;
+BA_ "GenSigSendType" SG_ 256 Gear 1;
+BA_ "GenSigStartValue" SG_ 512 Leaf 3;
+BA_ "SystemSignalLongSymbol" SG_ 1024 ThisSignalNameIsLongerThanThirty "ThisSignalNameIsLongerThanThirtyTwoCharacters";
+BA_ "EnvPriority" EV_ EngineMode 7;
+BA_ "SystemEnvVarLongSymbol" EV_ EnvVarWithAVeryLongNameBeyondThe "EnvVarWithAVeryLongNameBeyondThe32Limit";
+BA_REL_ "GenSigTimeoutTime" BU_SG_REL_ Dashboard SG_ 256 EngineSpeed 500;
+BA_REL_ "GenMsgTimeout" BU_BO_REL_ Gateway 256 250;
+BA_REL_ "EnvAccess" BU_EV_REL_ Engine EngineMode 1;
+VAL_ 256 Gear 3 "Drive" 2 "Neutral" 1 "Reverse" 0 "Park" ;
+VAL_ 256 Lamp 1 "On" 0 "Off" ;
+VAL_ 512 Mode 1 "A" 2 "B" 3 "Nested" ;
+VAL_ 512 Leaf 0 "Zero" ;
+VAL_ 3221225472 Orphan 0 "None" ;
+VAL_ EngineMode 0 "Off" 1 "Idle" 2 "Run" ;
+SIG_GROUP_ 256 EngineGroup 1 : EngineSpeed CoolantTemp;
+SIG_VALTYPE_ 2566869221 Ratio : 1;
+SIG_VALTYPE_ 768 Big : 2;
+SIG_VALTYPE_ 768 Single : 1;
+SG_MUL_VAL_ 512 ValueA Mode 1-1, 4-6;
+SG_MUL_VAL_ 512 ValueB Mode 2-2;
+SG_MUL_VAL_ 512 Inner Mode 3-3;
+SG_MUL_VAL_ 512 Leaf Inner 5-5;

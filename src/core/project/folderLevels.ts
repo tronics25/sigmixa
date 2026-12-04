@@ -82,6 +82,7 @@ export function composeWorkspace(levels: readonly LevelFile[], logs: readonly Wo
     id: folder, folder, name: path.posix.basename(folder), parentId: parentLevelOf(folders, folder) || undefined,
     sourcePaths: owned(folder), addedLogs: (project.addedLogs ?? []).map((file) => toWorkspace(folder, file)), frames: project.frames, viewState: project.viewStates[GROUP_VIEW_KEY],
     definitionDependencies: { plugins: [], pluginBindings: project.pluginBindings, externalCsvSources: csvToMemory(folder, project.externalCsvSources), lookupTables: project.lookupTables, calculations: project.calculations },
+    ...(project.database ? { database: project.database } : {}),
   }));
   return {
     ...root,
@@ -112,13 +113,13 @@ export function splitWorkspace(project: SigMixaProject, levelFolders: readonly s
   const normalize = (value: string) => isAbsolute(value) ? value : value.replace(/\\/g, '/');
   const ownerOf = (value: string, level?: string) => level !== undefined && result.has(level) ? level : isAbsolute(normalize(value)) ? '' : levelOf(folders, normalize(value));
   edit('', (level) => ({ ...level, ...(project.addedLogs?.length ? { addedLogs: project.addedLogs.map((file) => toLevel('', file)) } : {}), frames: project.frames, plugins: project.plugins, pluginBindings: project.pluginBindings, lookupTables: project.lookupTables, calculations: project.calculations,
-    externalCsvSources: project.externalCsvSources.map((source) => ({ ...source, path: toLevel('', source.path) })) }));
+    externalCsvSources: project.externalCsvSources.map((source) => ({ ...source, path: toLevel('', source.path) })), ...(project.database ? { database: project.database } : {}) }));
   for (const group of project.analysisGroups ?? []) {
     const folder = group.folder ?? group.id; if (!result.has(folder) || !folder) continue;
     const dependencies = group.definitionDependencies;
     edit(folder, (level) => ({ ...level, ...(group.addedLogs?.length ? { addedLogs: group.addedLogs.map((file) => toLevel(folder, file)) } : {}), frames: group.frames, pluginBindings: dependencies?.pluginBindings ?? [], lookupTables: dependencies?.lookupTables ?? [], calculations: dependencies?.calculations ?? [],
       externalCsvSources: (dependencies?.externalCsvSources ?? []).map((source) => ({ ...source, path: toLevel(folder, source.path) })),
-      viewStates: { ...level.viewStates, ...(group.viewState === undefined ? {} : { [GROUP_VIEW_KEY]: group.viewState }) } }));
+      viewStates: { ...level.viewStates, ...(group.viewState === undefined ? {} : { [GROUP_VIEW_KEY]: group.viewState }) }, ...(group.database ? { database: group.database } : {}) }));
   }
   for (const clip of project.clips) {
     const owner = ownerOf(clip.sourcePath);

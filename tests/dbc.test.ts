@@ -66,8 +66,9 @@ test('converts DBC Motorola sawtooth start bits both ways', () => {
 test('exports canonical DBC and round-trips supported Frame fields', () => {
   const imported = importDbc(sample).frames;
   const exported = exportDbc(imported);
-  assert.match(exported.text, /BO_ 291 VehicleStatus: 8 Vector__XXX/);
-  assert.match(exported.text, /BO_ 2566869221 ExtendedFrame: 12 Vector__XXX/);
+  // The sending node is kept (Vector__XXX only when there is none).
+  assert.match(exported.text, /BO_ 291 VehicleStatus: 8 ECU/);
+  assert.match(exported.text, /BO_ 2566869221 ExtendedFrame: 12 ECU/);
   assert.match(exported.text, /SG_ CoolantTemp : 23\|16@0-/);
   const roundTrip = importDbc(exported.text);
   assert.deepEqual(roundTrip.diagnostics, []);
@@ -92,7 +93,8 @@ test('round-trips extended multiplexing ranges', () => {
 test('normalizes names on export and reports skipped Derived Signals', () => {
   const frame = importDbc(sample).frames[0];
   const result = exportDbc([{ ...frame, name: 'Vehicle Status', derivedSignals: [{ id: 'derived', name: 'Speed kmh', unit: '', operation: { type: 'expression', expression: '[VehicleSpeed]' } }] }]);
-  assert.match(result.text, /BO_ 291 Vehicle_Status:/);
+  // Characters a DBC identifier cannot hold are dropped; the name itself is kept in SigMixaOriginalName.
+  assert.match(result.text, /BO_ 291 VehicleStatus:/); assert.match(result.text, /BA_ "SigMixaOriginalName" BO_ 291 "Vehicle Status";/);
   assert.deepEqual(result.diagnostics.map((item) => item.code), ['DBC_DERIVED_SIGNALS_SKIPPED']);
 });
 

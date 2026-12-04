@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { CURRENT_PROJECT_SCHEMA_VERSION, emptyProject, migrateProject, parseProjectJson, serializeProject, clipRange, type AnalysisGroup, type ClipDefinition, type SigMixaProject } from '../../core/project/schema';
 import { clipViewKey, composeWorkspace, addedLogsOf, isAddedOnlyLogFileName, GROUP_VIEW_KEY, LEVEL_DIRECTORY, LEVEL_FILE, locationLevel, logViewKey, parseLogViewKey, splitWorkspace, type LevelFile, type WorkspaceLog } from '../../core/project/folderLevels';
 import { findClip, type ClipRef, type LogMove } from '../../core/project/clipIdentity';
+import { decodeProjection } from '../../core/manual/manualDefinition';
 import { scanWorkspace } from './workspaceScan';
 import { t, errorText } from '../i18n';
 import { issuedLocation, SOURCE_SCHEME, sourceUri, type SourceLocation } from './sourceUri';
@@ -423,7 +424,8 @@ export class ProjectStore implements vscode.Disposable {
     const groupDefinitions = project.analysisGroups?.map(({ id, parentId, frames, sourcePaths, definitionDependencies }) => ({ id, parentId, frames, sourcePaths, definitionDependencies }));
     const nextFrameSignature = JSON.stringify([project.frames, groupDefinitions]);
     if (nextFrameSignature !== this.frameSignature) { this.frameSignature = nextFrameSignature; this.frameRevisionValue++; }
-    const nextAnalysisSignature = JSON.stringify([project.frames, groupDefinitions, project.plugins, project.pluginBindings, project.externalCsvSources, project.lookupTables, project.calculations]);
+    // Comments, attributes and nodes of Frames (and the DBC database) do not change decoding: editing them does not analyze again.
+    const nextAnalysisSignature = JSON.stringify([project.frames.map(decodeProjection), groupDefinitions?.map((group) => ({ ...group, frames: group.frames.map(decodeProjection) })), project.plugins, project.pluginBindings, project.externalCsvSources, project.lookupTables, project.calculations]);
     if (nextAnalysisSignature !== this.analysisSignature) { this.analysisSignature = nextAnalysisSignature; this.analysisRevisionValue++; }
     this.project = project;
     this.revisionValue++;
@@ -438,6 +440,6 @@ function levelJson(project: SigMixaProject): unknown {
 }
 function isEmptyLevel(level: SigMixaProject): boolean {
   // A link to a log elsewhere is content too: a level holding nothing but links must still be written.
-  return !level.addedLogs?.length && !level.frames.length && !level.plugins.length && !level.pluginBindings.length && !level.externalCsvSources.length && !level.clips.length && !level.lookupTables.length && !level.calculations.length && !Object.keys(level.viewStates).length;
+  return !level.addedLogs?.length && !level.database && !level.frames.length && !level.plugins.length && !level.pluginBindings.length && !level.externalCsvSources.length && !level.clips.length && !level.lookupTables.length && !level.calculations.length && !Object.keys(level.viewStates).length;
 }
 function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }

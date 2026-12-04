@@ -10,6 +10,10 @@ export type ByteOrder = 'little' | 'big';
 /** `float`: an IEEE 754 value of 32 or 64 bits (DBC SIG_VALTYPE_ 1 / 2). */
 export type SignalSignedness = 'unsigned' | 'signed' | 'float';
 
+/** A DBC attribute value: an ENUM value is kept as its value name (not its index); INT, HEX and FLOAT as numbers. */
+export type DbcAttributeValue = string | number;
+export type DbcAttributes = Readonly<Record<string, DbcAttributeValue>>;
+
 export interface ManualConversion {
   readonly type: 'scale-offset';
   readonly lsb: number;
@@ -32,6 +36,16 @@ export interface ManualSignalDefinition {
   readonly minimum?: number;
   readonly maximum?: number;
   readonly multiplexing?: { readonly type: 'multiplexer' } | { readonly type: 'conditional'; readonly ranges: readonly MultiplexerRange[] };
+  /** DBC: the nodes that receive the Signal (SG_ receivers, without Vector__XXX). */
+  readonly receivers?: readonly string[];
+  /** DBC: CM_ SG_. */
+  readonly comment?: string;
+  /** DBC: BA_ … SG_. */
+  readonly attributes?: DbcAttributes;
+  /** DBC: BA_REL_ … BU_SG_REL_, by node. */
+  readonly nodeAttributes?: Readonly<Record<string, DbcAttributes>>;
+  /** DBC: the VAL_TABLE_ the value labels came from; the labels themselves are `valueLabels`. */
+  readonly valueTableName?: string;
 }
 
 export interface MultiplexerRange { readonly from: number; readonly to: number }
@@ -64,6 +78,33 @@ export interface ManualFrameDefinition {
   readonly origin?: { readonly type: 'manual' } | { readonly type: 'plugin'; readonly pluginId: string };
   /** AUTOSAR E2E protection to check in logs: profile, CRC and counter Signals, Data ID. Absent: not checked. */
   readonly e2e?: E2EConfig;
+  /** DBC: the sending node (BO_ …; absent for Vector__XXX). */
+  readonly transmitter?: string;
+  /** DBC: further sending nodes (BO_TX_BU_). */
+  readonly extraTransmitters?: readonly string[];
+  /** DBC: CM_ BO_. */
+  readonly comment?: string;
+  /** DBC: BA_ … BO_, without the attributes kept as fields (GenMsgCycleTime, VFrameFormat …). */
+  readonly attributes?: DbcAttributes;
+  /** DBC: BA_REL_ … BU_BO_REL_, by node. */
+  readonly nodeAttributes?: Readonly<Record<string, DbcAttributes>>;
+  /** A CAN FD Frame of 8 bytes or less (DBC VFrameFormat StandardCAN_FD / ExtendedCAN_FD); a longer Frame is always CAN FD. */
+  readonly canFd?: boolean;
+  /** DBC: SIG_GROUP_, by Signal ID so that renamed Signals stay in their group. */
+  readonly signalGroups?: readonly ManualSignalGroup[];
+  /** DBC statements of this Frame that SigMixa cannot decode (the Signals of nested multiplexing), verbatim, written back on export. */
+  readonly unsupportedStatements?: readonly string[];
+}
+
+export interface ManualSignalGroup { readonly name: string; readonly repetitions: number; readonly signalIds: readonly string[] }
+
+/**
+ * The part of a Frame definition that decoding depends on: without comments, attributes, nodes and Signal groups, so
+ * editing those does not decode the logs again.
+ */
+export function decodeProjection(frame: ManualFrameDefinition): ManualFrameDefinition {
+  const { comment: _comment, attributes: _attributes, nodeAttributes: _nodeAttributes, transmitter: _transmitter, extraTransmitters: _extraTransmitters, signalGroups: _signalGroups, unsupportedStatements: _unsupported, ...rest } = frame;
+  return { ...rest, signals: rest.signals.map(({ comment: _c, attributes: _a, nodeAttributes: _n, receivers: _r, valueTableName: _v, ...signal }) => signal) };
 }
 
 export interface ValidationResult {
@@ -170,8 +211,9 @@ export function createManualSignal(
 ): ManualSignalDefinition {
   const previousEnd = previous ? previous.byteOffset * 8 + previous.bitOffset + previous.lengthBits : 0;
   // A new Signal takes over everything from the one above it except its name and its position: Signals next to each other
-  // are usually of the same kind. There can be only one Multiplexer, so that role is not taken over.
-  const { multiplexing, ...inherited } = previous ?? { unit: '', lengthBits: 8, signedness: 'unsigned' as const, byteOrder: 'little' as const, conversion: { type: 'scale-offset' as const, lsb: 1, lsbText: '1', offset: 0 }, multiplexing: undefined };
+  // are usually of the same kind. There can be only one Multiplexer, so that role is not taken over; nor are the DBC
+  // comment and attributes, which describe that one Signal.
+  const { multiplexing, comment: _comment, attributes: _attributes, nodeAttributes: _nodeAttributes, ...inherited } = previous ?? { unit: '', lengthBits: 8, signedness: 'unsigned' as const, byteOrder: 'little' as const, conversion: { type: 'scale-offset' as const, lsb: 1, lsbText: '1', offset: 0 }, multiplexing: undefined };
   return {
     ...structuredClone(inherited),
     ...(multiplexing?.type === 'conditional' ? { multiplexing: structuredClone(multiplexing) } : {}),

@@ -1,5 +1,20 @@
 # Change Log
 
+## Unreleased
+
+- DBC import now keeps everything a DBC holds, and DBC export writes it back: the sending and receiving nodes of Frames and Signals, comments (`CM_`) of the network, nodes, Frames, Signals and environment variables, attributes of every kind with their definitions and defaults (`BA_DEF_`, `BA_DEF_DEF_`, `BA_`, and the node relation forms `BA_DEF_REL_` / `BA_REL_`), value tables (`VAL_TABLE_`), Signal groups (`SIG_GROUP_`), further senders (`BO_TX_BU_`), environment variables (`EV_`, `ENVVAR_DATA_`), Signals that no Frame sends (`VECTOR__INDEPENDENT_SIG_MSG`, which was reported as an invalid CAN ID before), the version, new symbols and bit timing. Statements SigMixa does not read, such as `SGTYPE_` or `CAT_DEF_`, are kept as written and exported again. Importing a DBC and exporting it gives a DBC with the same content.
+- Names that a DBC cannot hold, such as Japanese names, are exported as ASCII names (the characters a DBC identifier cannot hold are dropped; `Frame_<ID>`, `Signal_<n>`, `Node_<n>` or `EnvVar_<n>` when none are left), and the original name is kept in the attribute `SigMixaOriginalName`. Importing such a DBC gives the original names back. Before, these names were exported with `_` for every such character.
+- Long names written with `SystemSignalLongSymbol`, `SystemMessageLongSymbol`, `SystemNodeLongSymbol` or `SystemEnvVarLongSymbol` are imported in full. On export a name longer than 32 characters is shortened, with its full name in that attribute, as CANdb++ does.
+- `VFrameFormat` is read: a CAN FD Frame of 8 bytes or less is now known as CAN FD, and `ExtendedCAN` marks a Frame extended even without the extended-ID flag.
+- Signals of nested multiplexing are still not decoded, but their definitions are kept and written back on export.
+- When a Frame uses extended multiplexing, DBC export now writes `SG_MUL_VAL_` for each of its multiplexed Signals, so tools such as cantools find every Signal's multiplexer.
+- Anything in a DBC that cannot be attached to what it refers to (such as a comment for an unknown Frame) is kept and listed in the diagnostics instead of being skipped.
+- Importing a second DBC merges its nodes, attribute definitions, value tables and environment variables with those already imported, following the same **Replace** / **Skip duplicates** choice as for Frames.
+- Exporting one Frame writes only the nodes, attribute definitions and value tables it uses.
+- Changing a comment, attribute or node of a Frame does not decode the logs again.
+- Large DBC files import faster: value labels were looked up in time growing with the square of the file size.
+- Projects without DBC data are saved exactly as before.
+
 ## 2.6.0 - 2026-12-01
 
 - Added **condition search**. Write a condition such as `[Engine].[Speed] > 3000 and [Gear] == "D"` to find the moments it holds. Name a Signal as `[Frame].[Signal]` (or `[Signal]` when only one Frame has that name), compare with `>` `>=` `<` `<=` `==` `!=`, test for a change with `changes`, combine with `and`, `or` and `not`, and add `for 3s` to require that it lasts. Frame fields such as `id`, `ch`, `dir`, `dlc`, `data[n]` and `time` can be used too. While you type, the box offers Signal names, comparisons and values, and a condition that cannot be used is marked with the reason. A form under the box builds the same condition without typing.
