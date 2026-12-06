@@ -112,14 +112,13 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-main[data-section=network] .common-sheet-column{flex:0 0 auto;padding:0}
 .common-main[data-section=network] .common-records{overflow:visible auto;flex:none}
 .common-main[data-section=network]>.common-sheet-column>fieldset{padding:0;margin:0}
-.network-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sm-space-xl)}
-.network-top h3{margin:0 0 var(--sm-space-sm);font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold)}
+.network-overview{max-width:60em}
+.network-overview h3{margin:0 0 var(--sm-space-sm);font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold)}
 .network-identity{display:grid;grid-template-columns:minmax(5em,12em) minmax(0,1fr);gap:var(--sm-space-md)}
 .network-identity textarea{resize:vertical}
-.network-attributes>div>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(12em,1fr));column-gap:var(--sm-space-lg);align-items:end}
-.network-attributes>div>div>select{grid-column:1/-1;justify-self:start;width:auto;margin-top:var(--sm-space-sm)}
-.network-top label{margin:0 0 var(--sm-space-sm)}
-@container (max-width:700px){.network-top{grid-template-columns:minmax(0,1fr)}}
+.network-overview label{margin:0 0 var(--sm-space-sm)}
+.common-records td .attribute-value{white-space:nowrap}
+.common-records td .attribute-value :is(input,select){min-width:8em}
 .common-main>#app{flex:1;min-height:0;overflow:clip}
 .common-main #content{padding:0;min-height:0;overflow:auto}
 .common-main #signal-details{position:static;height:100%}

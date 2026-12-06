@@ -1,6 +1,8 @@
 import { field } from '../shared/definitionField';
-import { initialAttributeValue, isManagedAttribute, parseAttributeValue, shownAttributeDefinitions, shownAttributes, withAttribute, withNodeAttributes } from '../../core/dbc/attributeEditing';
-import type { DbcAttributeDefinition, DbcAttributes, DbcAttributeObjectType, DbcAttributeValue, DbcNodeAttributes, DbcRelationObjectType } from '../../core/dbc/database';
+import { initialAttributeValue, parseAttributeValue, shownAttributeDefinitions, shownAttributes, withAttribute, withNodeAttributes } from '../../core/dbc/attributeEditing';
+import { DBC_ATTRIBUTE_VALUE_TYPES, type DbcAttributeDefinition, type DbcAttributes, type DbcAttributeObjectType, type DbcAttributeValue, type DbcAttributeValueType, type DbcNodeAttributes, type DbcRelationObjectType } from '../../core/dbc/database';
+import { parseValueLabelText } from '../../core/manual/valueLabelText';
+import { parseValueLabelRaw } from '../../core/manual/manualDefinition';
 import { NO_NODE } from '../../core/dbc/dbcText';
 import type { PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
 import { iconButton } from '../shared/iconButton';
@@ -58,68 +60,135 @@ export function attributeInput(definition: DbcAttributeDefinition | undefined, v
   return control;
 }
 
-let requested: { readonly type: DbcAttributeObjectType; readonly name: string } | undefined;
+let requested: { readonly type: DbcAttributeObjectType; readonly name: string; readonly value: string } | undefined;
 /**
  * Runs render with a newly defined attribute pending: the attribute list of that object type built during it sets the
- * attribute to its initial value, as choosing it from "Set attribute" does.
+ * attribute to the value typed with its definition (or, if none fits, its initial value).
  */
-export function withNewAttribute(type: DbcAttributeObjectType, name: string, render: () => void): void {
-  requested = { type, name };
+export function withNewAttribute(type: DbcAttributeObjectType, name: string, value: string, render: () => void): void {
+  requested = { type, name, value };
   try { render(); } finally { requested = undefined; }
 }
 
+/** What "Define new attribute…" asks for; ENUM choices are typed like value labels, 0:No, 1:Yes. */
+export interface NewAttribute { readonly name: string; readonly valueType: DbcAttributeValueType; readonly values?: string[]; readonly value: string }
 export interface AttributeFieldOptions {
-  /** Adds "Define new attribute…" to the "Set attribute" list. */
-  readonly define?: () => void;
-  /** Shows every defined attribute, those not set with their default as a placeholder (the network's attributes). */
-  readonly showUnset?: boolean;
-  /** Attributes SigMixa reserves for its own fields on this object type, shown here anyway. */
-  readonly include?: readonly string[];
+  /** Adds "Define new attribute…" to the "Set attribute" list: the definition is typed in a row that opens there. */
+  readonly define?: (attribute: NewAttribute) => void;
+}
+
+/** ENUM choices typed as 0:No, 1:Yes. The DBC index of a choice is its position, so the numbers must be 0, 1, 2 … */
+export function parseChoices(text: string): string[] | undefined {
+  const parsed = parseValueLabelText(text);
+  if ('error' in parsed) return undefined;
+  const entries = Object.entries(parsed.values).map(([raw, label]) => [parseValueLabelRaw(raw), label] as const);
+  entries.sort((a, b) => (a[0] ?? 0n) < (b[0] ?? 0n) ? -1 : 1);
+  return entries.length && entries.every(([raw], index) => raw === BigInt(index)) ? entries.map(([, label]) => label) : undefined;
+}
+
+/** One row for a new attribute: name, type and value (choices for ENUM). Enter or leaving it defines it; Esc cancels. */
+function newAttributeRow(existing: readonly string[], done: (attribute?: NewAttribute) => void): HTMLElement {
+  const row = el('div'); row.className = 'property-row new-attribute';
+  const name = el('input'); name.placeholder = t('Name', '名前'); name.setAttribute('aria-label', t('New attribute name', '新しい属性の名前'));
+  const type = el('select'); type.setAttribute('aria-label', t('Type', '型'));
+  for (const item of DBC_ATTRIBUTE_VALUE_TYPES) type.add(new Option(item, item));
+  const value = el('input'); value.setAttribute('aria-label', t('Value', '値'));
+  const status = el('small'); status.setAttribute('role', 'status'); status.className = 'new-attribute-status';
+  function check(): NewAttribute | undefined {
+    const valueType = type.value as DbcAttributeValueType;
+    value.placeholder = valueType === 'ENUM' ? '0:No, 1:Yes' : t('Value', '値');
+    value.setAttribute('aria-label', valueType === 'ENUM' ? t('Choices', '選択肢') : t('Value', '値'));
+    const nameError = !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name.value) ? (name.value ? t('Use letters, digits and _ (not starting with a digit).', '英数字と _ で入力してください（先頭は数字以外）。') : ' ')
+      : existing.includes(name.value) ? t('This attribute is already defined.', 'この属性はすでに定義されています。') : '';
+    const choices = valueType === 'ENUM' ? parseChoices(value.value) : undefined;
+    const definition: DbcAttributeDefinition = { name: name.value, objectType: '', valueType, ...(choices ? { values: choices } : {}) };
+    const valueError = valueType === 'ENUM' ? (choices ? '' : t('Enter the choices as 0:No, 1:Yes.', '選択肢を 0:No, 1:Yes の形で入力してください。'))
+      : value.value && 'error' in parseAttributeValue(definition, value.value) ? t('Check the attribute type and range.', '属性の型と範囲を確認してください。') : '';
+    // Marked, not made :invalid: an unfinished row is not an unsaved edit of the object.
+    name.setAttribute('aria-invalid', String(!!nameError.trim())); value.setAttribute('aria-invalid', String(!!valueError && (!!value.value || valueType !== 'ENUM')));
+    status.textContent = nameError.trim() || (value.value || valueType !== 'ENUM' ? valueError : '');
+    if (nameError || valueError) return undefined;
+    return { name: name.value, valueType, ...(choices ? { values: choices } : {}), value: valueType === 'ENUM' ? choices![0] : value.value };
+  }
+  let finished = false;
+  function finish(attribute?: NewAttribute): void { if (finished) return; finished = true; done(attribute); }
+  // The row's own typing is not an edit of the object until the attribute is defined.
+  for (const event of ['input', 'change']) row.addEventListener(event, item => { item.stopPropagation(); check(); });
+  row.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(); }
+    else if (event.key === 'Enter') {
+      event.preventDefault(); event.stopPropagation();
+      const attribute = check();
+      if (attribute) finish(attribute); else { value.setAttribute('aria-invalid', String(name.getAttribute('aria-invalid') !== 'true')); (name.getAttribute('aria-invalid') === 'true' || !name.value ? name : value).focus(); }
+    }
+  });
+  row.addEventListener('focusout', event => {
+    if (row.contains(event.relatedTarget as Node | null)) return;
+    queueMicrotask(() => {
+      if (row.contains(document.activeElement) || !row.isConnected) return;
+      // Leaving a row with only a name typed still defines it; an empty row is dropped.
+      if (!name.value) { finish(); return; }
+      const attribute = check();
+      if (attribute) finish(attribute);
+    });
+  });
+  const fields = el('div'); fields.className = 'new-attribute-fields';
+  fields.append(name, type, value);
+  row.append(fields, status);
+  check();
+  queueMicrotask(() => name.focus());
+  return row;
 }
 
 export function attributeFields(catalog: PropertyCatalog, type: DbcAttributeObjectType, values: DbcAttributes | undefined,
   update: (next: DbcAttributes | undefined) => void, editValue?: (next: DbcAttributes | undefined) => void, live = !!editValue,
   options: AttributeFieldOptions = {}): HTMLElement {
-  const include = options.include ?? [];
-  const body = el('div'), definitions = [...shownAttributeDefinitions(catalog, type),
-    ...(catalog.attributeDefinitions ?? []).filter(def => def.objectType === type && include.includes(def.name))];
+  const body = el('div'), definitions = shownAttributeDefinitions(catalog, type);
   const updateOne = (key: string, value?: string | number) => update(withAttribute(values, key, value));
-  const row = (key: string, control: HTMLElement, remove?: HTMLElement) => {
-    const item = el('div'); item.className = 'property-row'; item.dataset.attributeName = key;
-    item.append(field(key, control)); if (remove) item.append(remove); body.append(item);
-  };
-  const setValue = (key: string) => (next: DbcAttributeValue | undefined) => {
-    values = withAttribute(values, key, next);
-    (editValue ?? update)(values);
-  };
-  for (const [key, value] of [...shownAttributes(values, type), ...Object.entries(values ?? {}).filter(([key]) => include.includes(key) && isManagedAttribute(type, key))]) {
+  for (const [key, value] of shownAttributes(values, type)) {
     const def = definitions.find(item => item.name === key);
-    row(key, attributeInput(def, value, setValue(key), false, live),
-      iconButton(button('', () => updateOne(key)), 'close', t('Remove ' + key, key + ' を外す')));
-  }
-  if (options.showUnset) for (const def of definitions) {
-    if (!Object.hasOwn(values ?? {}, def.name)) row(def.name, attributeInput(def, undefined, setValue(def.name), true, live));
+    const control = attributeInput(def, value, next => {
+      values = withAttribute(values, key, next);
+      (editValue ?? update)(values);
+    }, false, live);
+    const remove = iconButton(button('', () => updateOne(key)), 'close', t('Remove ' + key, key + ' を外す'));
+    const row = el('div'); row.className = 'property-row'; row.dataset.attributeName = key;
+    row.append(field(key, control), remove); body.append(row);
   }
   const add = el('select'); add.add(new Option(t('+ Set attribute…', '＋ 属性を設定…'), ''));
   add.dataset.addAttribute = '';
-  for (const def of definitions) if (!Object.hasOwn(values ?? {}, def.name) && !options.showUnset) add.add(new Option(def.name));
+  for (const def of definitions) if (!Object.hasOwn(values ?? {}, def.name)) add.add(new Option(def.name));
   const define = '\u0000define';
   if (options.define) {
     if (add.length > 1) { const line = new Option('──────────', ''); line.disabled = true; add.add(line); }
     add.add(new Option(t('Define new attribute…', '新しい属性を定義…'), define));
   }
   add.disabled = add.length === 1; add.setAttribute('aria-label', t('Set attribute', '属性を設定'));
+  // Choosing "Define new attribute…" changes nothing on the object yet.
+  for (const type of ['input', 'change']) add.addEventListener(type, event => { if (add.value === define) event.stopPropagation(); });
   add.onchange = () => {
-    if (add.value === define) { add.value = ''; options.define!(); return; }
+    if (add.value === define) {
+      add.value = ''; add.hidden = true;
+      const existing = (catalog.attributeDefinitions ?? []).filter(def => def.objectType === type).map(def => def.name);
+      const row = newAttributeRow(existing, attribute => {
+        row.remove(); add.hidden = false;
+        if (attribute) options.define!(attribute); else add.focus();
+      });
+      add.before(row);
+      return;
+    }
     const def = definitions.find(item => item.name === add.value); if (def) updateOne(def.name, initialAttributeValue(def));
   };
   if (add.length > 1) body.append(add);
   if (!body.childElementCount) body.hidden = true;
   const pending = requested?.type === type ? definitions.find(item => item.name === requested!.name) : undefined;
   if (pending && !Object.hasOwn(values ?? {}, pending.name)) {
+    const typed = requested!.value;
     requested = undefined;
+    const parsed = typed ? parseAttributeValue(pending, typed) : undefined;
     // After the caller has placed the list: setting the value may render it again.
-    queueMicrotask(() => updateOne(pending.name, initialAttributeValue(pending)));
+    queueMicrotask(() => updateOne(pending.name, parsed && 'value' in parsed ? parsed.value : initialAttributeValue(pending)));
   }
   return body;
 }

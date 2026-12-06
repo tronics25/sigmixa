@@ -122,10 +122,10 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);
       else if (message.type === 'defineAttribute') void (async () => {
-        let name: string | undefined;
-        try { name = await defineAttribute(this.store, message.objectType); }
-        catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); }
-        await this.send(panel, { type: 'attributeDefined', objectType: message.objectType, name, catalog: this.properties().catalog });
+        let error: string | undefined;
+        try { await defineAttribute(this.store, message); }
+        catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
+        await this.send(panel, { type: 'attributeDefined', objectType: message.objectType, name: error ? undefined : message.name, error, catalog: this.properties().catalog });
       })();
     });
     if (focusSignalId) this.pendingFocus.set(panel,focusSignalId);

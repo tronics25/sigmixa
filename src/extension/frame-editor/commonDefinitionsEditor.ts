@@ -5,10 +5,31 @@ import type { FrameDefinitionEditor } from './frameDefinitionEditor';
 import { networkFields } from '../../core/dbc/commonMetadata';
 import { applyDefinitionIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import * as vscode from 'vscode';
+import type { DbcAttributeObjectType, DbcAttributes, DbcNodeAttributes } from '../../core/dbc/database';
+import type { ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
 import type { AttributeDefined, LabelMessage, LabelPage, CommonSaveResult, CommonListState, ValueTableUse } from './labelProtocol';
+
+/** How many objects have each attribute set, by JSON [objectType, name]: shown beside definitions whose values are set elsewhere. */
+function attributeCounts(project: ProjectStore['current']): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const add = (type: DbcAttributeObjectType, attributes: DbcAttributes | undefined) => {
+    for (const name of Object.keys(attributes ?? {})) { const key = JSON.stringify([type, name]); counts[key] = (counts[key] ?? 0) + 1; }
+  };
+  const relations = (type: DbcAttributeObjectType, values: DbcNodeAttributes | undefined) => { for (const item of Object.values(values ?? {})) add(type, item); };
+  const db = project.database;
+  add('', db?.attributes);
+  for (const node of db?.nodes ?? []) add('BU_', node.attributes);
+  for (const variable of db?.environmentVariables ?? []) { add('EV_', variable.attributes); relations('BU_EV_REL_', variable.nodeAttributes); }
+  const signals = (items: readonly ManualSignalDefinition[]) => { for (const signal of items) { add('SG_', signal.attributes); relations('BU_SG_REL_', signal.nodeAttributes); } };
+  signals(db?.independentSignals ?? []);
+  for (const frame of [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)]) {
+    add('BO_', frame.attributes); relations('BU_BO_REL_', frame.nodeAttributes); signals(frame.signals);
+  }
+  return counts;
+}
 
 export class CommonDefinitionsEditor implements vscode.Disposable {
   private common?: vscode.WebviewPanel;
@@ -45,7 +66,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     for (const signal of db?.independentSignals ?? []) {
       if (signal.labelSource) tableUses.push({table:signal.labelSource.table,signalId:signal.id,label:signal.name});
     }
-    return { type: 'common', tableUses, frames, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], independentSignals: db?.independentSignals ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], network: networkFields(db), attributeDefinitions: db?.attributeDefinitions ?? [] };
+    return { type: 'common', tableUses, attributeCounts: attributeCounts(this.store.current), frames, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], independentSignals: db?.independentSignals ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], network: networkFields(db), attributeDefinitions: db?.attributeDefinitions ?? [] };
   }
 
   open(): void {
@@ -79,10 +100,10 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       if (message.type === 'copyIndependent') { await this.copyIndependent(message.id); return; }
       if (message.type === 'changeIdentity') { await this.changeIdentity(panel, message); return; }
       if (message.type === 'defineAttribute') {
-        let name: string | undefined;
-        try { name = await defineAttribute(this.store, message.objectType); }
-        catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); }
-        await panel.webview.postMessage({ type: 'attributeDefined', objectType: message.objectType, name, page: this.page } satisfies AttributeDefined);
+        let error: string | undefined;
+        try { await defineAttribute(this.store, message); }
+        catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
+        await panel.webview.postMessage({ type: 'attributeDefined', objectType: message.objectType, name: error ? undefined : message.name, error, page: this.page } satisfies AttributeDefined);
         return;
       }
       let name = '';
@@ -131,13 +152,11 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     const respond = (ok: boolean, name = '', error = '') =>
       panel.webview.postMessage({ type: 'commonSaved', ok, name, error, page: this.page } satisfies CommonSaveResult);
     try {
-      const replacement = action === 'rename' ? await vscode.window.showInputBox({
-        title: target.kind === 'node' ? t('Rename node', 'ノード名を変更') : t('Rename attribute', '属性名を変更'),
-        value: target.name,
-        validateInput: value => value.trim() && value === value.trim() ? undefined
-          : t('Enter a name without leading or trailing spaces.', '前後に空白のない名前を入力してください。'),
-      }) : undefined;
+      // The new name is typed in the table's name cell.
+      const replacement = action === 'rename' ? request.replacement : undefined;
       if (action === 'rename' && (replacement === undefined || replacement === target.name)) { await respond(false); return; }
+      if (replacement !== undefined && (!replacement.trim() || replacement !== replacement.trim()))
+        throw new Error(t('Enter a name without leading or trailing spaces.', '前後に空白のない名前を入力してください。'));
       const edit: DefinitionIdentityEdit = { target, replacement };
       const plan = (project: ProjectStore['current']) => {
         const result = applyDefinitionIdentity(project, edit);

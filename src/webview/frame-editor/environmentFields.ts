@@ -1,7 +1,7 @@
 import type { DbcEnvironmentVariable } from '../../core/dbc/database';
 import type { LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { t } from '../shared/i18n';
-import { attributeFields, commentField, nodeField, relationAttributeFields } from './propertyFields';
+import { attributeFields, commentField, nodeField, relationAttributeFields, type NewAttribute } from './propertyFields';
 import { field, headerFields, panelGroup } from '../shared/definitionField';
 import { el, grid } from './valueLabelGrid';
 import { choiceCell, numberCell, textCell, type DefinitionRow } from './definitionRow';
@@ -14,7 +14,7 @@ function accessName(code: string): string {
   return accessNames[Number(match[2])] + (match[1] ? ' (' + match[1] + match[2] + ')' : '');
 }
 
-export function environmentRow(page: LabelPage, before: DbcEnvironmentVariable | undefined, changed: () => void, defineAttribute?: () => void): DefinitionRow {
+export function environmentRow(page: LabelPage, before: DbcEnvironmentVariable | undefined, changed: () => void, defineAttribute?: (attribute: NewAttribute) => void): DefinitionRow {
   const name = textCell(t('Name', '名前'), before?.name ?? ''); name.required = true;
   const type = choiceCell(t('Type', '型'), [['0', t('Integer','整数')],['1',t('Float','浮動小数点')],['2',t('String','文字列')]], String(before?.type ?? 0));
   const unit = textCell(t('Unit','単位'), before?.unit ?? '');

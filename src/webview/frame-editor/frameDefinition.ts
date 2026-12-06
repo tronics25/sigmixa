@@ -11,7 +11,7 @@ import { bitTile, BIT_TILE_STYLES } from './bitTile';
 import { field, headerFields, panelGroup } from '../shared/definitionField';
 import type { PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
 import { signalGroupFields } from './signalGroups';
-import { attributeFields, commentField, nodeField, relationAttributeFields, withNewAttribute } from './propertyFields';
+import { attributeFields, commentField, nodeField, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
 import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
@@ -154,7 +154,7 @@ function inspectSignal(id?: string, reveal = false): void {
       propertiesBody.append(panelGroup(t('Multiplexing', 'マルチプレクス'), el('p', activation)));
     }
     propertiesBody.append(panelGroup(attrs, attributeFields(propertyCatalog, 'SG_', direct.attributes, attributes => change({ attributes }),
-      attributes => change({ attributes }, true), false, { define: () => requestAttribute('SG_') }),
+      attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('SG_', attribute) }),
       relationAttributeFields(propertyCatalog, 'BU_SG_REL_', direct.nodeAttributes, direct.receivers ?? [], relationSelection,
         nodeAttributes => change({ nodeAttributes }, true))));
     if (independent) {
@@ -188,7 +188,7 @@ function inspectSignal(id?: string, reveal = false): void {
         field(t('Match by J1939 PGN', 'J1939 PGNで照合'), j1939),
         commentField(frame.comment, comment => change({ comment }, true))),
       panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
-        attributes => change({ attributes }, true), false, { define: () => requestAttribute('BO_') }),
+        attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute) }),
       relationAttributeFields(propertyCatalog, 'BU_BO_REL_', frame.nodeAttributes, senders, relationSelection,
         nodeAttributes => change({ nodeAttributes }, true))));
     propertiesBody.append(panelGroup(t('Signal groups', 'シグナルグループ'), signalGroupFields(frame, selectedGroup, (groups, selected) => {
@@ -197,14 +197,18 @@ function inspectSignal(id?: string, reveal = false): void {
     })), buildE2ESection(frame));
   }
 }
-/** Asks VS Code for a new attribute's name and type; the answer (attributeDefined) sets it on what is inspected. */
-function requestAttribute(objectType: 'BO_' | 'SG_'): void {
-  vscode.postMessage({ type: 'defineAttribute', objectType });
+/** The value typed with the attribute being defined, set once the extension has defined it (attributeDefined). */
+let definingValue = '';
+function requestAttribute(objectType: 'BO_' | 'SG_', attribute: NewAttribute): void {
+  definingValue = attribute.value;
+  vscode.postMessage({ type: 'defineAttribute', objectType, name: attribute.name, valueType: attribute.valueType, values: attribute.values });
 }
-function attributeDefined(objectType: DbcAttributeObjectType, name: string | undefined, catalog: PropertyCatalog): void {
+function attributeDefined(objectType: DbcAttributeObjectType, name: string | undefined, error: string | undefined, catalog: PropertyCatalog): void {
   propertyCatalog = catalog; renderedProperties = '';
-  if (name) withNewAttribute(objectType, name, () => inspectSignal(inspectedSignalId));
+  if (name) withNewAttribute(objectType, name, definingValue, () => inspectSignal(inspectedSignalId));
   else inspectSignal(inspectedSignalId);
+  // Refused definitions are rare (a namesake's default that does not fit): say why where the row was.
+  if (error) propertiesBody.querySelector('[data-add-attribute]')?.parentElement?.append(Object.assign(el('p', error), { className: 'error', role: 'status' }));
 }
 function setValueTables(tables: readonly DbcValueTable[] = []): void {
   if (JSON.stringify(tables) === JSON.stringify(valueTables)) return;
@@ -1355,8 +1359,8 @@ function sortSignalsForPageEntry(): void {
 window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | LabelPage | CommonSaveResult | AttributeDefined>) => {
   const message = event.data;
   if (message.type === 'attributeDefined') {
-    if ('page' in message) { lastPage = message.page; independentShell?.update(message.page); attributeDefined(message.objectType, message.name, message.page); }
-    else attributeDefined(message.objectType, message.name, message.catalog ?? {});
+    if ('page' in message) { lastPage = message.page; independentShell?.update(message.page); attributeDefined(message.objectType, message.name, message.error, message.page); }
+    else attributeDefined(message.objectType, message.name, message.error, message.catalog ?? {});
     return;
   }
   if (independent && (message.type === 'common' || message.type === 'commonSaved')) {

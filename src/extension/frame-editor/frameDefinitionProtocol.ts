@@ -2,6 +2,7 @@ import type { DbcAttributeObjectType, DbcDatabase, DbcValueTable } from '../../c
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import type { DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
+import type { DefineAttributeRequest } from './labelProtocol';
 
 
 export type PropertyCatalog = Pick<DbcDatabase, 'attributeDefinitions' | 'nodes'>;
@@ -12,8 +13,7 @@ export type FrameEditorToExtension =
   | { readonly type: 'saveViewState'; readonly widths: Readonly<Record<string, number>> }
   /** A breadcrumb step: opens the Frame definitions page of that level ('' = the workspace). */
   | { readonly type: 'openList'; readonly level: string }
-  /** Asks for a new attribute's name and type, then defines it for objectType. */
-  | { readonly type: 'defineAttribute'; readonly objectType: DbcAttributeObjectType };
+  | DefineAttributeRequest;
 
 export type FrameEditorToWebview =
   | { readonly type: 'init'; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>> }
@@ -23,6 +23,6 @@ export type FrameEditorToWebview =
   | { readonly type: 'tableRenamed'; readonly from: string; readonly to: string }
   | { readonly type: 'identityChanged'; readonly edit: DefinitionIdentityEdit; readonly identityRevision: number }
   | { readonly type: 'appendSignal'; readonly signal: ManualSignalDefinition }
-  /** The answer to defineAttribute: the new attribute's name, or none when cancelled or refused. */
-  | { readonly type: 'attributeDefined'; readonly objectType: DbcAttributeObjectType; readonly name?: string; readonly catalog?: PropertyCatalog }
+  /** The answer to defineAttribute: the new attribute's name, or the reason it was refused. */
+  | { readonly type: 'attributeDefined'; readonly objectType: DbcAttributeObjectType; readonly name?: string; readonly error?: string; readonly catalog?: PropertyCatalog }
   | { readonly type: 'saveResult'; readonly revision: number; readonly identityRevision?: number; readonly saved: boolean; readonly diagnostics: readonly Diagnostic[]; readonly frame?: ManualFrameDefinition };

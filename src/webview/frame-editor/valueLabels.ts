@@ -1,11 +1,11 @@
 import { FRAME_TABLE_STYLES, definitionTableHeading } from './frameTable';
 import { categories, definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
 import type { AttributeDefined, CommonListState, CommonSection, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
-import type { DbcAttributeObjectType } from '../../core/dbc/database';
+import type { DbcAttributeObjectType, DbcAttributeValue } from '../../core/dbc/database';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { showActionMenu } from '../shared/contextMenu';
 import { iconButton } from '../shared/iconButton';
-import { withNewAttribute } from './propertyFields';
+import { withNewAttribute, type NewAttribute } from './propertyFields';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { DESIGN_TOKENS } from '../shared/designTokens';
 import { BREADCRUMB_STYLES } from '../shared/breadcrumb';
@@ -13,7 +13,7 @@ import { t } from '../shared/i18n';
 import { networkFields } from './networkFields';
 import { commonSheet, sheetTitles } from './commonSheet';
 import { valueTableBrowser } from './valueTableBrowser';
-import { definitionKey } from './attributeDefinitionFields';
+import { definitionKey, type AttributeValues } from './attributeDefinitionFields';
 import { button, el } from './valueLabelGrid';
 
 declare function acquireVsCodeApi(): { postMessage(message: LabelMessage): void };
@@ -75,16 +75,20 @@ function openSection(target: CommonSection, selection?: string): void {
   key = selection ?? remembered.get(target) ?? firstKey(target);
   render(sameCategory, selection !== undefined, selection === '');
 }
-/** Defines a new attribute through VS Code's input boxes, then sets it on the object whose properties asked. */
-function defineAttribute(objectType: DbcAttributeObjectType): void {
+/** Defines the attribute typed in a "Set attribute" list, then sets the value typed with it on that object. */
+function defineAttribute(objectType: DbcAttributeObjectType, attribute: NewAttribute): void {
   leave(() => {
     editor.disabled = true;
     pending = { revision, rejected: () => { editor.disabled = false; }, saved: (_page, name) => {
       editor.disabled = false;
-      if (name) withNewAttribute(objectType, name, () => render(true)); else render(true);
+      withNewAttribute(objectType, name, attribute.value, () => render(true));
     } };
-    api.postMessage({ type: 'defineAttribute', objectType });
+    api.postMessage({ type: 'defineAttribute', objectType, name: attribute.name, valueType: attribute.valueType, values: attribute.values });
   });
+}
+function sameNetwork(a: LabelPage['network'], b: LabelPage['network']): boolean {
+  const attributes = (n: LabelPage['network']) => JSON.stringify(Object.entries(n.attributes ?? {}).sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0));
+  return (a.version ?? '') === (b.version ?? '') && (a.comment ?? '') === (b.comment ?? '') && attributes(a) === attributes(b);
 }
 function render(retainScroll = false, focusRow = false, add = false): void {
   const scrollTop = retainScroll ? currentRecords?.scrollTop ?? 0 : 0;
@@ -148,6 +152,19 @@ function render(retainScroll = false, focusRow = false, add = false): void {
     column.append(heading);
     let networkValues: (() => LabelPage['network']) | undefined;
     let baseline = page.network;
+    // The network's attribute values, edited in the VALUE column of the attribute definitions.
+    let networkAttributes = page.network.attributes;
+    const values: AttributeValues = {
+      network: name => networkAttributes?.[name],
+      setNetwork(name, value, previousName) {
+        const next: Record<string, DbcAttributeValue> = { ...networkAttributes };
+        if (previousName !== undefined) delete next[previousName];
+        if (value === undefined) delete next[name]; else next[name] = value;
+        networkAttributes = Object.keys(next).length ? next : undefined;
+        changed();
+      },
+      count: definition => page.attributeCounts?.[definition],
+    };
     if (network) {
       const more = iconButton(button('', () => {
         const r = more.getBoundingClientRect();
@@ -158,20 +175,22 @@ function render(retainScroll = false, focusRow = false, add = false): void {
       }), 'ellipsis', t('More actions', 'その他の操作'));
       more.setAttribute('aria-haspopup', 'menu');
       heading.append(more);
-      const top = el('div'); top.className = 'network-top';
-      networkValues = networkFields(top, page, changed, () => defineAttribute(''));
-      properties.append(top);
+      const overview = networkFields(properties, page, changed);
+      networkValues = () => ({ ...overview(), attributes: networkAttributes });
       column.append(editor, definitionTableHeading(sheetTitles.attributes));
     }
     const sheet = commonSheet(kind!, page, key, network ? undefined : properties,
       t('+ Add ' + (network ? 'attribute definition' : categories[section]), '＋ ' + (network ? '属性定義' : categories[section]) + 'を追加'), {
       changed, openUse,
       onSelect,
-      defineAttribute: objectType => defineAttribute(objectType),
+      defineAttribute,
+      values: network ? values : undefined,
       changeIdentity: (request, trigger) => leave(() => {
         editor.disabled = true;
         pending = { revision, rejected: () => {
           editor.disabled = false;
+          // A refused rename shows the saved name again; the reason follows below the table.
+          if (request.action === 'rename' && trigger instanceof HTMLInputElement) trigger.value = request.target.name;
           if (trigger.isConnected) trigger.focus({ preventScroll: true });
         }, saved: (_page, name) => {
           key = request.action === 'rename' ? name : firstKey(section);
@@ -191,11 +210,11 @@ function render(retainScroll = false, focusRow = false, add = false): void {
     sheet.records.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
     if (focusRow) sheet.focusSelected();
     if (add) sheet.addRow();
-    valid = sheet.valid; editingKey = sheet.editingNewKey;
+    valid = () => sheet.valid() && !sheet.records.querySelector('.attribute-value :invalid'); editingKey = sheet.editingNewKey;
     prepare = () => {
       const batch: ReturnType<typeof sheet.prepare> & { rejected?(): void } = sheet.prepare();
       const value = networkValues?.();
-      const net = value && JSON.stringify(value) !== JSON.stringify(baseline) ? [{ type: 'saveNetwork' as const, before: baseline, value }] : [];
+      const net = value && !sameNetwork(value, baseline) ? [{ type: 'saveNetwork' as const, before: baseline, value }] : [];
       return {message:{type:'saveCommonRows', edits:[...batch.edits, ...net], selected:sheet.selectedKey()},
         saved: next => { batch.saved(next); if (net.length) baseline = next.network; }, rejected:batch.rejected};
     };
@@ -219,7 +238,7 @@ function render(retainScroll = false, focusRow = false, add = false): void {
 window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveResult | AttributeDefined>) => {
   const message = event.data;
   const next: LabelPage | CommonSaveResult = message.type === 'attributeDefined'
-    ? { type: 'commonSaved', ok: !!message.name, name: message.name ?? '', error: '', page: message.page } : message;
+    ? { type: 'commonSaved', ok: !!message.name, name: message.name ?? '', error: message.error ?? '', page: message.page } : message;
   if (next.type === 'commonSaved') {
     const sent = pending;
     if (!sent) return;

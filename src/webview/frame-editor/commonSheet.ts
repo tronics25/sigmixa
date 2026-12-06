@@ -6,11 +6,11 @@ import type { DefinitionIdentity } from '../../core/dbc/definitionIdentity';
 import { showActionMenu } from '../shared/contextMenu';
 import { t } from '../shared/i18n';
 import { panelGroup } from '../shared/definitionField';
-import { attributeRow, definitionKey } from './attributeDefinitionFields';
+import { attributeRow, definitionKey, type AttributeValues } from './attributeDefinitionFields';
 import { nodeDetails, nodeUsage, type OpenUse } from './commonRecords';
 import { textCell, type DefinitionRow } from './definitionRow';
 import { environmentRow } from './environmentFields';
-import { attributeFields } from './propertyFields';
+import { attributeFields, type NewAttribute } from './propertyFields';
 import { el } from './valueLabelGrid';
 
 /** The kinds of rows a sheet edits: nodes and environment variables have pages; attribute definitions are on the DBC page. */
@@ -21,7 +21,7 @@ export const sheetTitles: Record<SheetKind,string> = {
 const headings: Record<SheetKind, string[]> = {
   nodes: ['NAME','COMMENT','TX FRAMES','RX SIGNALS'],
   environment: ['NAME','TYPE','INITIAL','UNIT','MIN','MAX','ACCESS NODES'],
-  attributes: ['NAME','SCOPE','TYPE','MIN','MAX','DEFAULT','CHOICES'],
+  attributes: ['NAME','SCOPE','TYPE','MIN','MAX','DEFAULT','VALUE','CHOICES'],
 };
 const numericColumns: Record<SheetKind, number[]> = { nodes: [2,3], environment: [2,4,5], attributes: [3,4] };
 function rowKey(edit: CommonRowEdit): string {
@@ -34,8 +34,10 @@ export interface SheetActions {
   onSelect(key: string): void;
   changeIdentity(message: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement): void;
   /** Defines a new attribute for an object type, from the "Set attribute" list of a row's properties. */
-  defineAttribute(objectType: 'BU_' | 'EV_'): void;
+  defineAttribute(objectType: 'BU_' | 'EV_', attribute: NewAttribute): void;
   openUse: OpenUse;
+  /** The VALUE column of attribute definitions. */
+  values?: AttributeValues;
 }
 /** detail receives the selected row's properties; attribute definitions have none. */
 export function commonSheet(section: SheetKind, page: LabelPage, selected: string, detail: HTMLElement | undefined, addLabel: string, actions: SheetActions) {
@@ -43,7 +45,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
   const sheet = frameTable(headings[section], numericColumns[section], {
     addLabel, append: add, paste,
     restore: input => { input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); },
-  }, section === 'attributes' ? 6 : undefined);
+  }, section === 'attributes' ? 7 : undefined);
   const records = sheet.viewport; records.classList.add('common-records');
   const rows: Entry[] = [];
   const usage = section === 'nodes' ? nodeUsage(page) : undefined;
@@ -51,8 +53,8 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
   let pasting = false;
   let pasted = false;
   function build(index: number, change: () => void): DefinitionRow {
-    if (section === 'environment') return environmentRow(page, page.environmentVariables[index], change, () => actions.defineAttribute('EV_'));
-    if (section === 'attributes') return attributeRow(page.attributeDefinitions, page.attributeDefinitions[index], change);
+    if (section === 'environment') return environmentRow(page, page.environmentVariables[index], change, attribute => actions.defineAttribute('EV_', attribute));
+    if (section === 'attributes') return attributeRow(page.attributeDefinitions, page.attributeDefinitions[index], change, actions.values);
     let before: LabelPage['nodes'][number] | undefined = page.nodes[index];
     const name = textCell(t('Node name','ノード名'), before?.name ?? '', !!before);
     name.required = true;
@@ -68,7 +70,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
         const attrs = el('div');
         function update(): void {
           const fields = attributeFields(page,'BU_',attributes,next => { attributes = next; update(); change(); }, next => { attributes = next; change(); },
-            undefined, { define: () => actions.defineAttribute('BU_') });
+            undefined, { define: attribute => actions.defineAttribute('BU_', attribute) });
           attrs.hidden = fields.hidden; attrs.replaceChildren(fields);
         }
         attrs.oninput = change; update(); host.append(nodeDetails(refs, actions.openUse),panelGroup(t('Attributes','属性'),attrs));
@@ -97,16 +99,52 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
       : edit.type === 'saveDefinition' && !isManagedAttribute(edit.value.objectType, edit.value.name)
         ? { kind: 'attribute', name: edit.value.name, scope: edit.value.objectType } : undefined;
   }
-  /** Rename and delete work on saved rows from the row's context menu or the Delete key, as in the Signal table. */
+  /** Rename (also F2) and delete work on saved rows from the row's context menu or the Delete key, as in the Signal table. */
   function identityMenu(entry: Entry, x: number, y: number): void {
     const target = identity(entry);
     if (!target) return;
     const trigger = cellInput(entry.row, 0)!;
     showActionMenu([
-      { label: t('Rename…', '名前を変更…'), icon: 'edit', run: () => changeIdentity({ type: 'changeIdentity', target, action: 'rename' }, trigger) },
+      { label: t('Rename', '名前を変更'), icon: 'edit', run: () => rename(entry) },
       null,
       { label: t('Delete', '削除'), icon: 'trash', run: () => changeIdentity({ type: 'changeIdentity', target, action: 'delete' }, trigger) },
     ], target.name, x, y, trigger, { scroller: records });
+  }
+  /**
+   * Renames in the name cell: it becomes editable with its text selected; Enter or leaving it renames, Esc keeps the name.
+   * The typing is not an edit of the row, so nothing is saved until the rename is sent.
+   */
+  function rename(entry: Entry): void {
+    const found = identity(entry);
+    const cell = cellInput(entry.row, 0);
+    if (!found || !(cell instanceof HTMLInputElement) || !cell.readOnly) return;
+    const input: HTMLInputElement = cell, target: DefinitionIdentity = found;
+    const before = input.value;
+    // The typed name never reaches the row, not even as the change event that Enter or replacing the table fires later;
+    // the cell is read-only again afterwards, so the listeners can stay.
+    const stop = (event: Event) => event.stopPropagation();
+    let done = false;
+    function finish(commit: boolean): void {
+      if (done) return;
+      done = true;
+      input.readOnly = true;
+      input.removeEventListener('keydown', keydown); input.removeEventListener('blur', blur);
+      const replacement = input.value.trim();
+      if (!commit || !replacement || replacement === before) { input.value = before; refreshTitle(entry); return; }
+      input.value = replacement;
+      changeIdentity({ type: 'changeIdentity', target: target, action: 'rename', replacement }, input);
+    }
+    function keydown(event: KeyboardEvent): void {
+      if (event.isComposing) return;
+      if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); finish(true); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); input.focus(); }
+    }
+    const blur = () => finish(true);
+    input.addEventListener('input', stop); input.addEventListener('change', stop);
+    input.addEventListener('keydown', keydown); input.addEventListener('blur', blur);
+    input.readOnly = false;
+    sheet.selectRow(entry.row);
+    input.focus(); input.select();
   }
   function refresh(entry: Entry): void {
     entry.model.refresh?.();
@@ -132,6 +170,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
         const target = event.target as HTMLElement;
         const r = row.getBoundingClientRect();
         if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); identityMenu(entry, r.left, r.bottom); return; }
+        if (event.key === 'F2' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); rename(entry); return; }
         // Delete removes the row only from its name, which is read-only once saved, so it never takes text from a cell.
         if (event.key === 'Delete' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
           target instanceof HTMLInputElement && target.readOnly && target.closest('td')?.cellIndex === 0) {
@@ -172,7 +211,9 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
       const entry = rows[start+i] ?? append(-1,'');
       const targets = cells.slice(0,headings[section].length-column).map((text, offset) => ({index: column + offset, text}));
       // An ENUM default can refer to a choice introduced by the same pasted row.
-      if (section === 'attributes') targets.sort((a,b) => Number(headings[section][a.index] === 'DEFAULT') - Number(headings[section][b.index] === 'DEFAULT'));
+      // The network VALUE follows the DEFAULT and CHOICES it is checked against.
+      const order = (index: number) => ['DEFAULT','VALUE'].indexOf(headings[section][index]) + 1;
+      if (section === 'attributes') targets.sort((a,b) => order(a.index) - order(b.index));
       for (const {index, text} of targets) {
         if (section === 'attributes' && headings[section][index] === 'CHOICES') { entry.model.pasteChoices?.(text); continue; }
         const control = cellInput(entry.row,index);
