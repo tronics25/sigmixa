@@ -1,6 +1,11 @@
 import { FRAME_TABLE_STYLES, definitionTableHeading } from './frameTable';
 import { categories, definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
-import type { CommonListState, CommonSection, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import type { AttributeDefined, CommonListState, CommonSection, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import type { DbcAttributeObjectType } from '../../core/dbc/database';
+import { EditorSidePanel } from '../shared/editorSidePanel';
+import { showActionMenu } from '../shared/contextMenu';
+import { iconButton } from '../shared/iconButton';
+import { withNewAttribute } from './propertyFields';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { DESIGN_TOKENS } from '../shared/designTokens';
 import { BREADCRUMB_STYLES } from '../shared/breadcrumb';
@@ -40,14 +45,16 @@ function leave(open: () => void): void {
   save(true);
 }
 const editor = el('fieldset');
-editor.className = 'property-fields view-card';
+editor.className = 'property-fields';
+/** Node and environment variable properties, on the right as in the Frame editor. Closing it lasts until a row is chosen. */
+let panelClosed = false;
 const remembered = new Map<CommonSection, string>();
 let currentRecords: HTMLElement | undefined;
 
 
 function firstKey(target: CommonSection): string {
   switch (target) {
-    case 'attributes': return page.attributeDefinitions.length ? definitionKey(page.attributeDefinitions[0]) : '';
+    case 'network': return page.attributeDefinitions.length ? definitionKey(page.attributeDefinitions[0]) : '';
     case 'tables': return page.tables[0]?.name ?? '';
     case 'environment': return page.environmentVariables[0]?.name ?? '';
     case 'nodes': return page.nodes[0]?.name ?? '';
@@ -68,15 +75,26 @@ function openSection(target: CommonSection, selection?: string): void {
   key = selection ?? remembered.get(target) ?? firstKey(target);
   render(sameCategory, selection !== undefined, selection === '');
 }
+/** Defines a new attribute through VS Code's input boxes, then sets it on the object whose properties asked. */
+function defineAttribute(objectType: DbcAttributeObjectType): void {
+  leave(() => {
+    editor.disabled = true;
+    pending = { revision, rejected: () => { editor.disabled = false; }, saved: (_page, name) => {
+      editor.disabled = false;
+      if (name) withNewAttribute(objectType, name, () => render(true)); else render(true);
+    } };
+    api.postMessage({ type: 'defineAttribute', objectType });
+  });
+}
 function render(retainScroll = false, focusRow = false, add = false): void {
   const scrollTop = retainScroll ? currentRecords?.scrollTop ?? 0 : 0;
   const shell = definitionShell(page, listState, section, navigate, () => leave(() => api.postMessage({ type: 'openWorkspace' })));
   shell.main.dataset.section = section;
-  const heading = definitionTableHeading(section === 'network' || section === 'independent' ? categories[section] : section === 'tables' ? 'VALUE TABLES' : sheetTitles[section]);
-  const detail = el('div'); detail.className = 'common-detail';
+  const kind = section === 'network' ? 'attributes' : section === 'nodes' || section === 'environment' ? section : undefined;
+  const heading = definitionTableHeading(section === 'tables' ? 'VALUE TABLES' : section === 'network' ? categories.network : sheetTitles[kind!]);
   const properties = el('div'); properties.className = 'definition-page';
-  editor.replaceChildren(properties); editor.disabled = false; detail.append(editor);
-  shell.main.append(heading); app.replaceChildren(shell.host);
+  editor.replaceChildren(properties); editor.disabled = false;
+  app.replaceChildren(shell.host);
   let prepare: () => { message: LabelMessage; saved(page: LabelPage): void; rejected?(): void };
   let valid = () => true, editingKey = () => false;
   const status = el('div'); status.setAttribute('role','status');
@@ -93,33 +111,16 @@ function render(retainScroll = false, focusRow = false, add = false): void {
     if (!composing) schedule();
   }
   currentRecords = undefined;
-  if (section !== 'network' && section !== 'independent') {
-    const onSelect = (selection: string) => { key = selection; listState.key = selection; };
-    const sheet = section === 'tables' ? valueTableBrowser(page, key, heading, listState, changed, onSelect, use => {
+  const onSelect = (selection: string) => { key = selection; listState.key = selection; };
+  const openUse = (frameId: string, signalId?: string) => leave(() => api.postMessage({ type: 'openTableUse', frameId, signalId }));
+  if (section === 'tables') {
+    shell.main.append(heading);
+    const sheet = valueTableBrowser(page, key, heading, listState, changed, onSelect, use => {
       if (use.frameId) leave(() => api.postMessage({type:'openTableUse',frameId:use.frameId!,signalId:use.signalId,groupId:use.groupId}));
       else navigate('independent',use.signalId);
-    })
-      : commonSheet(section, page, key, properties, t('+ Add ' + categories[section], '＋ ' + categories[section] + 'を追加'), changed, onSelect,
-        (request, trigger) => leave(() => {
-          editor.disabled = true;
-          pending = { revision, rejected: () => {
-            editor.disabled = false;
-            if (trigger.isConnected) trigger.focus({ preventScroll: true });
-          }, saved: (_page, name) => {
-            key = request.action === 'rename' ? name : firstKey(section);
-            listState.key = key;
-            render(true, true);
-          } };
-          api.postMessage(request);
-        }));
+    });
     currentRecords = sheet.records;
-    if (section === 'tables') shell.main.append(sheet.records, feedback);
-    else {
-      const recordDetail = el('div'); recordDetail.className = 'common-record-detail';
-      detail.dataset.scrollbarGutter = '';
-      recordDetail.append(sheet.records, detail);
-      shell.main.append(recordDetail);
-    }
+    shell.main.append(sheet.records, feedback);
     sheet.records.scrollTop = scrollTop;
     sheet.records.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
     if (focusRow) sheet.focusSelected();
@@ -130,12 +131,75 @@ function render(retainScroll = false, focusRow = false, add = false): void {
       return {message:{type:'saveCommonRows', edits:batch.edits, selected:sheet.selectedKey()}, saved:batch.saved, rejected:batch.rejected};
     };
   } else {
-    shell.main.append(detail);
+    // Nodes and environment variables: the table on the left, the selected row's properties on the right.
+    // The DBC page: its overview and network attributes above, the attribute definitions below.
+    const network = section === 'network';
+    const panel = network ? undefined : el('aside');
+    const column = el('div'); column.className = 'common-sheet-column';
+    let sidePanel: EditorSidePanel | undefined;
+    if (panel) {
+      panel.className = 'common-properties'; panel.append(editor);
+      shell.main.dataset.layout = 'split';
+      shell.main.append(column, panel);
+      sidePanel = new EditorSidePanel(panel, t('Properties', 'プロパティ'), t('Close properties', 'プロパティを閉じる'),
+        t('Resize properties', 'プロパティの幅を変更'), () => { panelClosed = true; });
+      if (panelClosed) sidePanel.close();
+    } else shell.main.append(column);
+    column.append(heading);
+    let networkValues: (() => LabelPage['network']) | undefined;
     let baseline = page.network;
-    const values = networkFields(properties,page,changed,() => navigate('attributes',''));
-    prepare = () => ({message:{type:'saveNetwork',before:baseline,value:values()}, saved: next => { baseline = next.network; }});
+    if (network) {
+      const more = iconButton(button('', () => {
+        const r = more.getBoundingClientRect();
+        showActionMenu([
+          { label: t('New environment variable…', '新しい環境変数…'), icon: 'symbol-variable', run: () => navigate('environment', '') },
+          { label: t('New Independent Signal…', '新しい独立シグナル…'), icon: 'pulse', run: () => navigate('independent', '') },
+        ], t('More actions', 'その他の操作'), r.left, r.bottom, more, { trigger: more });
+      }), 'ellipsis', t('More actions', 'その他の操作'));
+      more.setAttribute('aria-haspopup', 'menu');
+      heading.append(more);
+      const top = el('div'); top.className = 'network-top';
+      networkValues = networkFields(top, page, changed, () => defineAttribute(''));
+      properties.append(top);
+      column.append(editor, definitionTableHeading(sheetTitles.attributes));
+    }
+    const sheet = commonSheet(kind!, page, key, network ? undefined : properties,
+      t('+ Add ' + (network ? 'attribute definition' : categories[section]), '＋ ' + (network ? '属性定義' : categories[section]) + 'を追加'), {
+      changed, openUse,
+      onSelect,
+      defineAttribute: objectType => defineAttribute(objectType),
+      changeIdentity: (request, trigger) => leave(() => {
+        editor.disabled = true;
+        pending = { revision, rejected: () => {
+          editor.disabled = false;
+          if (trigger.isConnected) trigger.focus({ preventScroll: true });
+        }, saved: (_page, name) => {
+          key = request.action === 'rename' ? name : firstKey(section);
+          listState.key = key;
+          render(true, true);
+        } };
+        api.postMessage(request);
+      }),
+    });
+    currentRecords = network ? shell.main : sheet.records;
+    column.append(sheet.records);
+    // Choosing a row shows its properties again after the panel was closed.
+    const reopen = () => { if (sidePanel && !sidePanel.isOpen) { panelClosed = false; sidePanel.open(); } };
+    sheet.records.addEventListener('click', reopen); sheet.records.addEventListener('focusin', reopen);
+    if (!network) column.append(feedback); else editor.append(feedback);
+    currentRecords.scrollTop = scrollTop;
+    sheet.records.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
+    if (focusRow) sheet.focusSelected();
+    if (add) sheet.addRow();
+    valid = sheet.valid; editingKey = sheet.editingNewKey;
+    prepare = () => {
+      const batch: ReturnType<typeof sheet.prepare> & { rejected?(): void } = sheet.prepare();
+      const value = networkValues?.();
+      const net = value && JSON.stringify(value) !== JSON.stringify(baseline) ? [{ type: 'saveNetwork' as const, before: baseline, value }] : [];
+      return {message:{type:'saveCommonRows', edits:[...batch.edits, ...net], selected:sheet.selectedKey()},
+        saved: next => { batch.saved(next); if (net.length) baseline = next.network; }, rejected:batch.rejected};
+    };
   }
-  if (section !== 'tables') editor.append(feedback);
   save = force => {
     clearTimeout(timer);
     if (!dirty || pending || composing || (!force && editingKey())) return;
@@ -150,11 +214,12 @@ function render(retainScroll = false, focusRow = false, add = false): void {
   shell.host.addEventListener('compositionstart', () => { composing = true; clearTimeout(timer); });
   shell.host.addEventListener('compositionend', () => { composing = false; if (dirty) schedule(); });
   shell.host.addEventListener('focusout', () => { if (dirty && !composing) schedule(); });
-
 }
 
-window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveResult>) => {
-  const next = event.data;
+window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveResult | AttributeDefined>) => {
+  const message = event.data;
+  const next: LabelPage | CommonSaveResult = message.type === 'attributeDefined'
+    ? { type: 'commonSaved', ok: !!message.name, name: message.name ?? '', error: '', page: message.page } : message;
   if (next.type === 'commonSaved') {
     const sent = pending;
     if (!sent) return;
@@ -176,7 +241,7 @@ window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveRe
   page = next;
   if (first) {
     Object.assign(listState, next.listState);
-    section = listState.section ?? (page.environmentVariables.length ? 'environment' : 'network');
+    section = listState.section && listState.section in categories ? listState.section : 'network';
     key = listState.key ?? firstKey(section);
   }
   if (!dirty && !pending) render(!first);

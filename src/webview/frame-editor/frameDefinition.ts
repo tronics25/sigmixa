@@ -6,13 +6,13 @@ import { j1939Pgn, usesJ1939 } from '../../core/frame/j1939';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
 import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
-import type { CommonListState, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import type { AttributeDefined, CommonListState, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { bitTile, BIT_TILE_STYLES } from './bitTile';
 import { field, headerFields, panelGroup } from '../shared/definitionField';
 import type { PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
 import { signalGroupFields } from './signalGroups';
-import { attributeFields, commentField, nodeField, relationAttributeFields } from './propertyFields';
-import type { DbcValueTable } from '../../core/dbc/database';
+import { attributeFields, commentField, nodeField, relationAttributeFields, withNewAttribute } from './propertyFields';
+import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { definitionPasteLimitMessage, isTableComposition, navigateDefinitionTable, readDefinitionTablePaste } from './definitionTableInteraction';
@@ -154,25 +154,10 @@ function inspectSignal(id?: string, reveal = false): void {
       propertiesBody.append(panelGroup(t('Multiplexing', 'マルチプレクス'), el('p', activation)));
     }
     propertiesBody.append(panelGroup(attrs, attributeFields(propertyCatalog, 'SG_', direct.attributes, attributes => change({ attributes }),
-      attributes => change({ attributes }, true), false),
+      attributes => change({ attributes }, true), false, { define: () => requestAttribute('SG_') }),
       relationAttributeFields(propertyCatalog, 'BU_SG_REL_', direct.nodeAttributes, direct.receivers ?? [], relationSelection,
         nodeAttributes => change({ nodeAttributes }, true))));
     if (independent) {
-      const layout = el('div'); layout.className = 'bit-tiles';
-      layout.style.setProperty('--signal-color', definitionSignalColor(direct.id));
-      if (Number.isInteger(direct.lengthBits) && direct.lengthBits > 0 && direct.lengthBits <= 64 &&
-          Number.isInteger(direct.bitOffset) && direct.bitOffset >= 0 && direct.bitOffset < 8 &&
-          Number.isSafeInteger(direct.byteOffset) && direct.byteOffset >= 0 && Number.isSafeInteger(direct.byteOffset * 8 + 71)) {
-        const bits = new Set(occupiedBits(direct));
-        for (const byte of new Set(Array.from(bits, bit => Math.floor(bit / 8)))) {
-          layout.append(bitTile(byte, bit => {
-            const cell = el('span', String(bit));
-            cell.className = bits.has(byte * 8 + bit) ? 'bit owned' : 'bit';
-            return cell;
-          }));
-        }
-        propertiesBody.append(panelGroup(t('Bit layout', 'ビット配置'), layout));
-      }
       const copy = button(t('Copy to Frame…', 'フレームへコピー…'), () => vscode.postMessage({ type: 'copyIndependent', id: direct.id }));
       copy.disabled = independentDirty;
       copy.dataset.copyIndependent = '';
@@ -203,7 +188,7 @@ function inspectSignal(id?: string, reveal = false): void {
         field(t('Match by J1939 PGN', 'J1939 PGNで照合'), j1939),
         commentField(frame.comment, comment => change({ comment }, true))),
       panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
-        attributes => change({ attributes }, true), false),
+        attributes => change({ attributes }, true), false, { define: () => requestAttribute('BO_') }),
       relationAttributeFields(propertyCatalog, 'BU_BO_REL_', frame.nodeAttributes, senders, relationSelection,
         nodeAttributes => change({ nodeAttributes }, true))));
     propertiesBody.append(panelGroup(t('Signal groups', 'シグナルグループ'), signalGroupFields(frame, selectedGroup, (groups, selected) => {
@@ -211,6 +196,15 @@ function inspectSignal(id?: string, reveal = false): void {
       change({ signalGroups: groups.length ? groups : undefined });
     })), buildE2ESection(frame));
   }
+}
+/** Asks VS Code for a new attribute's name and type; the answer (attributeDefined) sets it on what is inspected. */
+function requestAttribute(objectType: 'BO_' | 'SG_'): void {
+  vscode.postMessage({ type: 'defineAttribute', objectType });
+}
+function attributeDefined(objectType: DbcAttributeObjectType, name: string | undefined, catalog: PropertyCatalog): void {
+  propertyCatalog = catalog; renderedProperties = '';
+  if (name) withNewAttribute(objectType, name, () => inspectSignal(inspectedSignalId));
+  else inspectSignal(inspectedSignalId);
 }
 function setValueTables(tables: readonly DbcValueTable[] = []): void {
   if (JSON.stringify(tables) === JSON.stringify(valueTables)) return;
@@ -710,7 +704,7 @@ function renderFrameHeader(): void {
 }
 function renderDerivedSection(): void {
   if (!frame) return;
-  const addDerived = addRowButton(t('+ Add Derived Signal', '+ 派生シグナルを追加'), () => { expandedDerivedId = uuid(); addedSignalId = expandedDerivedId; if (frame) updateFrame({ derivedSignals: [...(frame.derivedSignals ?? []), createManualDerivedSignal(expandedDerivedId)] }); render(); });
+  const addDerived = addRowButton(t('+ Add Derived Signal', '＋ 派生シグナルを追加'), () => { expandedDerivedId = uuid(); addedSignalId = expandedDerivedId; if (frame) updateFrame({ derivedSignals: [...(frame.derivedSignals ?? []), createManualDerivedSignal(expandedDerivedId)] }); render(); });
   addDerived.dataset.addRow = 'derived';
   const derivedTable = buildDerivedTable(frame); derivedTable.appendChild(addRow(addDerived));
   content.append(definitionTableHeading('DERIVED SIGNALS'), derivedTable);
@@ -727,7 +721,7 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
   previewActivation = hasAdvancedActivation(frame) ? (data && frameActivation(frame, data)) ?? (() => true) : undefined;
   content.replaceChildren();
   if (!independent) renderFrameHeader();
-  const add = addRowButton(t('+ Add Signal', '+ シグナルを追加'), () => { if (!frame) return; const added = newSignalAt(frame, frame.signals.length, uuid()).signal; addedSignalId = added.id; updateFrame({ signals: [...frame.signals, added] }); render(); });
+  const add = addRowButton(t('+ Add Signal', '＋ シグナルを追加'), () => { if (!frame) return; const added = newSignalAt(frame, frame.signals.length, uuid()).signal; addedSignalId = added.id; updateFrame({ signals: [...frame.signals, added] }); render(); });
   add.dataset.addRow = 'signal';
   if (!newSignalAt(frame, frame.signals.length, 'probe').fits) { add.classList.add('is-full'); add.title = frameFullMessage(); }
   if (!independent) content.append(definitionTableHeading('SIGNALS'));
@@ -1358,8 +1352,13 @@ function sortSignalsForPageEntry(): void {
   render();
 }
 
-window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | LabelPage | CommonSaveResult>) => {
+window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | LabelPage | CommonSaveResult | AttributeDefined>) => {
   const message = event.data;
+  if (message.type === 'attributeDefined') {
+    if ('page' in message) { lastPage = message.page; independentShell?.update(message.page); attributeDefined(message.objectType, message.name, message.page); }
+    else attributeDefined(message.objectType, message.name, message.catalog ?? {});
+    return;
+  }
   if (independent && (message.type === 'common' || message.type === 'commonSaved')) {
     const page = message.type === 'common' ? message : message.page;
     if (!independentShell) {

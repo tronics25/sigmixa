@@ -11,6 +11,7 @@ import { validNodeAttributes } from '../../core/dbc/attributeEditing';
 import { updateFrameIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import type { ProjectStore } from '../storage/projectStore';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
+import { defineAttribute } from './defineAttribute';
 import type { FrameEditorToExtension, FrameEditorToWebview } from './frameDefinitionProtocol';
 
 
@@ -120,6 +121,12 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);
+      else if (message.type === 'defineAttribute') void (async () => {
+        let name: string | undefined;
+        try { name = await defineAttribute(this.store, message.objectType); }
+        catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); }
+        await this.send(panel, { type: 'attributeDefined', objectType: message.objectType, name, catalog: this.properties().catalog });
+      })();
     });
     if (focusSignalId) this.pendingFocus.set(panel,focusSignalId);
   }

@@ -2,7 +2,10 @@ import { sameDefault, type AttributeDefinitionEdit } from '../../core/dbc/attrib
 import { parseAttributeValue } from '../../core/dbc/attributeEditing';
 import { DBC_ATTRIBUTE_OBJECT_TYPES, DBC_ATTRIBUTE_VALUE_TYPES, type DbcAttributeDefinition, type DbcAttributeObjectType, type DbcAttributeValueType } from '../../core/dbc/database';
 import { t } from '../shared/i18n';
-import { enumChoiceGrid } from './enumChoiceGrid';
+import { valueTableValues } from './valueTableValues';
+import { parseValueLabelText } from '../../core/manual/valueLabelText';
+import { parseValueLabelRaw } from '../../core/manual/manualDefinition';
+import type { Labels } from '../../extension/frame-editor/labelProtocol';
 import { choiceCell, numberCell, textCell, type DefinitionRow } from './definitionRow';
 import { el } from './valueLabelGrid';
 
@@ -13,6 +16,16 @@ export const scopeNames: Record<DbcAttributeObjectType, string> = {
 };
 export const definitionKey = (item: DbcAttributeDefinition) => JSON.stringify([item.objectType, item.name]);
 
+/** ENUM choices as value labels: the DBC index of a choice is its position, so the RAW values must be 0, 1, 2 … */
+function choiceLabels(choices: readonly string[]): Labels {
+  return Object.fromEntries(choices.map((label, index) => [String(index), label]));
+}
+function labelChoices(labels: Labels): string[] | undefined {
+  const entries = Object.entries(labels).map(([raw, label]) => [parseValueLabelRaw(raw), label] as const);
+  entries.sort((a, b) => (a[0] ?? 0n) < (b[0] ?? 0n) ? -1 : 1);
+  return entries.every(([raw], index) => raw === BigInt(index)) ? entries.map(([, label]) => label) : undefined;
+}
+
 export function attributeRow(definitions: readonly DbcAttributeDefinition[], original: DbcAttributeDefinition | undefined, changed: () => void): DefinitionRow {
   const name = textCell(t('Attribute name','属性名'), original?.name ?? '', !!original); name.required = true;
   const scope = choiceCell(t('Applies to','対象'), DBC_ATTRIBUTE_OBJECT_TYPES.map(key => [key,scopeNames[key]]), original?.objectType ?? '');
@@ -20,76 +33,70 @@ export function attributeRow(definitions: readonly DbcAttributeDefinition[], ori
   const type = choiceCell(t('Type','型'), DBC_ATTRIBUTE_VALUE_TYPES.map(key => [key,key]), original?.valueType ?? 'INT');
   const minimum = numberCell(t('Minimum','最小値'), original?.minimum), maximum = numberCell(t('Maximum','最大値'), original?.maximum);
   let choices = [...(original?.values ?? [])];
-  const summary = el('span'); summary.className = 'common-enum';
   const label = t('Default value','既定値');
-  const toggle = el('input'); toggle.type = 'checkbox'; toggle.checked = original?.default !== undefined;
-  toggle.setAttribute('aria-label', label); toggle.title = label;
-  const defaultCell = el('div'); defaultCell.className = 'property-row';
-  let detail: HTMLElement | undefined;
+  const defaultCell = el('div');
+  // Shown like a value table: one line, and "0:Cyclic, 1:NotUsed" in a text box while edited.
+  const choicesCell = el('div');
+  const editor = valueTableValues(choiceLabels(choices), () => {
+    const next = editor.valid() ? labelChoices(editor.values()) : undefined;
+    choiceStatus.textContent = editor.valid() && !next ? t('Number the choices 0, 1, 2 … in order.', '選択肢は 0, 1, 2 … の順に番号を付けてください。') : '';
+    editor.input.setAttribute('aria-invalid', String(!editor.valid() || !next));
+    if (next) updateChoices(next);
+  });
+  editor.input.placeholder = '0:No, 1:Yes';
+  editor.preview.setAttribute('aria-label', t('Edit choices', '選択肢を編集'));
+  editor.input.setAttribute('aria-label', t('Choices', '選択肢'));
+  const choiceStatus = el('div'); choiceStatus.setAttribute('role', 'status');
+  const none = el('span', '—');
+  choicesCell.append(editor.host, choiceStatus, none);
   let value: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  /** An empty default means the definition has none. */
   function configure(text: string): void {
     minimum.disabled = maximum.disabled = type.value === 'STRING' || type.value === 'ENUM';
-    if (type.value === 'ENUM') value = choiceCell(label, choices.map(item => [item,item]), text);
+    if (type.value === 'ENUM') {
+      value = choiceCell(label, [['', ''], ...choices.map(item => [item,item] as const)], '');
+      (value as HTMLSelectElement).selectedIndex = text === '' ? 0 : Math.max(0, choices.indexOf(text) + 1);
+    }
     else if (type.value === 'STRING') { value = el('textarea'); value.rows = 1; value.value = text; }
     else value = textCell(label, text);
-    if (value instanceof HTMLSelectElement && !toggle.checked) value.selectedIndex = -1;
     value.setAttribute('aria-label', label);
-    value.oninput = () => { toggle.checked = value instanceof HTMLSelectElement ? value.selectedIndex >= 0 : value.value !== ''; };
-    defaultCell.replaceChildren(value, toggle);
+    defaultCell.replaceChildren(value);
+    const isEnum = type.value === 'ENUM';
+    editor.host.hidden = !isEnum; none.hidden = isEnum;
+    if (!isEnum) choiceStatus.textContent = '';
   }
-  function describe(): void {
-    summary.dataset.copyValue = type.value === 'ENUM' ? choices.join('\n') : '';
-    if (type.value !== 'ENUM') { summary.textContent = '—'; return; }
-    const first = choices.slice(0,2).map((name,i) => {
-      const compact = name.replace(/\s+/g, ' ');
-      const chars = Array.from(compact);
-      return i + ' ' + (chars.length <= 14 ? compact : chars.slice(0,13).join('') + '…');
-    });
-    if (choices.length > 2) first.push('+' + (choices.length - 2));
-    summary.textContent = first.join(' · ') || '0';
-  }
-  function updateChoices(next: string[], removed?: number): void {
-    const previous = value instanceof HTMLSelectElement ? value.selectedIndex : -1;
+  function updateChoices(next: string[]): void {
+    const previous = value instanceof HTMLSelectElement ? value.selectedIndex - 1 : -1;
     const previousLabel = value.value;
-    choices = next;
-    // A rename keeps the default on the same index. Removing its last matching label clears it.
+    // A rename keeps the default on the same index; removing its last matching label clears it.
     let nextDefault = previousLabel;
-    if (removed === previous && !next.includes(previousLabel)) toggle.checked = false;
-    else if (previous >= 0 && removed === undefined) nextDefault = next[previous] ?? previousLabel;
-    configure(nextDefault); describe(); changed();
+    if (previous >= 0 && !next.includes(previousLabel)) nextDefault = next.length === choices.length ? next[previous] ?? '' : '';
+    choices = next;
+    configure(nextDefault); changed();
   }
-  function renderDetail(): void {
-    describe();
-    if (!detail) return;
-    detail.hidden = type.value !== 'ENUM';
-    detail.replaceChildren();
-    if (!detail.hidden) detail.append(enumChoiceGrid(choices, updateChoices));
-  }
-  configure(String(original?.default ?? '')); describe();
+  configure(String(original?.default ?? ''));
   function identityChanged(): void {
     const family = definitions.find(d => sameDefault(d, { name: name.value, objectType: scope.value as DbcAttributeObjectType }));
-    toggle.checked = family?.default !== undefined; configure(String(family?.default ?? ''));
+    configure(String(family?.default ?? ''));
   }
   name.oninput = identityChanged; scope.onchange = identityChanged;
-  type.onchange = () => { configure(value.value); renderDetail(); };
-  toggle.onchange = () => {
-    if (value instanceof HTMLSelectElement) value.selectedIndex = toggle.checked ? Math.max(0, value.selectedIndex) : -1;
-    else if (!toggle.checked) value.value = '';
-  };
+  type.onchange = () => configure(value.value);
   function acceptFamily(next: readonly DbcAttributeDefinition[], submittedDefault: DbcAttributeDefinition['default']): void {
     const current = row.edit().value;
     definitions = [...definitions.filter(d => !sameDefault(d, current)), ...next.filter(d => sameDefault(d, current))];
     original = definitions.find(d => definitionKey(d) === definitionKey(current));
     const stored = original?.default;
-    if (current.default === submittedDefault && stored !== current.default) {
-      toggle.checked = stored !== undefined; configure(String(stored ?? ''));
-    }
+    if (current.default === submittedDefault && stored !== current.default) configure(String(stored ?? ''));
   }
-  const row = { cells: [name, scope, type, minimum, maximum, defaultCell, summary],
-    detail(host: HTMLElement) { detail = el('div'); detail.className = 'enum-options'; host.append(detail); renderDetail(); },
+  const row = { cells: [name, scope, type, minimum, maximum, defaultCell, choicesCell],
+    detail() {},
+    valid: () => type.value !== 'ENUM' || (editor.valid() && labelChoices(editor.values()) !== undefined),
     pasteChoices(text: string) {
       if (type.value !== 'ENUM') return;
-      updateChoices(text.split(/\r?\n/)); renderDetail();
+      const parsed = parseValueLabelText(text);
+      const next = 'error' in parsed ? undefined : labelChoices(parsed.values);
+      updateChoices(next ?? text.split(/\r?\n/));
+      editor.replace(choiceLabels(choices));
     },
     saved(next, edit) {
       if (edit.type !== 'saveDefinition') return;
@@ -108,7 +115,7 @@ export function attributeRow(definitions: readonly DbcAttributeDefinition[], ori
         ...(valueType === 'ENUM' ? { values: [...choices] } : {}) };
       const parsed = parseAttributeValue(def, value.value);
       return { type: 'saveDefinition', create: !original, before: definitions.filter(item => sameDefault(item, def)),
-        value: toggle.checked ? { ...def, default: 'value' in parsed ? parsed.value : value.value } : def };
+        value: value.value !== '' ? { ...def, default: 'value' in parsed ? parsed.value : value.value } : def };
     } } satisfies DefinitionRow;
   return row;
 }

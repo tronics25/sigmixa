@@ -1,5 +1,5 @@
 import { applyCommonEdit, applyCommonRows } from './commonDefinitionEdits';
-import { dbcFrameFormat, frameFormatName } from '../../core/dbc/dbcText';
+import { defineAttribute } from './defineAttribute';
 import { formatCanId } from '../../core/frame/canId';
 import type { FrameDefinitionEditor } from './frameDefinitionEditor';
 import { networkFields } from '../../core/dbc/commonMetadata';
@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
-import type { LabelMessage, LabelPage, CommonSaveResult, CommonListState, ValueTableUse } from './labelProtocol';
+import type { AttributeDefined, LabelMessage, LabelPage, CommonSaveResult, CommonListState, ValueTableUse } from './labelProtocol';
 
 export class CommonDefinitionsEditor implements vscode.Disposable {
   private common?: vscode.WebviewPanel;
@@ -29,14 +29,11 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
 
   private get page(): LabelPage {
     const db = this.store.current.database;
-    const formatDefinition = db?.attributeDefinitions?.find(d => d.objectType === 'BO_' && d.name === 'VFrameFormat');
     const frames = this.store.current.frames.map(frame => {
-      const stored = dbcFrameFormat(frame);
-      const format = frameFormatName(stored, formatDefinition) ?? String(stored);
       const senders = new Set(frame.extraTransmitters);
       if (frame.transmitter) senders.add(frame.transmitter);
-      return { name: frame.name, canId: formatCanId(frame.canId, frame.extended), format, senders: [...senders],
-        signals: frame.signals.filter(signal => signal.receivers?.length).map(signal => ({ name: signal.name, receivers: signal.receivers! })) };
+      return { id: frame.id, name: frame.name, canId: formatCanId(frame.canId, frame.extended), senders: [...senders],
+        signals: frame.signals.filter(signal => signal.receivers?.length).map(signal => ({ id: signal.id, name: signal.name, receivers: signal.receivers! })) };
     });
     const tableUses: ValueTableUse[] = [];
     for (const level of [{id:undefined,name:'',frames:this.store.current.frames}, ...(this.store.current.analysisGroups ?? [])]) {
@@ -81,11 +78,19 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       }
       if (message.type === 'copyIndependent') { await this.copyIndependent(message.id); return; }
       if (message.type === 'changeIdentity') { await this.changeIdentity(panel, message); return; }
+      if (message.type === 'defineAttribute') {
+        let name: string | undefined;
+        try { name = await defineAttribute(this.store, message.objectType); }
+        catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); }
+        await panel.webview.postMessage({ type: 'attributeDefined', objectType: message.objectType, name, page: this.page } satisfies AttributeDefined);
+        return;
+      }
       let name = '';
       switch (message.type) {
         case 'saveEnvironment': case 'saveNode': name = message.value.name; break;
         case 'saveIndependent': name = message.value.id; break;
         case 'saveCommonRows': name = message.selected; break;
+        case 'saveNetwork': name = ''; break;
         case 'saveTable': name = message.name; break;
         case 'saveDefinition': name = JSON.stringify([message.value.objectType, message.value.name]); break;
       }

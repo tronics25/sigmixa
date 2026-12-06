@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Common Definitions: one "Whole DBC" page holds the DBC version and comment, the network attributes (unset ones show their default as a placeholder) and the attribute definitions table. Environment variables and independent Signals are listed only when the DBC has some; add the first one from the page's "…" menu.
+- Every "+ Set attribute…" list (network, nodes, environment variables, Frames and Signals) can define a new attribute: enter its name and type in VS Code's input boxes and it is set where you asked, without leaving the page.
+- Node and environment variable properties open in a Properties panel on the right, as in the Frame editor. TX FRAMES and RX SIGNALS of a node open the Frame or Signal definition. Rename or delete nodes and attribute definitions from the row's context menu or with Delete on the name.
+- Attribute CHOICES are shown on one line and edited as "0:Cyclic, 1:NotUsed", like value tables. An empty DEFAULT means no default. HEX attribute values are shown as 0x10. Environment variable access types are shown as Unrestricted / Read / Write / Read and write (the stored DBC value is unchanged).
+- Removed the FRAME FORMATS summary, the node VARIABLES column, the environment variable RANGE column and initial-value slider, and the bit layout of independent Signals. Definition tables use the full width, and names and comments use the UI font.
+
 - Align Common Definitions lists and selected details. Keep definition actions beside the selected name, size ENUM columns for the index and label, and place the value-table filter next to its table title.
 - Keep rename and delete visible when selecting non-ENUM attributes and show the selected scope beside the attribute name.
 

@@ -25,7 +25,7 @@ export function applyCommonRows(project: SigMixaProject, edits: readonly CommonR
   return next;
 }
 
-type SaveEdit = Exclude<LabelMessage, {type: 'ready' | 'openWorkspace' | 'openSection' | 'openTableUse' | 'copyIndependent' | 'saveCommonRows' | 'changeIdentity'}>;
+type SaveEdit = Exclude<LabelMessage, {type: 'ready' | 'openWorkspace' | 'openSection' | 'openTableUse' | 'copyIndependent' | 'saveCommonRows' | 'changeIdentity' | 'defineAttribute'}>;
 export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Extract<CommonRowEdit,{type:'deleteTable'}>): SigMixaProject {
   if (message.type === 'deleteTable') {
     const tables = project.database?.valueTables ?? [];

@@ -5,20 +5,20 @@ import { t } from '../shared/i18n';
 import { definitionKey, scopeNames } from './attributeDefinitionFields';
 import { button, el } from './valueLabelGrid';
 
-export const categories = {
-  network: t('Network', 'ネットワーク'), nodes: t('Nodes', 'ノード'), tables: t('Value tables', '値テーブル'),
-  environment: t('Environment variables', '環境変数'), attributes: t('Attribute definitions', '属性定義'),
-  independent: t('Independent Signals', '独立シグナル'),
+export const categories: Record<CommonSection, string> = {
+  network: t('Whole DBC', 'DBC 全体'), nodes: t('Nodes', 'ノード'), tables: t('Value tables', '値テーブル'),
+  environment: t('Environment variables', '環境変数'), independent: t('Independent Signals', '独立シグナル'),
 };
 const icons: Record<CommonSection, string> = { network: 'globe', nodes: 'circuit-board', tables: 'symbol-enum',
-  environment: 'symbol-variable', attributes: 'settings-gear', independent: 'pulse' };
+  environment: 'symbol-variable', independent: 'pulse' };
+/** Rarely used in log analysis: listed only when the DBC has some, or while one is being added. */
+const optional: readonly CommonSection[] = ['environment', 'independent'];
 type Entry = { name: string; key: string };
 function entries(page: LabelPage): Record<CommonSection, Entry[]> {
   const named = (item: {name: string}) => ({ name: item.name, key: item.name });
   return {
-    network: [{ name: t('Network settings', 'ネットワーク設定'), key: 'network' }],
+    network: page.attributeDefinitions.map(item => ({ key: definitionKey(item), name: item.name + ' · ' + scopeNames[item.objectType] })),
     nodes: page.nodes.map(named), tables: page.tables.map(named), environment: page.environmentVariables.map(named),
-    attributes: page.attributeDefinitions.map(item => ({ key: definitionKey(item), name: item.name + ' · ' + scopeNames[item.objectType] })),
     independent: page.independentSignals.map(item => ({ key: item.id, name: item.name })),
   };
 }
@@ -37,12 +37,13 @@ export function definitionShell(page: LabelPage, state: CommonListState, section
   const nav = el('nav'); nav.className = 'definition-picker'; nav.setAttribute('aria-label', t('Categories', 'カテゴリ'));
   const main = el('section'); main.className = 'common-main'; body.append(nav, main); host.append(head, body);
   const counts = new Map<CommonSection, HTMLElement>();
+  const items = new Map<CommonSection, HTMLButtonElement>();
   let index: ReturnType<typeof entries>;
   for (const id of Object.keys(categories) as CommonSection[]) {
     const item = button('', () => { state.query = ''; open(id); });
     item.setAttribute('aria-pressed', String(section === id)); item.setAttribute('aria-label', categories[id]);
     const glyph = el('span'); setGlyph(glyph, icons[id]); glyph.setAttribute('aria-hidden', 'true');
-    const count = el('small'); counts.set(id, count);
+    const count = el('small'); counts.set(id, count); items.set(id, item);
     item.append(glyph, el('span', categories[id]), count); nav.append(item);
   }
   function searchResults(): void {
@@ -70,7 +71,9 @@ export function definitionShell(page: LabelPage, state: CommonListState, section
   searchBox.addEventListener('focusout', event => { if (!searchBox.contains(event.relatedTarget as Node | null)) matches.hidden = true; });
   function update(next: LabelPage): void {
     index = entries(next);
-    counts.forEach((count, id) => { count.textContent = String(index[id].length); });
+    // The DBC page is always one page: no count.
+    counts.forEach((count, id) => { count.textContent = id === 'network' ? '' : String(index[id].length); });
+    for (const id of optional) items.get(id)!.hidden = !index[id].length && section !== id;
     if (!matches.hidden) searchResults();
   }
   update(page);
@@ -92,24 +95,31 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-layout{display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:clamp(6rem,21%,13rem) minmax(0,1fr);min-height:0}
 .common-layout nav{overflow:auto;padding:var(--sm-space-sm) var(--sm-space-xs);background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-panel-border)}
 .definition-picker button{display:flex;align-items:center;gap:var(--sm-space-sm);width:100%;min-height:var(--sm-control-height);padding:var(--sm-space-sm);text-align:start;border:0;border-left:2px solid transparent;background:transparent;overflow-wrap:anywhere}
-.definition-picker small{margin-left:auto}.definition-picker [aria-pressed=true]{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground);border-color:var(--vscode-focusBorder)}
+.definition-picker button[hidden]{display:none}.definition-picker small{margin-left:auto}.definition-picker [aria-pressed=true]{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground);border-color:var(--vscode-focusBorder)}
 .common-main{display:flex;flex-direction:column;overflow:hidden;min-height:0;min-width:0;padding:var(--sm-space-md) var(--sm-space-lg);gap:var(--sm-space-sm)}
-.common-record-detail{display:flex;flex-direction:column;flex:1;width:max-content;max-width:100%;min-height:0;min-width:0;gap:var(--sm-space-sm)}
-.common-records{max-width:100%;flex:0 1 auto;max-height:50%;overflow:auto;min-height:3rem}.common-records>.definition-subtable{width:var(--fitted-table-width,auto)}.common-detail .definition-columns>*{min-width:0;overflow:auto}
-.common-detail{flex:1;min-height:0;min-width:0;overflow:auto}.common-detail>fieldset{padding:var(--sm-space-md);min-width:0;margin:0}.common-detail h3{margin:0 0 var(--sm-space-md)}
-.common-record-detail>.common-detail{contain:inline-size}
-.common-detail-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sm-space-sm);margin-bottom:var(--sm-space-sm)}
-.common-detail-heading>div:first-child{display:flex;align-items:baseline;flex-wrap:wrap;min-width:0;column-gap:var(--sm-space-sm)}
-.common-detail-heading h3{margin:0;min-width:0;overflow-wrap:anywhere}
-.common-detail-heading small{color:var(--vscode-descriptionForeground)}
-.common-detail-heading>.property-row[hidden]{display:none}
-.common-range{display:grid;grid-template-columns:1fr 1fr;min-width:5em;gap:2px;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-caption)}.common-range .common-track{position:relative;grid-column:span 2;height:4px;margin:5px 2px;background:var(--vscode-input-border,var(--vscode-panel-border));border-radius:var(--sm-radius-control)}
-.common-track::after{content:'';position:absolute;left:var(--position);top:50%;transform:translate(-50%,-50%);height:11px;width:4px;background:var(--vscode-focusBorder);border-radius:2px}.common-track meter{position:absolute;inset:0;width:100%;opacity:0}
-.common-main:has(.common-detail .enum-options[hidden]):has(.common-detail [role=status]:empty) .common-records{max-height:none}
-.common-detail:has(.enum-options[hidden]):has([role=status]:empty){flex:0 0 auto}
-.common-detail:has(.enum-options[hidden]):has([role=status]:empty):not(:has(.common-detail-heading>.property-row:not([hidden]))){display:none}
-.common-enum{display:block;max-width:16em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.variable-preview{margin:var(--sm-space-sm) 0}.variable-preview strong{font-size:var(--sm-font-heading)}
-.common-range span:last-child{text-align:end}
+.common-main[data-layout=split]{flex-direction:row;padding:0;gap:0}
+.common-sheet-column{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;gap:var(--sm-space-sm);padding:var(--sm-space-md) var(--sm-space-lg)}
+.common-records{flex:0 1 auto;overflow:auto;min-height:3rem}.common-records>.definition-subtable{width:100%}
+.common-properties{display:flex;flex-direction:column;min-height:0}.common-properties>fieldset{flex:1;overflow:auto;padding:0 var(--sm-space-md) var(--sm-space-md);margin:0;min-width:0}
+.common-properties .definition-page>div>h2:first-child{margin-top:var(--sm-space-md)}
+.common-properties .section-heading{margin:var(--sm-space-lg) 0 var(--sm-space-sm)}
+.definition-link{display:inline;padding:0;margin:0;border:0;background:none;font:inherit;color:var(--vscode-textLink-foreground);cursor:pointer;text-align:start}
+.definition-link:hover{text-decoration:underline;color:var(--vscode-textLink-activeForeground);background:none}
+.common-main[data-section=network]{overflow:auto}
+/* Names, comments and choices in the UI font; only number columns (table-number) keep the editor's monospace font. */
+.common-main .definition-subtable td.table-name :is(input,textarea,select,button){font-family:var(--vscode-font-family)}
+.common-records td textarea.value-text{width:100%;min-width:16em}
+.common-main[data-section=network] .common-sheet-column{flex:0 0 auto;padding:0}
+.common-main[data-section=network] .common-records{overflow:visible auto;flex:none}
+.common-main[data-section=network]>.common-sheet-column>fieldset{padding:0;margin:0}
+.network-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sm-space-xl)}
+.network-top h3{margin:0 0 var(--sm-space-sm);font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold)}
+.network-identity{display:grid;grid-template-columns:minmax(5em,12em) minmax(0,1fr);gap:var(--sm-space-md)}
+.network-identity textarea{resize:vertical}
+.network-attributes>div>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(12em,1fr));column-gap:var(--sm-space-lg);align-items:end}
+.network-attributes>div>div>select{grid-column:1/-1;justify-self:start;width:auto;margin-top:var(--sm-space-sm)}
+.network-top label{margin:0 0 var(--sm-space-sm)}
+@container (max-width:700px){.network-top{grid-template-columns:minmax(0,1fr)}}
 .common-main>#app{flex:1;min-height:0;overflow:clip}
 .common-main #content{padding:0;min-height:0;overflow:auto}
 .common-main #signal-details{position:static;height:100%}
@@ -119,14 +129,15 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .value-tables{flex:1;min-height:0;min-width:0;overflow:auto}
 .value-table-index td{vertical-align:top}
 .value-table-index td:nth-child(2){min-width:0}
-.value-table-index .value-preview{display:block;text-align:start;width:100%;height:var(--sm-control-height-compact);padding:0 var(--sm-space-xs);border:0;background:transparent;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:text}
-.value-table-index .value-pair{margin-inline-end:var(--sm-space-md)}
-.value-table-index small,.value-ref-count:disabled{color:var(--vscode-descriptionForeground)}
-.value-table-index td textarea.value-text:not([hidden]){white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(9 * var(--sm-control-height-compact));scrollbar-width:thin}
+:is(.value-table-index,.common-records) .value-preview{display:block;text-align:start;width:100%;height:var(--sm-control-height-compact);padding:0 var(--sm-space-xs);border:0;background:transparent;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:text}
+:is(.value-table-index,.common-records) .value-pair{margin-inline-end:var(--sm-space-md)}
+:is(.value-table-index,.common-records) .value-preview small,.value-table-index small,.value-ref-count:disabled{color:var(--vscode-descriptionForeground)}
+:is(.value-table-index,.common-records) td textarea.value-text:not([hidden]){white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(9 * var(--sm-control-height-compact));scrollbar-width:thin}
 .value-table-index .name-match,.value-table-index mark{background:var(--vscode-editor-findMatchHighlightBackground,var(--table-selected));color:inherit}
 .value-table-index .value-ref-count{border:0;background:transparent;color:inherit;font:inherit;padding:0 var(--sm-space-xs)}
 .value-table-index .actions button{opacity:0}.value-table-index tr:is(:hover,:focus-within) .actions button{opacity:1}
-.value-table-index [role=status]{white-space:normal;color:var(--vscode-errorForeground)}
+:is(.value-table-index,.common-records) [role=status]{white-space:normal;color:var(--vscode-errorForeground)}
+.common-records .value-text[hidden],.common-records .value-preview[hidden],.common-records td>div>[hidden]{display:none}
 .value-table-index [hidden]{display:none!important}
 .value-table-empty{text-align:center;padding:var(--sm-space-md)}
 .definition-picker button>span{min-width:0}
