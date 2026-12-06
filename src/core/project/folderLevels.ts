@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { clipKey } from './clipIdentity';
-import { emptyProject, type AnalysisGroup, type ClipDefinition, type ExternalCsvSourceDefinition, type SigMixaProject } from './schema';
+import { emptyProject, resolveWorkspaceLabels, type AnalysisGroup, type ClipDefinition, type ExternalCsvSourceDefinition, type SigMixaProject } from './schema';
 
 /**
  * Folder-based analysis groups. A folder that holds a `.sigmixa` folder is one definition level; the workspace root is
@@ -84,14 +84,14 @@ export function composeWorkspace(levels: readonly LevelFile[], logs: readonly Wo
     definitionDependencies: { plugins: [], pluginBindings: project.pluginBindings, externalCsvSources: csvToMemory(folder, project.externalCsvSources), lookupTables: project.lookupTables, calculations: project.calculations },
     ...(project.database ? { database: project.database } : {}),
   }));
-  return {
+  return resolveWorkspaceLabels({
     ...root,
     externalCsvSources: csvToMemory('', root.externalCsvSources),
     analysisGroups: groups,
     logPaths: owned(''),
     clips: uniqueWithinLog(levels.flatMap((level) => level.project.clips.map((clip) => clipToMemory(level.folder, clip)))),
     viewStates,
-  };
+  });
 }
 
 /** Two Clips of one log with the same ID (two files of an older version may each hold it) could not be told apart: the later one gets an ID of its own. */

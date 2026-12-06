@@ -10,7 +10,9 @@ export function crumbLink(label: string, open: () => void): HTMLButtonElement {
   link.addEventListener('click', open); return link;
 }
 
-/** Fills `host` with the steps joined by ›; a step without `open` stays text. */
-export function renderCrumbs(host: HTMLElement, crumbs: readonly Crumb[]): void {
+export function definitionPageTitle(crumbs: readonly Crumb[]): HTMLHeadingElement {
+  const host = document.createElement('h1');
+  host.className = 'definition-page-title';
   host.replaceChildren(...crumbs.flatMap((crumb, index) => [...(index ? [' › '] : []), crumb.open ? crumbLink(crumb.label, crumb.open) : crumb.label]));
+  return host;
 }

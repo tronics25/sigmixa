@@ -34,9 +34,11 @@ export function installOverlayScrollbars(doc: Document): void {
   win.__sigmixaOverlayScrollbars = true;
   if (!doc.body) { doc.addEventListener('DOMContentLoaded', () => { win.__sigmixaOverlayScrollbars = false; installOverlayScrollbars(doc); }, { once: true }); return; }
 
+  const normalBarSize = 10;
   const HIDE_DELAY = 500; const FADE_OUT = 800;
   const style = doc.createElement('style');
   style.textContent = ':root,:root *{scrollbar-width:none}:root::-webkit-scrollbar,:root ::-webkit-scrollbar{display:none}'
+    + '[data-scrollbar-gutter]{margin-right:' + normalBarSize + 'px;margin-bottom:' + normalBarSize + 'px}'
     + '.sm-scrollbar{position:fixed;z-index:15;box-sizing:border-box;touch-action:none;opacity:0;pointer-events:none;background:var(--vscode-scrollbar-background,transparent)}'
     + '.sm-scrollbar.visible{opacity:1;pointer-events:auto;transition:opacity .1s linear}.sm-scrollbar.invisible.fade{transition:opacity .8s linear}'
     + '.sm-scrollbar[hidden]{display:none}.sm-scrollbar>.sm-slider{position:absolute;background:var(--vscode-scrollbarSlider-background)}'
@@ -117,9 +119,9 @@ export function installOverlayScrollbars(doc: Document): void {
   const drop = (area: Area) => { area.bars.vertical.track.remove(); area.bars.horizontal.track.remove(); if (area.hideTimer !== undefined) win.clearTimeout(area.hideTimer); areas.delete(area.el); };
 
   /** The visible part of an area: its inner box, cut by every clipping area around it. */
-  const visibleBox = (el: Element) => {
+  const visibleBox = (el: Element, gutter: number) => {
     if (el === root()) return { left: 0, top: 0, right: doc.documentElement.clientWidth, bottom: doc.documentElement.clientHeight, box: { left: 0, top: 0, width: doc.documentElement.clientWidth, height: doc.documentElement.clientHeight } };
-    const rect = el.getBoundingClientRect(); const box = { left: rect.left + el.clientLeft, top: rect.top + el.clientTop, width: el.clientWidth, height: el.clientHeight };
+    const rect = el.getBoundingClientRect(); const box = { left: rect.left + el.clientLeft, top: rect.top + el.clientTop, width: el.clientWidth + gutter, height: el.clientHeight + gutter };
     let left = box.left, top = box.top, right = box.left + box.width, bottom = box.top + box.height;
     for (let parent = el.parentElement; parent && parent !== doc.documentElement; parent = parent.parentElement) {
       const css = win.getComputedStyle(parent);
@@ -133,9 +135,11 @@ export function installOverlayScrollbars(doc: Document): void {
   const render = (area: Area) => {
     const el = area.el;
     if (!el.isConnected) { drop(area); return; }
-    const shape = el.getClientRects().length > 0 || el === root() ? visibleBox(el) : undefined;
-    const editor = el instanceof HTMLElement && el.dataset.scrollbar === 'editor';
-    const vSize = editor ? 14 : 10; const hSize = editor ? 12 : 10;
+    // For tables with edge actions, place both tracks in the reserved outer margin.
+    const gutter = el.hasAttribute('data-scrollbar-gutter') ? normalBarSize : 0;
+    const shape = el.getClientRects().length > 0 || el === root() ? visibleBox(el, gutter) : undefined;
+    const editor = el instanceof HTMLElement && el.dataset.scrollbar === 'editor' && !gutter;
+    const vSize = editor ? 14 : normalBarSize; const hSize = editor ? 12 : normalBarSize;
     const css = el === root() ? undefined : win.getComputedStyle(el);
     const vNeeded = !!shape && css?.overflowY !== 'hidden' && el.scrollHeight > el.clientHeight + 0.5;
     const hNeeded = !!shape && css?.overflowX !== 'hidden' && el.scrollWidth > el.clientWidth + 0.5;
@@ -153,8 +157,8 @@ export function installOverlayScrollbars(doc: Document): void {
     };
     if (!shape) { place(area.bars.vertical, false, 0, 0, 0, 0); place(area.bars.horizontal, false, 0, 0, 0, 0); return; }
     const { box } = shape;
-    place(area.bars.vertical, vNeeded, box.left + box.width - vSize, box.top, vSize, box.height - (hNeeded ? hSize : 0));
-    place(area.bars.horizontal, hNeeded, box.left, box.top + box.height - hSize, box.width - (vNeeded ? vSize : 0), hSize);
+    place(area.bars.vertical, vNeeded, box.left + box.width - vSize, box.top, vSize, box.height - (gutter || hNeeded ? hSize : 0));
+    place(area.bars.horizontal, hNeeded, box.left, box.top + box.height - hSize, box.width - (gutter || vNeeded ? vSize : 0), hSize);
   };
 
   const tick = () => {

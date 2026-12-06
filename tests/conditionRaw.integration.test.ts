@@ -12,6 +12,7 @@ import type { BusEvent } from '../src/core/frame/busEvent';
 import { conditionProblem } from '../src/webview/shared/conditionInput';
 import { rawBoxFilter } from '../src/webview/raw/rawFormParts';
 import { boxTimestamp, setTimeReference, setTimeSpanEnd } from '../src/webview/shared/timeDisplay';
+import { importDbc } from '../src/core/dbc/dbc';
 
 const signal = (id: string, name: string, byteOffset: number) => ({ id, name, unit: '', byteOffset, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'big', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } });
 
@@ -35,17 +36,25 @@ test('the RAW Log keeps the rows a condition matches, reading other frames\' Sig
   const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
   try {
     await doc.whenReady();
-    const query = (condition: string, extra = {}) => doc.query({ offset: 0, limit: 2000, filter: { condition, ...extra } }, project, 1);
-    const fast = query('[Engine].[Speed] > 190');
+    const query = async (condition: string, extra = {}) => {
+      const request = { offset: 0, limit: 2000, filter: { condition, ...extra } };
+      let result = doc.query(request, project, 1);
+      while (result.complete === false) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        result = doc.query(request, project, 1);
+      }
+      return result;
+    };
+    const fast = await query('[Engine].[Speed] > 190');
     assert.equal(fast.total, 45, 'speed 191..199 five times; only Engine rows, not every row while it holds');
     assert.ok(fast.rows.every((row) => row.canId === '100'), JSON.stringify(fast.rows[0]));
-    const both = query('[Speed] > 150 and [Brake].[Pressed] == 1');
+    const both = await query('[Speed] > 150 and [Brake].[Pressed] == 1');
     assert.ok(both.total > 0 && both.rows.every((row) => row.canId === '100' || row.canId === '200'), 'rows of either frame, Brake read at its last value');
-    assert.equal(query('[0x100].[Speed] > 190').total, 45, 'a frame can be named by its CAN ID');
-    assert.equal(query('id == 0x200 and data[1] & 0x80 != 0 and dir == Tx').total, 100, 'frame fields');
-    assert.equal(query('id == 0x200', { channel: 1 }).total, 0, 'with the other filters');
-    assert.equal(query('[Brake].[Pressed] changes').total, 19, 'changes counts only the changes');
-    assert.equal(query('[Nope] > 1').total, 0, 'an invalid condition shows nothing (the screen says why)');
+    assert.equal((await query('[0x100].[Speed] > 190')).total, 45, 'a frame can be named by its CAN ID');
+    assert.equal((await query('id == 0x200 and data[1] & 0x80 != 0 and dir == Tx')).total, 100, 'frame fields');
+    assert.equal((await query('id == 0x200', { channel: 1 })).total, 0, 'with the other filters');
+    assert.equal((await query('[Brake].[Pressed] changes')).total, 19, 'changes counts only the changes');
+    assert.equal((await query('[Nope] > 1')).total, 0, 'an invalid condition shows nothing (the screen says why)');
     // Paging through the rows of one condition reuses what it matched: its Signals are not read again.
     const store = (doc as unknown as { signalStore: { conditionSeries: (id: string) => unknown } }).signalStore; const read = store.conditionSeries.bind(store); let reads = 0;
     store.conditionSeries = (id) => { reads++; return read(id); };
@@ -60,6 +69,32 @@ test('the RAW Log keeps the rows a condition matches, reading other frames\' Sig
     doc.setTableCondition('[Speed] >'); assert.equal(doc.signalTablePage(['speed'], 0, 10).total, 0, 'an invalid condition shows no row');
     doc.setTableCondition('');
     assert.deepEqual(doc.conditionNames().filter((name) => !name.alias).map((name) => `${name.frame}.${name.name}`).sort(), ['Brake.Pressed', 'Engine.Speed']);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('RAW Log and Table share PGN lookups and rebuild samples when the Frame turns PGN matching on', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-j1939-'));
+  const file = path.join(root, 'j1939.asc');
+  fs.writeFileSync(file, [
+    'base hex timestamps absolute',
+    '0 1 18F00400x Rx d 1 0A',
+    '1 1 0CF00455x Rx d 1 14',
+    '2 1 18F00555x Rx d 1 1E',
+    '',
+  ].join('\n'));
+  const { frames } = importDbc(`BO_ ${(0x18f00400 | 0x80000000) >>> 0} Engine: 1 ECU\n SG_ Speed : 0|8@1+ (1,0) [0|255] "" ECU\n`);
+  const project = { ...emptyProject(), frames };
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const request = { offset: 0, limit: 10, filter: {} };
+    const table = () => doc.signalTablePage([frames[0].signals[0].id], 0, 10).total;
+    assert.deepEqual(doc.query(request, project, 1).rows.map(row => row.name), ['Engine', '', '']);
+    assert.equal(table(), 1);
+    const next = { ...project, frames: [{ ...frames[0], j1939: true }] };
+    await doc.rebuildSignals(next, 2);
+    assert.deepEqual(doc.query(request, next, 2).rows.map(row => row.name), ['Engine', 'Engine', '']);
+    assert.equal(table(), 2);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

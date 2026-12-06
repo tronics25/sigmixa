@@ -72,7 +72,7 @@ export function tokenizeCondition(text: string): { readonly tokens: ConditionTok
       }
       push('signal', start, at); continue;
     }
-    if (char === '"' || char === '\'') {
+    if (char === '"' || char === '\'' || char === String.fromCharCode(96)) {
       const close = text.indexOf(char, at + 1);
       if (close < 0) { push('unknown', start, text.length); error ??= fail('Missing closing quote.', '閉じる引用符がありません', start, text.length); break; }
       at = close + 1; push('string', start, at); continue;

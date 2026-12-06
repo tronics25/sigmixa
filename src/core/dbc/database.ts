@@ -1,10 +1,11 @@
 import { createDiagnostic, type Diagnostic } from '../diagnostics/diagnostic';
-import type { DbcAttributes, DbcAttributeValue, ManualSignalDefinition } from '../manual/manualDefinition';
+import type { DbcAttributes, DbcAttributeValue, DbcNodeAttributes, ManualSignalDefinition } from '../manual/manualDefinition';
 
-export type { DbcAttributes, DbcAttributeValue } from '../manual/manualDefinition';
+export type { DbcAttributes, DbcAttributeValue, DbcNodeAttributes } from '../manual/manualDefinition';
 
 /** The objects a DBC attribute can be defined for: '' is the network (the DBC file as a whole). */
-export type DbcAttributeObjectType = '' | 'BU_' | 'BO_' | 'SG_' | 'EV_' | 'BU_SG_REL_' | 'BU_BO_REL_' | 'BU_EV_REL_';
+export type DbcAttributeObjectType = '' | 'BU_' | 'BO_' | 'SG_' | 'EV_' | DbcRelationObjectType;
+export type DbcRelationObjectType = 'BU_SG_REL_' | 'BU_BO_REL_' | 'BU_EV_REL_';
 export type DbcAttributeValueType = 'INT' | 'HEX' | 'FLOAT' | 'STRING' | 'ENUM';
 export const DBC_ATTRIBUTE_OBJECT_TYPES: readonly DbcAttributeObjectType[] = ['', 'BU_', 'BO_', 'SG_', 'EV_', 'BU_SG_REL_', 'BU_BO_REL_', 'BU_EV_REL_'];
 export const DBC_ATTRIBUTE_VALUE_TYPES: readonly DbcAttributeValueType[] = ['INT', 'HEX', 'FLOAT', 'STRING', 'ENUM'];
@@ -50,7 +51,7 @@ export interface DbcEnvironmentVariable {
   readonly dataSize?: number;
   readonly comment?: string;
   readonly attributes?: DbcAttributes;
-  readonly nodeAttributes?: Readonly<Record<string, DbcAttributes>>;
+  readonly nodeAttributes?: DbcNodeAttributes;
   readonly valueLabels?: Readonly<Record<string, string>>;
 }
 
@@ -78,6 +79,13 @@ export interface DbcDatabase {
   readonly unknownStatements?: readonly string[];
   /** The encoding the DBC was read in, for a later export-encoding choice. */
   readonly sourceEncoding?: DbcSourceEncoding;
+}
+
+/** A DBC with shared definitions is useful even when it defines no CAN Frames. */
+export function hasCommonDbcDefinitions(database: DbcDatabase | undefined): boolean {
+  if (!database) return false;
+  const { sourceEncoding: _encoding, unknownStatements: _unknown, ...definitions } = database;
+  return !!compactDbcDatabase(definitions);
 }
 
 export function isEmptyDbcDatabase(database: DbcDatabase | undefined): boolean {

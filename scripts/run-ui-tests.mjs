@@ -15,7 +15,7 @@ const output = path.resolve('work/ui-test-build');
 await fs.rm(output, { recursive: true, force: true });
 await fs.mkdir(output, { recursive: true });
 // The screens, built as the extension ships them but into the test folder, so out/ is never touched.
-const screens = { rawLog: 'webview/raw/rawLog', frameDefinition: 'webview/frame-editor/frameDefinition', pluginEditor: 'webview/plugin-editor/pluginEditor', comparison: 'webview/comparison/comparison', report: 'webview/report/report' };
+const screens = { rawLog: 'webview/raw/rawLog', frameDefinition: 'webview/frame-editor/frameDefinition', valueLabels: 'webview/frame-editor/valueLabels', pluginEditor: 'webview/plugin-editor/pluginEditor', comparison: 'webview/comparison/comparison', report: 'webview/report/report' };
 await Promise.all(Object.entries(screens).map(([name, source]) => build({ entryPoints: [`src/${source}.ts`], outfile: path.join(output, 'out/webview', `${name}.js`), bundle: true, platform: 'browser', format: 'iife', target: 'es2020', sourcemap: true, logLevel: 'silent' })));
 // Large logs are read on worker threads, loaded from next to the test bundle.
 await build({ entryPoints: ['src/parsers/parallel/logWorker.ts'], outfile: path.join(output, 'tests/logWorker.js'), bundle: true, platform: 'node', format: 'cjs', target: 'node18', sourcemap: true, logLevel: 'silent' });

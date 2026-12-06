@@ -1,7 +1,8 @@
 import type { SendMode } from '../timing/sendingPattern';
 import { createDiagnostic, type Diagnostic } from '../diagnostics/diagnostic';
-import type { ManualSignalDefinition } from '../manual/manualDefinition';
-import type { DbcSourceEncoding } from './database';
+import type { ManualFrameDefinition, ManualSignalDefinition, DbcAttributeValue } from '../manual/manualDefinition';
+import type { DbcAttributeDefinition, DbcSourceEncoding } from './database';
+import { usesJ1939 } from '../frame/j1939';
 
 /** The raw ID of VECTOR__INDEPENDENT_SIG_MSG: the pseudo-Frame holding Signals that no Frame sends. */
 export const INDEPENDENT_SIGNALS_ID = 0xc0000000;
@@ -12,6 +13,7 @@ export const NO_NODE = 'Vector__XXX';
 export const DBC_NAME_LIMIT = 32;
 /** The name of an object whose name is no DBC identifier (such as a Japanese name): written by SigMixa next to an ASCII name, read back as the name. */
 export const ORIGINAL_NAME = 'SigMixaOriginalName';
+export const SIGNAL_ACTIVE_WHEN = 'SigMixaActiveWhen';
 export const LONG_SYMBOL = { node: 'SystemNodeLongSymbol', frame: 'SystemMessageLongSymbol', signal: 'SystemSignalLongSymbol', environmentVariable: 'SystemEnvVarLongSymbol' } as const;
 
 /** The GenMsgSendType values written on export, in this order. */
@@ -23,6 +25,17 @@ export function sendModeOfDbc(name: string): SendMode | undefined {
 }
 // Vector's VFrameFormat values: 0 StandardCAN, 1 ExtendedCAN, 14 StandardCAN_FD, 15 ExtendedCAN_FD.
 export const FRAME_FORMATS = ['StandardCAN', 'ExtendedCAN', 'reserved', 'J1939PG', 'reserved', 'reserved', 'reserved', 'reserved', 'reserved', 'reserved', 'reserved', 'reserved', 'reserved', 'reserved', 'StandardCAN_FD', 'ExtendedCAN_FD'];
+/** Format written by the DBC exporter when describing a Frame. */
+export function dbcFrameFormat(frame: ManualFrameDefinition): DbcAttributeValue {
+  if (usesJ1939(frame)) return 'J1939PG';
+  return frame.attributes?.VFrameFormat ?? ((frame.extended ? 'ExtendedCAN' : 'StandardCAN') + (frame.frameLength > 8 || frame.canFd ? '_FD' : ''));
+}
+
+export function frameFormatName(value: DbcAttributeValue | undefined, definition: DbcAttributeDefinition | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === 'string' ? value : (definition?.values ?? FRAME_FORMATS)[value];
+}
+
 /** The VFrameFormat values kept as Frame fields (`extended`, `canFd`); any other value stays an attribute. */
 export const CONSUMED_FRAME_FORMATS: Readonly<Record<string, { readonly extended: boolean; readonly fd: boolean }>> = {
   StandardCAN: { extended: false, fd: false }, ExtendedCAN: { extended: true, fd: false }, StandardCAN_FD: { extended: false, fd: true }, ExtendedCAN_FD: { extended: true, fd: true },

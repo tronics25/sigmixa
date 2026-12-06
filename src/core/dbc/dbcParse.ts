@@ -2,8 +2,9 @@ import type { Diagnostic } from '../diagnostics/diagnostic';
 import { normalizeFrameDefinition, validateFrameDefinition, type DbcAttributes, type DbcAttributeValue, type ManualFrameDefinition, type ManualSignalDefinition, type MultiplexerRange } from '../manual/manualDefinition';
 import { compactDbcDatabase, type DbcAttributeDefinition, type DbcAttributeObjectType, type DbcAttributeValueType, type DbcDatabase, type DbcEnvironmentVariable, type DbcNode, type DbcSourceEncoding, type DbcValueTable } from './database';
 import { readDbcStatements, type DbcStatement } from './dbcStatements';
+import { activationModel, isMultiplexer } from '../manual/frameActivation';
 import {
-  CONSUMED_FRAME_FORMATS, FRAME_FORMATS, INDEPENDENT_SIGNALS_ID, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, dbcDiagnostic, dbcStartToManual, decodeDbcMessageId, frameKey, sendModeOfDbc, slug, unescapeDbc,
+  CONSUMED_FRAME_FORMATS, frameFormatName, INDEPENDENT_SIGNALS_ID, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN, dbcDiagnostic, dbcStartToManual, decodeDbcMessageId, frameKey, sendModeOfDbc, slug, unescapeDbc,
 } from './dbcText';
 
 export interface DbcImportResult {
@@ -29,9 +30,7 @@ interface FrameBuilder {
   readonly signalText: Map<SignalBuilder, DbcStatement>;
   /** Every Signal ID given in this Frame, left-out Signals included. */
   readonly ids: Set<string>;
-  /** Signals marked both multiplexed and multiplexer (m1M): the selectors of nested multiplexing. */
-  readonly nestedSelectors: Set<SignalBuilder>;
-  /** Signals of nested multiplexing, left out, by name. */
+  /** Signals with invalid selector dependencies, left out, by name. */
   readonly leftOut: Set<string>;
   readonly unsupported: DbcStatement[];
   readonly groups: { name: string; repetitions: number; signals: SignalBuilder[] }[];
@@ -140,7 +139,7 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
         const message = MESSAGE.exec(body);
         if (!message) { report(statement, 'DBC_MESSAGE_SYNTAX', 'Unsupported or invalid DBC message definition.', 'error'); break; }
         const rawId = Number(message[1]); const transmitter = message[4] && message[4] !== NO_NODE ? message[4] : undefined;
-        const builder = (frame: FrameBuilder['frame']): FrameBuilder => ({ line: statement.line, frame, signals: [], byName: new Map(), signalText: new Map(), ids: new Set(), nestedSelectors: new Set(), leftOut: new Set(), unsupported: [], groups: [] });
+        const builder = (frame: FrameBuilder['frame']): FrameBuilder => ({ line: statement.line, frame, signals: [], byName: new Map(), signalText: new Map(), ids: new Set(), leftOut: new Set(), unsupported: [], groups: [] });
         if (rawId === INDEPENDENT_SIGNALS_ID) {
           independent ??= builder({ id: 'dbc-independent', canId: 0, extended: true, name: message[2], frameLength: Number(message[3]) });
           current = independent; break;
@@ -169,10 +168,10 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
           id, name: signal[1], unit: unescapeDbc(signal[11]), ...dbcStartToManual(startBit, byteOrder), lengthBits,
           signedness: signal[6] === '-' ? 'signed' : 'unsigned', byteOrder,
           conversion: { type: 'scale-offset', lsb: scale, lsbText: signal[7], offset }, minimum, maximum,
-          multiplexing: marker === 'M' ? { type: 'multiplexer' } : selector !== undefined ? { type: 'conditional', ranges: [{ from: Number(selector), to: Number(selector) }] } : undefined,
+          multiplexing: marker === 'M' ? { type: 'multiplexer' } : selector !== undefined ? { type: 'conditional',
+            ranges: [{ from: Number(selector), to: Number(selector) }], ...(marker?.endsWith('M') ? { isMultiplexer: true } : {}) } : undefined,
           ...(receivers.length ? { receivers } : {}),
         };
-        if (marker && /^m\d+M$/.test(marker)) current.nestedSelectors.add(definition);
         if (marker) current.frame.multiplexing = true; else current.frame.multiplexing ||= false;
         current.signals.push(definition); current.signalText.set(definition, statement);
         if (!current.byName.has(definition.name)) current.byName.set(definition.name, definition);
@@ -209,9 +208,10 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
     const relation = statement.keyword === 'BA_DEF_DEF_REL_';
     const targets = definitions.filter((definition) => definition.name === match[1] && (definition.objectType.endsWith('_REL_') === relation));
     const value = attributeValue(statement, targets[0], match[2]);
-    if (!relation && match[1] === 'GenMsgCycleTime') defaultPeriod = Number(value);
-    if (!relation && match[1] === 'GenMsgSendType') defaultSendType = value;
-    if (!relation && match[1] === 'VFrameFormat') defaultFormat = value;
+    const frameDefault = !relation && (!targets.length || targets.some(target => target.objectType === 'BO_'));
+    if (frameDefault && match[1] === 'GenMsgCycleTime') defaultPeriod = Number(value);
+    if (frameDefault && match[1] === 'GenMsgSendType') defaultSendType = value;
+    if (frameDefault && match[1] === 'VFrameFormat') defaultFormat = value;
     if (!targets.length) {
       if (!relation && ['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat'].includes(match[1])) continue;
       keep(statement, 'DBC_ATTRIBUTE_UNDEFINED', `The default of attribute ${match[1]} has no BA_DEF_; it was kept as written.`); continue;
@@ -219,9 +219,7 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
     for (const definition of targets) definition.default = value;
   }
 
-  // SG_MUL_VAL_ ties a Signal to its Multiplexer. A Frame has one Multiplexer here, so a Signal selected by a nested
-  // Multiplexer (m<n>M), or by a Signal that is itself left out, would be decoded with the wrong selector: such Signals are
-  // left out, however deep the nesting, and reported; the rest of the Frame is kept. Their statements are kept with the Frame.
+  // SG_MUL_VAL_ ties a Signal to its direct Multiplexer, which can itself depend on an outer selector.
   const selections = new Map<FrameBuilder, { readonly statement: DbcStatement; readonly target: SignalBuilder; readonly selector: SignalBuilder; readonly ranges: readonly MultiplexerRange[] }[]>();
   for (const statement of multiplexing) {
     const match = EXTENDED_MULTIPLEXING.exec(statement.body);
@@ -232,25 +230,51 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
     selections.set(frame, [...(selections.get(frame) ?? []), { statement, target, selector, ranges }]);
   }
   for (const [frame, entries] of selections) {
-    const leftOut = new Set<SignalBuilder>();
+    const selectors = new Set(entries.map(entry => entry.selector));
+    // A selector referenced by SG_MUL_VAL_ acts as a Multiplexer even if a writer omitted its M marker.
+    for (const signal of selectors) {
+      if (!signal.multiplexing) signal.multiplexing = { type: 'multiplexer' };
+      else if (signal.multiplexing.type === 'conditional') signal.multiplexing = { ...signal.multiplexing, isMultiplexer: true };
+    }
+    const targets = new Set(entries.map(entry => entry.target));
+    const roots = frame.signals.filter(signal => signal.multiplexing?.type === 'multiplexer' && !targets.has(signal));
+    const first = new Map<SignalBuilder, SignalBuilder>();
+    const invalid = new Set<SignalBuilder>();
+    for (const { statement, target, selector, ranges } of entries) {
+      const previous = first.get(target);
+      if (previous && previous !== selector) {
+        invalid.add(target);
+        report(statement, 'DBC_MULTIPLEXING_REFERENCE', `${frame.frame.name}: Signal ${target.name} has multiple direct Multiplexers.`);
+        continue;
+      }
+      const nested = selectors.has(target) || isMultiplexer(target);
+      const previousRanges = previous && target.multiplexing?.type === 'conditional' ? target.multiplexing.ranges : [];
+      target.multiplexing = { type: 'conditional', ranges: [...previousRanges, ...ranges],
+        ...(roots.length !== 1 || selector !== roots[0] || nested ? { selectorId: selector.id } : {}),
+        ...(nested ? { isMultiplexer: true } : {}) };
+      first.set(target, selector);
+      frame.frame.multiplexing = true;
+    }
+    const activation = activationModel(frame.signals);
+    for (const signal of frame.signals) if (activation.hasCycle(signal)) {
+      invalid.add(signal);
+      report(frame.signalText.get(signal)!, 'DBC_MULTIPLEXING_REFERENCE', `${frame.frame.name}: Signal ${signal.name} has a cyclic Multiplexer dependency.`);
+    }
+    // Preserve malformed branches verbatim. Excluding descendants avoids selecting them using a missing switch.
     for (let changed = true; changed;) {
       changed = false;
-      for (const entry of entries) {
-        if (leftOut.has(entry.target) || !(frame.nestedSelectors.has(entry.selector) || leftOut.has(entry.selector))) continue;
-        leftOut.add(entry.target); changed = true;
-        report(entry.statement, 'DBC_NESTED_MULTIPLEXING', `${frame.frame.name}: Signal ${entry.target.name} is selected by the nested Multiplexer ${entry.selector.name} and was not imported. Nested multiplexing is not supported.`);
-      }
+      for (const { target, selector } of entries) if (!invalid.has(target) && invalid.has(selector)) { invalid.add(target); changed = true; }
     }
-    for (const signal of leftOut) { frame.leftOut.add(signal.name); frame.unsupported.push(frame.signalText.get(signal)!); frame.byName.delete(signal.name); }
-    frame.signals.splice(0, frame.signals.length, ...frame.signals.filter((signal) => !leftOut.has(signal)));
-    for (const { statement, target, selector, ranges } of entries) {
-      if (leftOut.has(target)) { frame.unsupported.push(statement); continue; }
-      frame.frame.multiplexing = true; selector.multiplexing = { type: 'multiplexer' }; target.multiplexing = { type: 'conditional', ranges };
+    for (const signal of invalid) {
+      frame.leftOut.add(signal.name); frame.unsupported.push(frame.signalText.get(signal)!); frame.byName.delete(signal.name);
     }
+    for (const entry of entries) if (invalid.has(entry.target)) frame.unsupported.push(entry.statement);
+    if (invalid.size) frame.signals.splice(0, frame.signals.length, ...frame.signals.filter(signal => !invalid.has(signal)));
   }
 
   // Everything that refers to Frames, Signals, nodes and environment variables.
-  const nodeAttributesOf = (owner: { nodeAttributes?: Record<string, Record<string, DbcAttributeValue>> }, node: string) => ((owner.nodeAttributes ??= {})[node] ??= {});
+  const nodeAttributesOf = (owner: { nodeAttributes?: Record<string, Record<string, DbcAttributeValue>> }, node: string) =>
+    ((owner.nodeAttributes ??= Object.create(null))[node] ??= Object.create(null));
   // Full names: System…LongSymbol, and SigMixaOriginalName (which wins: it holds a name that is no DBC identifier at all).
   const renames = { node: new Map<string, string>(), variable: new Map<string, string>(), originalNode: new Map<string, string>(), originalVariable: new Map<string, string>() };
   const signalRenames: [SignalBuilder, string, boolean][] = []; const frameRenames: [FrameBuilder, string, boolean][] = [];
@@ -299,6 +323,10 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
         } else if (objectType === 'SG_') {
           const signal = findSignal(statement, match[7], match[8]); if (signal === 'left-out') break;
           if (!signal) { keep(statement, 'DBC_ATTRIBUTE_REFERENCE', `Attribute ${name} references an unknown Signal ${match[8]}; it was kept as written.`); break; }
+          if (name === SIGNAL_ACTIVE_WHEN && typeof value === 'string' && findFrame(match[7]) !== independent) {
+            if (value.trim()) { signal.activeWhen = value; findFrame(match[7])!.frame.multiplexing = true; }
+            break;
+          }
           if (isName(name, LONG_SYMBOL.signal, value)) { signalRenames.push([signal, value, name === ORIGINAL_NAME]); break; }
           undefinedAttribute(); (signal.attributes ??= {})[name] = value;
         } else if (objectType === 'BU_') {
@@ -373,7 +401,8 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
     for (const [frame, name, isOriginal] of frameRenames) if (isOriginal === original) frame.frame.name = name;
   }
   const nodeName = (name: string) => renames.originalNode.get(name) ?? renames.node.get(name) ?? name;
-  const renameNodes = <T>(record: Record<string, T> | undefined) => record && Object.fromEntries(Object.entries(record).map(([key, value]) => [nodeName(key), value]));
+  const renameNodes = (record: Record<string, Record<string, DbcAttributeValue>> | undefined) =>
+    record && Object.fromEntries(Object.entries(record).map(([key, value]) => [nodeName(key), { ...value }]));
   for (const node of nodes) node.name = nodeName(node.name);
   for (const variable of variables) { variable.name = renames.originalVariable.get(variable.name) ?? renames.variable.get(variable.name) ?? variable.name; variable.accessNodes = variable.accessNodes.map(nodeName); variable.nodeAttributes = renameNodes(variable.nodeAttributes); }
 
@@ -389,13 +418,23 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
   const frames: ManualFrameDefinition[] = [];
   for (const builder of builders) {
     const { frame } = builder;
-    // VFrameFormat: the frame format (standard / extended, CAN / CAN FD) as Frame fields; other formats (J1939PG) stay attributes.
-    const format = builder.format ?? frameFormatName(defaultFormat, definitionOf('BO_', 'VFrameFormat'));
+    // VFrameFormat describes the wire format and whether a Frame also matches by J1939 PGN.
+    const storedFormat = frame.attributes?.VFrameFormat;
+    const format = builder.format ?? frameFormatName(storedFormat ?? defaultFormat, definitionOf('BO_', 'VFrameFormat'));
     const consumed = format ? CONSUMED_FRAME_FORMATS[format] : undefined;
+    if (!consumed && storedFormat === undefined && defaultFormat !== undefined) {
+      (frame.attributes ??= {}).VFrameFormat = defaultFormat;
+    }
+    if (format === 'J1939PG') frame.j1939 = true;
     if (consumed?.fd && frame.frameLength <= 8) frame.canFd = true;
-    if (consumed?.extended && !frame.extended) {
+    if ((consumed?.extended || frame.j1939) && !frame.extended) {
       const hex = frame.canId.toString(16); const before = `dbc-s-${hex}-`; frame.extended = true; frame.id = frameId(frame.canId, true);
-      for (const signal of builder.signals) if (signal.id.startsWith(before)) signal.id = `dbc-e-${hex}-${signal.id.slice(before.length)}`;
+      for (const signal of builder.signals) {
+        if (signal.id.startsWith(before)) signal.id = `dbc-e-${hex}-${signal.id.slice(before.length)}`;
+        const mux = signal.multiplexing;
+        if (mux?.type === 'conditional' && mux.selectorId?.startsWith(before))
+          signal.multiplexing = { ...mux, selectorId: `dbc-e-${hex}-${mux.selectorId.slice(before.length)}` };
+      }
     }
     // GenMsgCycleTime (ms) is the Frame's expected period; the attribute's default applies to Frames without their own value.
     const period = builder.period ?? defaultPeriod;
@@ -437,12 +476,6 @@ function frameId(canId: number, extended: boolean): string { return `dbc-${exten
 function nodeList(text: string | undefined): string[] { return (text ?? '').split(/[\s,]+/).filter((name) => name && name !== NO_NODE); }
 function parseValue(written: string): DbcAttributeValue { return written.startsWith('"') ? unescapeDbc(written.slice(1, -1)) : Number(written); }
 function labelsKey(labels: Readonly<Record<string, string>>): string { return JSON.stringify(Object.entries(labels).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)); }
-
-/** A VFrameFormat value as its name: by its definition's ENUM, or Vector's standard order. */
-function frameFormatName(value: DbcAttributeValue | undefined, definition: DbcAttributeDefinition | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  return typeof value === 'string' ? value : (definition?.values ?? FRAME_FORMATS)[value];
-}
 
 /** RAW value / label pairs added to `values`; undefined when the text is not pairs or repeats a value. */
 const VALUE_PAIR = /\s*([+-]?\d+)\s+"((?:\\.|[^"\\])*)"\s*/y;

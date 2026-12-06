@@ -17,6 +17,18 @@ export const DESIGN_TOKENS = `:root{
 --sm-trace-color:#d18616;
 --sm-space-2xs:2px;--sm-space-xs:4px;--sm-space-sm:6px;--sm-space-md:8px;--sm-space-lg:12px;--sm-space-xl:16px;--sm-space-2xl:24px;--sm-space-3xl:32px;--sm-space-4xl:48px;
 --sm-toolbar-padding:var(--sm-space-sm) var(--sm-space-md);--sm-toolbar-gap:var(--sm-space-md)}
+.header-fields{display:flex;align-items:flex-end;gap:var(--sm-space-md);flex-wrap:wrap}
+.definition-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--definition-column-min,26rem)),1fr));align-items:start;gap:var(--definition-column-gap,var(--sm-space-xl))}
+.view-card{border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-card);overflow:hidden}
+.definition-cards>div{display:grid;gap:var(--sm-space-md)}
+.property-fields .view-card{padding:var(--sm-space-md);margin:0}
+.bit-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:var(--sm-space-xs)}
+.bit-tiles .bit{cursor:default}
+.definition-cards meter{width:100%;accent-color:var(--vscode-charts-blue)}
+.definition-columns>*{min-width:0}
+.definition-page{padding:var(--sm-space-lg)}
+.definition-page-title{font-size:var(--sm-font-page-title);font-weight:var(--sm-weight-semibold);margin:0 0 var(--sm-space-lg)}
+.definition-page h2,.property-fields h2{font-size:var(--sm-font-section);font-weight:var(--sm-weight-semibold);margin:var(--sm-space-xl) 0 var(--sm-space-md)}
 /* The one base look of every screen's text, inputs, dropdowns and buttons. Pages add layout only; they do not restyle these. */
 body{margin:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family);font-size:var(--sm-font-body)}
 input,select,textarea,button{font:inherit;color:inherit;background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,transparent);border-radius:var(--sm-radius-control);padding:var(--sm-space-xs) var(--sm-space-md)}
@@ -55,6 +67,20 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])
 :is(.cell,.data-table td) input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),:is(.cell,.data-table td) select{height:var(--sm-control-height-compact);font-size:var(--sm-font-small)}
 :is(.cell,.data-table td) .choice-group>button{height:var(--sm-control-height-compact);min-height:0;padding:0 var(--sm-control-padding-x-compact);font-size:var(--sm-font-small)}
 .toolbar,.view-toolbar{gap:var(--sm-toolbar-gap)}
+.property-fields h2{overflow-wrap:anywhere}
+:is(.definition-page,.property-fields) .field{display:flex;flex-direction:column;gap:var(--sm-space-xs)}
+:is(.definition-page,.property-fields) .field>span:first-child{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground)}
+.property-fields label{display:grid;gap:var(--sm-space-xs);margin:var(--sm-space-md) 0;min-width:0}
+.property-fields :is(input,textarea,select){width:100%;min-width:0}
+.check-field,.property-fields label.check-field{display:flex;align-items:center;gap:var(--sm-space-sm);min-height:var(--sm-control-height)}
+.check-field input[type=checkbox]{margin:0;width:auto}
+.property-fields .header-fields>.field{flex:1 1 8em;min-width:0;max-width:100%}
+.property-fields .header-fields>.field:has(select){flex-basis:12em}
+.property-fields footer{flex-wrap:wrap;display:flex;gap:var(--sm-space-sm);margin:var(--sm-space-md) 0}
+.property-fields details{padding:var(--sm-space-md) 0;border-top:1px solid var(--vscode-panel-border)} .property-fields summary{cursor:pointer;font-weight:var(--sm-weight-semibold)}
+.property-row{display:flex;align-items:center;gap:var(--sm-space-sm)}.property-row>label{flex:1;min-width:0}.property-chip{display:inline-flex;align-items:center;gap:var(--sm-space-xs);margin-right:var(--sm-space-sm)}
+.editor-side-panel{flex:0 0 310px;width:310px;max-width:42%;min-width:min(240px,60%);overflow:auto;border-left:1px solid var(--vscode-panel-border);background:var(--vscode-sideBar-background,var(--vscode-editor-background))}
+.editor-side-panel[hidden]{display:none}.editor-side-panel>header{display:flex;align-items:center;justify-content:space-between;gap:var(--sm-space-md);padding:var(--sm-space-sm) var(--sm-space-md);border-bottom:1px solid var(--vscode-panel-border)}
 .side-panel-resizer{position:relative;z-index:2;flex:0 0 5px;margin-right:-5px;cursor:col-resize;background:transparent}.side-panel-resizer:hover,.side-panel-resizer.dragging{background:var(--vscode-focusBorder)}.side-panel-resizer:has(+[hidden]){display:none}
 .add-view,.add-graph{display:inline-flex;align-items:center;gap:var(--sm-space-xs)}.add-view .codicon,.add-graph .codicon{font-size:var(--sm-font-heading)}
 /* In toolbars a labelled choice reads inline, like the checkboxes beside it. */

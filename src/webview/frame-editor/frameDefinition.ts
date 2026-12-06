@@ -1,11 +1,29 @@
+import { FRAME_TABLE_STYLES, definitionTableHeading, DEFINITION_NAME_MIN_WIDTH, frameTable, addRowButton, deleteRowButton } from './frameTable';
+import { renameSignalTable } from '../../core/dbc/valueTableReferences';
+import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
+import { withAttribute } from '../../core/dbc/attributeEditing';
+import { j1939Pgn, usesJ1939 } from '../../core/frame/j1939';
+import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
+import { parseHexBytes } from '../../core/manual/framePreview';
+import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
+import type { CommonListState, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import { bitTile, BIT_TILE_STYLES } from './bitTile';
+import { field, headerFields, panelGroup } from '../shared/definitionField';
+import type { PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
+import { signalGroupFields } from './signalGroups';
+import { attributeFields, commentField, nodeField, relationAttributeFields } from './propertyFields';
+import type { DbcValueTable } from '../../core/dbc/database';
+import { EditorSidePanel } from '../shared/editorSidePanel';
+import { bindDefinitionTableCopy } from './definitionTableCopy';
+import { definitionPasteLimitMessage, isTableComposition, navigateDefinitionTable, readDefinitionTablePaste } from './definitionTableInteraction';
+import { el, renderSignalLabels } from './valueLabelGrid';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { diagnosticText } from '../../shared/diagnosticText';
 import { stepperButtons } from '../shared/numberStepper';
 import { enhanceChoiceSelect } from '../shared/choiceGroup';
-import { bindColumnHover, bindResizeKeyboard, widthToFit } from '../shared/tableBehavior';
-import { COMPONENT_STYLES, DESIGN_TOKENS } from '../shared/designTokens';
-import { EDITABLE_TABLE_STYLES } from '../shared/dataTableStyle';
-import { ICON_BUTTON_STYLES, iconButton as styleIconButton } from '../shared/iconButton';
+import { bindColumnHover, bindDefinitionHeading, widthToFit } from '../shared/tableBehavior';
+import { DESIGN_TOKENS } from '../shared/designTokens';
+import { iconButton as styleIconButton } from '../shared/iconButton';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import {
   createManualSignal,
@@ -15,8 +33,7 @@ import {
   occupiedBits,
   orderSignalsByDataPosition,
   parseMultiplexerActivation,
-  parseValueLabelRaw,
-  validateFrameDefinition,
+  validateFrameDefinition, validateSignalFields,
   type ManualFrameDefinition,
   type ManualDerivedSignalDefinition,
   type ManualSignalDefinition,
@@ -26,19 +43,28 @@ import type { FrameEditorToExtension, FrameEditorToWebview } from '../../extensi
 import { formatCanId, parseCanId } from '../../core/frame/canId';
 import { autoFitColumns as measureColumnWidths, type SizingColumn } from '../shared/columnSizing';
 import { t } from '../shared/i18n';
-import { isCellBlock, matchChoice, parseCopiedCells } from '../../core/manual/tablePaste';
+import { matchChoice, nextLookupPoint, pasteLookupPoints } from '../../core/manual/tablePaste';
 import { definitionControlKey, definitionSignalColor, signalBitEndpoints } from './definitionInteraction';
 import { createCurvePreview, filterStepPreview, lookupPreviewPoints } from './definitionPreview';
 import { dependencyDiagram } from './dependencyDiagram';
-import { BREADCRUMB_STYLES, renderCrumbs } from '../shared/breadcrumb';
+import { BREADCRUMB_STYLES, definitionPageTitle } from '../shared/breadcrumb';
 import { dataIdModes, E2E_PROFILES, formatDataIdList, hasCrc, parseDataId, parseDataIdList, suggestE2E, usesDataIdList, type E2EDataIdMode, type E2EProfile } from '../../core/e2e/e2e';
 
-declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension): void; getState(): unknown; setState(value: unknown): void };
+declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension | LabelMessage): void; getState(): unknown; setState(value: unknown): void };
 const vscode = acquireVsCodeApi();
 const app = document.getElementById('app')!;
+const independent = document.body.dataset.section === 'independent';
+let lastPage: LabelPage | undefined;
+let baseline: readonly ManualSignalDefinition[] = [];
+let pendingRevision: number | undefined;
+let independentDirty = false;
+let initialSignal: string | undefined;
+let independentShell: ReturnType<typeof definitionShell> | undefined;
+const independentLocation: CommonListState = {};
 installOverlayScrollbars(document);
 /** Grid tables have no column attribute on cells, so a column is its position within the row. */
 const columnHover = bindColumnHover(app, (element) => {
+  if (element.closest('.definition-subtable')) return undefined;
   const cellElement = element.closest<HTMLElement>('.signal-row>*,.derived-row>*,.signal-header>.head,.derived-header>.head'); const row = cellElement?.parentElement;
   if (!cellElement || !row) return undefined;
   return `${row.matches('.derived-row,.derived-header') ? 'derived' : 'signal'}:${Array.prototype.indexOf.call(row.children, cellElement)}`;
@@ -53,11 +79,15 @@ let bitLayoutExpanded = false;
 let e2eExpanded: boolean | undefined;
 let serverDiagnostics: readonly Diagnostic[] = [];
 let editRevision = 0;
+let identityRevision = 0;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 // Undo history (⌘Z / ⇧⌘Z): each edit is saved at once, so undoing puts the earlier definition back and saves that.
 const undoStack: ManualFrameDefinition[] = []; const redoStack: ManualFrameDefinition[] = [];
 let historyBase: ManualFrameDefinition | undefined; let lastEdit: { source: Element | null; at: number } | undefined;
 let multiplexerPreview = 0;
+let activationPreviewText = '';
+let previewActivation: ((signal: ManualSignalDefinition) => boolean) | undefined;
+const previewActive = (signal: ManualSignalDefinition) => previewActivation?.(signal) ?? isSignalActive(signal, multiplexerPreview);
 let hoveredSignalId: string | undefined;
 let hoveredByteSignalIds: readonly string[] = [];
 let editingSignalId: string | undefined;
@@ -65,8 +95,130 @@ let selectedSignalId: string | undefined;
 let renderPending = false;
 let expandedDerivedId: string | undefined;
 let expandedDependencyId: string | undefined;
-let expandedValueLabelsId: string | undefined;
-const valueLabelDrafts = new Map<string, Array<{ raw: string; label: string }>>();
+let selectedGroup = '';
+let inspectedSignalId: string | undefined;
+const relationSelection: { node?: string } = {};
+let valueTables: readonly DbcValueTable[] = [];
+let propertyCatalog: PropertyCatalog = {};
+let renderedProperties = '';
+let restoringCell = false;
+let lastCellKey: string | undefined;
+function activeRow(): HTMLElement | undefined {
+  return Array.from(content.querySelectorAll<HTMLElement>('.signal-row,.derived-row')).find(row => row.dataset.signalId === inspectedSignalId);
+}
+function propertySnapshot(): string {
+  if (!frame) return '';
+  const direct = frame.signals.find(item => item.id === inspectedSignalId);
+  if (direct) return JSON.stringify([direct, frame.multiplexing, frame.signals.map(item => [item.id, item.name])]);
+  const derived = frame.derivedSignals?.find(item => item.id === inspectedSignalId);
+  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
+}
+function inspectSignal(id?: string, reveal = false): void {
+  if (!frame) return;
+  if (id !== inspectedSignalId) relationSelection.node = undefined;
+  inspectedSignalId = id;
+  if (independent && !id) { propertiesPanel.close(); renderedProperties = ''; return; }
+  if (reveal) propertiesPanel.open();
+  content.querySelectorAll<HTMLElement>('.is-inspected').forEach(row => row.classList.remove('is-inspected'));
+  if (!propertiesPanel.isOpen) { renderedProperties = ''; return; }
+  activeRow()?.classList.add('is-inspected');
+  const snapshot = propertySnapshot();
+  if (snapshot === renderedProperties) return;
+  renderedProperties = snapshot;
+  const direct = frame.signals.find(item => item.id === id), derived = frame.derivedSignals?.find(item => item.id === id);
+  propertiesBody.replaceChildren(el('h2', direct?.name ?? derived?.name ?? frame.name));
+  const nodes = [...new Set([...(propertyCatalog.nodes ?? []).map(node => node.name), ...frame.signals.flatMap(signal => signal.receivers ?? []), ...(frame.extraTransmitters ?? []), ...(frame.transmitter ? [frame.transmitter] : [])])];
+  const overview = t('Overview', '概要'), attrs = t('Attributes', '属性');
+  if (direct) {
+    const change = (patch: Partial<ManualSignalDefinition>, live = false) => {
+      updateSignal(direct.id, signal => ({ ...signal, ...patch }));
+      if (live) renderedProperties = propertySnapshot();
+      else { inspectSignal(id); render(); }
+    };
+    propertiesBody.append(panelGroup(overview, commentField(direct.comment, comment => change({ comment }, true)),
+      nodeField(t('Receiving nodes', '受信ノード'), direct.receivers ?? [], nodes, receivers => change({ receivers: receivers.length ? receivers : undefined }))));
+    const labels = el('div');
+    renderSignalLabels(labels, direct, valueTables, edit => {
+      const live = edit.source === 'individual' && !direct.labelSource;
+      if (edit.source === 'individual') change({ valueTableName: undefined, labelSource: undefined, valueLabels: Object.keys(edit.values).length ? edit.values : undefined }, live);
+      else {
+        const current = frame!.signals.find(item => item.id === id)!;
+        change({ valueTableName: undefined, labelSource: { table: edit.name, individual: current.labelSource ? current.labelSource.individual : current.valueLabels }, valueLabels: valueTables.find(table => table.name === edit.name)?.values });
+      }
+      const indicator = activeRow()?.querySelector<HTMLElement>('.value-label-indicator');
+      if (indicator) updateLabelIndicator(indicator, frame!.signals.find(item => item.id === id)!);
+    });
+    propertiesBody.append(panelGroup(t('Value labels', '値ラベル'), labels));
+    if (frame.multiplexing) {
+      const activation = !direct.multiplexing && !direct.activeWhen ? t('Always active', '常に有効') : formatMultiplexerActivation(direct, frame.signals);
+      propertiesBody.append(panelGroup(t('Multiplexing', 'マルチプレクス'), el('p', activation)));
+    }
+    propertiesBody.append(panelGroup(attrs, attributeFields(propertyCatalog, 'SG_', direct.attributes, attributes => change({ attributes }),
+      attributes => change({ attributes }, true), false),
+      relationAttributeFields(propertyCatalog, 'BU_SG_REL_', direct.nodeAttributes, direct.receivers ?? [], relationSelection,
+        nodeAttributes => change({ nodeAttributes }, true))));
+    if (independent) {
+      const layout = el('div'); layout.className = 'bit-tiles';
+      layout.style.setProperty('--signal-color', definitionSignalColor(direct.id));
+      if (Number.isInteger(direct.lengthBits) && direct.lengthBits > 0 && direct.lengthBits <= 64 &&
+          Number.isInteger(direct.bitOffset) && direct.bitOffset >= 0 && direct.bitOffset < 8 &&
+          Number.isSafeInteger(direct.byteOffset) && direct.byteOffset >= 0 && Number.isSafeInteger(direct.byteOffset * 8 + 71)) {
+        const bits = new Set(occupiedBits(direct));
+        for (const byte of new Set(Array.from(bits, bit => Math.floor(bit / 8)))) {
+          layout.append(bitTile(byte, bit => {
+            const cell = el('span', String(bit));
+            cell.className = bits.has(byte * 8 + bit) ? 'bit owned' : 'bit';
+            return cell;
+          }));
+        }
+        propertiesBody.append(panelGroup(t('Bit layout', 'ビット配置'), layout));
+      }
+      const copy = button(t('Copy to Frame…', 'フレームへコピー…'), () => vscode.postMessage({ type: 'copyIndependent', id: direct.id }));
+      copy.disabled = independentDirty;
+      copy.dataset.copyIndependent = '';
+      propertiesBody.append(copy);
+    }
+  } else if (derived) {
+    const operation = derived.operation;
+    const title = operation.type === 'expression' ? t('Expression', '計算式') : operation.type === 'lookup' ? t('Linear interpolation', '線形補間') : t('Filter', 'フィルター');
+    propertiesBody.append(panelGroup(t('Derived Signal', '派生シグナル'), el('strong', title), el('p', operation.type === 'expression' ? operation.expression : operation.input)));
+  } else {
+    const change = (patch: Partial<ManualFrameDefinition>, live = false) => { updateFrame(patch); if (live) renderedProperties = propertySnapshot(); else { inspectSignal(); render(); } };
+    const senders = [...new Set([...(frame.transmitter ? [frame.transmitter] : []), ...(frame.extraTransmitters ?? [])])];
+    const matchPgn = el('input'); matchPgn.type = 'checkbox'; matchPgn.checked = usesJ1939(frame);
+    const shortFd = frame.canFd && frame.frameLength <= 8;
+    matchPgn.disabled = (!frame.extended || !!shortFd) && !matchPgn.checked;
+    matchPgn.title = shortFd ? t('DBC cannot preserve J1939PG and short CAN FD as one format.', 'DBCではJ1939PGと短いCAN FDを一つのフレーム形式に保存できません。')
+      : t('J1939 requires a 29-bit CAN ID.', 'J1939には29ビットのCAN IDが必要です。');
+    matchPgn.onchange = () => {
+      const attributes = frame!.attributes;
+      change({ j1939: matchPgn.checked || undefined,
+        attributes: usesJ1939(frame!) || matchPgn.checked ? withAttribute(attributes, 'VFrameFormat', undefined) : attributes });
+    };
+    const j1939 = el('span'); j1939.className = 'check-field';
+    j1939.append(matchPgn);
+    if (matchPgn.checked && frame.extended && Number.isInteger(frame.canId)) j1939.append(el('span', `0x${j1939Pgn(frame.canId).toString(16).toUpperCase()}`));
+    propertiesBody.append(
+      panelGroup(overview, nodeField(t('Sending nodes', '送信ノード'), senders, nodes, names => change({ transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined })),
+        field(t('Match by J1939 PGN', 'J1939 PGNで照合'), j1939),
+        commentField(frame.comment, comment => change({ comment }, true))),
+      panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
+        attributes => change({ attributes }, true), false),
+      relationAttributeFields(propertyCatalog, 'BU_BO_REL_', frame.nodeAttributes, senders, relationSelection,
+        nodeAttributes => change({ nodeAttributes }, true))));
+    propertiesBody.append(panelGroup(t('Signal groups', 'シグナルグループ'), signalGroupFields(frame, selectedGroup, (groups, selected) => {
+      selectedGroup = selected;
+      change({ signalGroups: groups.length ? groups : undefined });
+    })), buildE2ESection(frame));
+  }
+}
+function setValueTables(tables: readonly DbcValueTable[] = []): void {
+  if (JSON.stringify(tables) === JSON.stringify(valueTables)) return;
+  valueTables = tables;
+  renderedProperties = '';
+  if (frame) frame = { ...frame, signals: frame.signals.map(signal => signal.labelSource
+    ? { ...signal, valueLabels: tables.find(table => table.name === signal.labelSource!.table)?.values } : signal) };
+}
 const bitOwners = new Map<HTMLElement, readonly string[]>();
 const previewDisposers: Array<() => void> = [];
 
@@ -80,7 +232,7 @@ interface RenderViewState {
 }
 
 const columnDefinitions: readonly SizingColumn<ManualSignalDefinition>[] = [
-  { id: 'name', label: 'NAME', minWidth: 160, maxWidth: 4096, flex: 1, value: (signal) => signal.name },
+  { id: 'name', label: 'NAME', minWidth: DEFINITION_NAME_MIN_WIDTH, maxWidth: 4096, flex: 1, value: (signal) => signal.name },
   { id: 'unit', label: 'UNIT', minWidth: 112, maxWidth: 4096, value: (signal) => signal.unit },
   { id: 'byte', label: 'BYTE', minWidth: 48, maxWidth: 48, value: (signal) => String(signal.byteOffset) },
   { id: 'bit', label: 'BIT', minWidth: 44, maxWidth: 44, value: (signal) => String(signal.bitOffset) },
@@ -91,12 +243,12 @@ const columnDefinitions: readonly SizingColumn<ManualSignalDefinition>[] = [
   { id: 'offset', label: 'OFFSET', minWidth: 74, maxWidth: 74, value: (signal) => String(scaleFor(signal).offset) },
   { id: 'minimum', label: 'MIN', minWidth: 74, maxWidth: 74, value: (signal) => signal.minimum === undefined ? '' : String(signal.minimum) },
   { id: 'maximum', label: 'MAX', minWidth: 74, maxWidth: 74, value: (signal) => signal.maximum === undefined ? '' : String(signal.maximum) },
-  { id: 'activation', label: 'ACTIVE WHEN', minWidth: 136, maxWidth: 136, value: formatMultiplexerActivation },
+  { id: 'activation', label: 'ACTIVE WHEN', minWidth: 136, maxWidth: 370, value: signal => formatMultiplexerActivation(signal, frame?.signals) },
   { id: 'actions', label: '', minWidth: 36, maxWidth: 36, value: () => '' },
 ];
 
 const derivedColumnDefinitions: readonly SizingColumn<ManualDerivedSignalDefinition>[] = [
-  { id: 'derivedName', label: 'NAME', minWidth: 160, maxWidth: 4096, flex: 1, value: (signal) => signal.name },
+  { id: 'derivedName', label: 'NAME', minWidth: DEFINITION_NAME_MIN_WIDTH, maxWidth: 4096, flex: 1, value: (signal) => signal.name },
   { id: 'derivedUnit', label: 'UNIT', minWidth: 112, maxWidth: 4096, value: (signal) => signal.unit },
   { id: 'derivedType', label: 'TYPE', minWidth: 112, maxWidth: 112, value: (signal) => signal.operation.type },
   { id: 'definition', label: 'DEFINITION', minWidth: 280, maxWidth: 4096, flex: 3, value: derivedSummary },
@@ -119,29 +271,29 @@ function derivedSummary(signal: ManualDerivedSignalDefinition): string {
 }
 
 app.innerHTML = `<style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}
-*{box-sizing:border-box}body{margin:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family)}#app{padding:var(--sm-space-lg);min-width:720px}h1{font-size:var(--sm-font-page-title);font-weight:var(--sm-weight-semibold);margin:0 0 var(--sm-space-lg)}h2{font-size:var(--sm-font-section);font-weight:var(--sm-weight-semibold);margin:var(--sm-space-xl) 0 var(--sm-space-md)}.toolbar,.header-fields{display:flex;align-items:flex-end;gap:var(--sm-space-md);flex-wrap:wrap}.field{display:flex;flex-direction:column;gap:var(--sm-space-xs)}.field>label,.field>span:first-child{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground)}
+*{box-sizing:border-box}body{margin:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family)}.toolbar{display:flex;align-items:flex-end;gap:var(--sm-space-md);flex-wrap:wrap}
 input,select,button{min-width:0}button{cursor:pointer;background:var(--vscode-button-secondaryBackground)}button:hover{background:var(--vscode-button-secondaryHoverBackground)}.spacer{flex:1}.muted{color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}.error{color:var(--vscode-errorForeground);font-size:var(--sm-font-small)}.success{color:var(--vscode-testing-iconPassed);font-size:var(--sm-font-small)}
-.check-field{display:flex;align-items:center;gap:var(--sm-space-sm);height:29px}.check-field input{margin:0;width:auto}.bit-heading{display:flex;align-items:center;gap:var(--sm-space-md);margin-top:var(--sm-space-xl)}.bit-heading h2{margin:0}.mux-preview{display:flex;align-items:center;gap:var(--sm-space-xs)}.mux-preview .icon{width:25px;height:25px}.mux-value{min-width:72px;text-align:center;font:var(--sm-font-small) var(--vscode-editor-font-family)}
-.bit-layout{border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-md);padding:var(--sm-space-md);overflow:auto}.byte-grid{display:grid;grid-template-columns:repeat(8,minmax(70px,1fr));gap:var(--sm-space-sm);min-width:620px}.byte{border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-legacy-3);padding:var(--sm-space-xs)}.byte-label{text-align:center;font:var(--sm-font-caption) var(--vscode-editor-font-family);color:var(--vscode-descriptionForeground)}.bits{display:grid;grid-template-columns:repeat(8,1fr);gap:1px;margin-top:var(--sm-space-xs)}.bit{height:15px;border:1px dashed var(--vscode-panel-border);font-size:var(--sm-font-legacy-8);text-align:center;overflow:hidden}.overlap{background:var(--vscode-inputValidation-errorBackground)!important;border-color:var(--vscode-inputValidation-errorBorder)!important}
-.table-wrap{overflow:auto;border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-md)}.signal-header,.signal-row,.derived-header,.derived-row{display:grid;min-width:max-content;align-items:center}.derived-row{align-items:start}.signal-header,.derived-header{position:sticky;top:0;z-index:2;background:var(--vscode-editor-background);border-bottom:1px solid var(--vscode-panel-border)}.head{position:relative;padding:var(--sm-space-md);font-size:var(--sm-font-legacy-10);font-weight:var(--sm-weight-legacy-650);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.resize{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize}.signal-row,.derived-row{border-bottom:1px solid color-mix(in srgb,var(--vscode-panel-border) 55%,transparent)}.cell{position:relative;padding:var(--sm-space-xs);overflow:visible}.cell input,.cell select{width:100%}.resolution{display:flex;align-items:center;gap:var(--sm-space-xs)}.resolution>input{min-width:70px}.icon{display:flex;align-items:center;justify-content:center;min-width:0;padding:var(--sm-space-xs);color:var(--vscode-descriptionForeground);background:transparent}.diagnostics{margin:var(--sm-space-md) 0;padding:var(--sm-space-md) var(--sm-space-md);border:1px solid var(--vscode-inputValidation-errorBorder);background:var(--vscode-inputValidation-errorBackground);border-radius:var(--sm-radius-md)}.diagnostics ul{margin:var(--sm-space-xs) 0 0;padding-left:var(--sm-space-xl)}.hidden{display:none}
+.bit-heading{display:flex;align-items:center;gap:var(--sm-space-md);margin-top:var(--sm-space-xl)}.bit-heading h2{margin:0}.mux-preview{display:flex;align-items:center;gap:var(--sm-space-xs)}.mux-preview .icon{width:25px;height:25px}.mux-value{min-width:72px;text-align:center;font:var(--sm-font-small) var(--vscode-editor-font-family)}
+.bit-layout{border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-md);padding:var(--sm-space-md);overflow:auto}.byte-grid{display:grid;grid-template-columns:repeat(8,minmax(70px,1fr));gap:var(--sm-space-sm);min-width:620px}${BIT_TILE_STYLES}.overlap{background:var(--vscode-inputValidation-errorBackground)!important;border-color:var(--vscode-inputValidation-errorBorder)!important}
+.signal-header,.signal-row,.derived-header,.derived-row{display:grid;min-width:max-content;align-items:center}.derived-row{align-items:start}.signal-header,.derived-header{position:sticky;top:0;z-index:2;background:var(--vscode-editor-background);border-bottom:1px solid var(--vscode-panel-border)}.head{position:relative;padding:var(--sm-space-md);font-size:var(--sm-font-legacy-10);font-weight:var(--sm-weight-legacy-650);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.resize{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize}.cell{position:relative;padding:var(--sm-space-xs);overflow:visible}.cell input,.cell select{width:100%}.resolution{display:flex;align-items:center;gap:var(--sm-space-xs)}.resolution>input{min-width:70px}.icon{display:flex;align-items:center;justify-content:center;min-width:0;padding:var(--sm-space-xs);color:var(--vscode-descriptionForeground);background:transparent}.diagnostics{margin:var(--sm-space-md) 0;padding:var(--sm-space-md) var(--sm-space-md);border:1px solid var(--vscode-inputValidation-errorBorder);background:var(--vscode-inputValidation-errorBackground);border-radius:var(--sm-radius-md)}.diagnostics ul{margin:var(--sm-space-xs) 0 0;padding-left:var(--sm-space-xl)}.hidden{display:none}
 .expression-wrap{position:relative}.expression-suggestions{position:static;margin-top:var(--sm-space-xs);max-height:160px;overflow:auto;border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));background:var(--vscode-editorSuggestWidget-background,var(--vscode-editor-background));box-shadow:0 4px 12px #0006}.expression-suggestions button{display:block;width:100%;padding:var(--sm-space-xs) var(--sm-space-md);text-align:left;border:0;border-radius:0;background:transparent}.expression-suggestions button:hover,.expression-suggestions button.active{background:var(--vscode-editorSuggestWidget-selectedBackground,var(--vscode-list-activeSelectionBackground))}
-.definition-stack{display:flex;flex-direction:column;gap:var(--sm-space-xs)}.definition-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:var(--sm-space-xs)}.lookup-table{display:grid;grid-template-columns:minmax(100px,1fr) minmax(100px,1fr) 30px;gap:var(--sm-space-xs);align-items:center}.lookup-head{font-size:var(--sm-font-legacy-10);font-weight:var(--sm-weight-legacy-650);color:var(--vscode-descriptionForeground);padding:var(--sm-space-2xs) var(--sm-space-xs)}.lookup-table .icon{height:27px}.definition-stack>.secondary{align-self:flex-start}
+.definition-stack{display:flex;flex-direction:column;gap:var(--sm-space-xs)}.definition-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:var(--sm-space-xs)}.definition-stack>.secondary{align-self:flex-start}
 .invalid-row{box-shadow:inset 3px 0 var(--vscode-inputValidation-errorBorder)}.inline-error{display:block;margin-top:var(--sm-space-xs);color:var(--vscode-errorForeground);font-size:var(--sm-font-caption);white-space:normal}
-#app{min-width:0}.section-heading{display:flex;align-items:center;gap:var(--sm-space-md);margin:var(--sm-space-xl) 0 var(--sm-space-md)}.section-heading h2{margin:0}.section-heading button{padding:var(--sm-space-xs) var(--sm-space-md)}.icon:hover{color:var(--vscode-foreground)}.icon.danger:hover{color:var(--vscode-errorForeground)}
-.signal-row,.derived-row{position:relative;border-left:3px solid transparent}.signal-row{border-left-color:var(--signal-color)}.signal-header,.derived-header{border-left:3px solid transparent}.signal-row.is-hovered,.derived-row.is-hovered{background:var(--vscode-list-hoverBackground)}.signal-row.is-selected,.derived-row.is-selected{border-left-color:var(--vscode-focusBorder)}.signal-row.invalid-row,.derived-row.invalid-row{border-left-color:var(--vscode-inputValidation-errorBorder)}
-.bit{display:flex;align-items:center;justify-content:center;height:var(--sm-control-height-compact);padding:0;min-width:0;border-radius:var(--sm-radius-sm);font:var(--sm-font-caption) var(--vscode-editor-font-family);color:var(--vscode-foreground);background:transparent;cursor:default}.bit.owned{background:color-mix(in srgb,var(--signal-color) 22%,var(--vscode-editor-background));border-color:color-mix(in srgb,var(--signal-color) 55%,var(--vscode-panel-border));cursor:pointer}.bit.owned:hover{background:color-mix(in srgb,var(--signal-color) 40%,var(--vscode-editor-background))}.bit.is-hovered{outline:1px solid var(--signal-color,var(--vscode-focusBorder));outline-offset:-1px}.bit.is-editing,.bit.is-selected{box-shadow:inset 0 0 0 2px var(--signal-color,var(--vscode-focusBorder))}.bit.is-msb{border-top:3px solid var(--vscode-foreground)}.bit.is-lsb{border-bottom:3px solid var(--vscode-foreground)}.bit-detail{min-height:23px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--sm-font-small) var(--vscode-editor-font-family);color:var(--vscode-descriptionForeground);padding:var(--sm-space-xs) 0 0}.bit.overlap{background:var(--vscode-inputValidation-errorBackground)!important;border-color:var(--vscode-inputValidation-errorBorder)!important}.bit:disabled{opacity:1}.definition-summary{cursor:pointer;min-height:29px;line-height:29px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.definition-details[open]>.definition-summary{color:var(--vscode-descriptionForeground)}
-.definition-visual{display:grid;grid-template-columns:minmax(140px,1fr) minmax(200px,1fr);gap:var(--sm-space-md);align-items:start}.definition-visual .lookup-table{grid-template-columns:minmax(45px,1fr) minmax(45px,1fr) 27px}.definition-preview{min-width:0}.definition-preview svg{display:block;width:100%;height:150px;overflow:visible}.definition-preview text{font:var(--sm-font-caption) var(--vscode-editor-font-family);fill:var(--vscode-descriptionForeground)}.preview-grid{stroke:var(--vscode-panel-border);stroke-width:.6;fill:none}.preview-output,.preview-extension{stroke:var(--vscode-charts-blue);stroke-width:1.7;fill:none}.preview-input{stroke:var(--vscode-descriptionForeground);stroke-dasharray:4 3;stroke-width:1.2;fill:none}.preview-extension{stroke-dasharray:3 3;opacity:.65}.preview-point{fill:var(--vscode-charts-blue);stroke:var(--vscode-editor-background);stroke-width:1;cursor:pointer}.lookup-table input.is-point-active{border-color:var(--vscode-focusBorder)}.preview-caption{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);margin:0 0 var(--sm-space-xs)}
+.icon:hover{color:var(--vscode-foreground)}.icon.danger:hover{color:var(--vscode-errorForeground)}
+.signal-row,.derived-row{position:relative;border-left:3px solid transparent}.signal-row{border-left-color:var(--signal-color)}.signal-header,.derived-header{border-left:3px solid transparent}.signal-row.is-selected,.derived-row.is-selected{border-left-color:var(--vscode-focusBorder)}.signal-row.invalid-row,.derived-row.invalid-row{border-left-color:var(--vscode-inputValidation-errorBorder)}
+.bit.owned{cursor:pointer}.bit.owned:hover{background:color-mix(in srgb,var(--signal-color) 40%,var(--vscode-editor-background))}.bit.is-hovered{outline:1px solid var(--signal-color,var(--vscode-focusBorder));outline-offset:-1px}.bit.is-editing,.bit.is-selected{box-shadow:inset 0 0 0 2px var(--signal-color,var(--vscode-focusBorder))}.bit.is-msb{border-top:3px solid var(--vscode-foreground)}.bit.is-lsb{border-bottom:3px solid var(--vscode-foreground)}.bit-detail{min-height:23px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--sm-font-small) var(--vscode-editor-font-family);color:var(--vscode-descriptionForeground);padding:var(--sm-space-xs) 0 0}.bit.overlap{background:var(--vscode-inputValidation-errorBackground)!important;border-color:var(--vscode-inputValidation-errorBorder)!important}.bit:disabled{opacity:1}.definition-summary{cursor:pointer;min-height:29px;line-height:29px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.definition-details[open]>.definition-summary{color:var(--vscode-descriptionForeground)}
+.definition-visual{--definition-column-min:180px;--definition-column-gap:var(--sm-space-md)}.definition-preview{min-width:0}.definition-preview svg{display:block;width:100%;height:150px;overflow:visible}.definition-preview text{font:var(--sm-font-caption) var(--vscode-editor-font-family);fill:var(--vscode-descriptionForeground)}.preview-grid{stroke:var(--vscode-panel-border);stroke-width:.6;fill:none}.preview-output,.preview-extension{stroke:var(--vscode-charts-blue);stroke-width:1.7;fill:none}.preview-input{stroke:var(--vscode-descriptionForeground);stroke-dasharray:4 3;stroke-width:1.2;fill:none}.preview-extension{stroke-dasharray:3 3;opacity:.65}.preview-point{fill:var(--vscode-charts-blue);stroke:var(--vscode-editor-background);stroke-width:1;cursor:pointer}.preview-caption{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);margin:0 0 var(--sm-space-xs)}
 body{font-size:var(--vscode-font-size,13px)}
 .header-fields>.field{flex:0 0 auto;min-width:0}.header-fields>.frame-name-field{flex:1 1 240px;min-width:180px}.e2e-fields{margin-top:var(--sm-space-md)}.header-fields>.e2e-data-id-list{flex:1 1 360px}.e2e-summary{font-size:var(--sm-font-small)}.e2e-details[open] .e2e-summary{display:none}.frame-name-field>input{width:100%!important}.frame-length-field select{width:160px}.header-fields .check-field{height:29px;min-width:90px}
 .signal-header,.signal-row,.derived-header,.derived-row{width:100%;min-width:var(--definition-min-width)}
 .cell{min-width:0}.head{padding:var(--sm-space-md) var(--sm-space-xs)}.cell input,.cell select{padding:var(--sm-space-xs) var(--sm-space-xs);font-size:var(--sm-font-small);height:29px}.cell:first-child input,.expression-wrap>input{font-size:inherit}
-.cell input[type=number]{appearance:textfield;font-variant-numeric:tabular-nums}.cell input[type=number]::-webkit-inner-spin-button,.cell input[type=number]::-webkit-outer-spin-button{appearance:none;margin:0}
+.cell input[type=number]{font-variant-numeric:tabular-nums}
 .resolution>input{flex:1 1 0;min-width:0}
-.definition-visual{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}.definition-controls{grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr))}
-.definition-stack .field input[type=number]{width:100px;max-width:100%}.definition-visual .lookup-table{grid-template-columns:repeat(2,minmax(0,112px)) 28px;max-width:258px}
-.bit-heading,.section-heading{flex-wrap:wrap}.value-label-editor{width:100%}.value-label-editor .definition-subtable.data-table{width:auto}.value-label-editor th:first-child{width:112px}.value-label-editor th:nth-child(2){width:240px}.dependency-diagram{max-width:100%}
+.definition-controls{grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr))}
+.definition-stack .field input[type=number]{width:100px;max-width:100%}
+.bit-heading{flex-wrap:wrap}.dependency-diagram{max-width:100%}
 .bit-details{border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-card);margin-top:var(--sm-space-xl);padding:var(--sm-space-md)}.bit-details summary{display:flex;align-items:center;gap:var(--sm-space-lg);cursor:pointer}.bit-minimap{display:block;flex:1;min-width:0}.bit-minimap .byte-grid{min-width:0}.bit-minimap .byte,.bit-minimap .byte-label{display:block}.bit-minimap .bit{cursor:inherit}.bit-minimap .bit.is-msb,.bit-minimap .bit.is-lsb{border-top:1px dashed var(--vscode-panel-border);border-bottom:1px dashed var(--vscode-panel-border)}.bit-details>.bit-layout{margin-top:var(--sm-space-md)}.signal-insert-row{display:grid;grid-template-columns:var(--definition-template);grid-template-rows:minmax(0,1fr);width:100%;min-width:var(--definition-min-width);border-left:3px solid transparent;height:5px;position:relative}.signal-insert-row>span{grid-row:1;align-self:stretch}.signal-insert-row>button.insert-zone{--insert-color:var(--vscode-charts-blue);position:absolute;left:0;right:0;top:-3px;z-index:1;display:flex;align-items:center;justify-content:center;width:auto;height:11px;padding:0;border:0;border-radius:0;background:transparent;opacity:0;overflow:visible;cursor:pointer}.signal-insert-row>button.insert-zone.is-full{--insert-color:var(--vscode-errorForeground)}
-.definition-add-row>button.add-row-button.is-full{color:var(--vscode-errorForeground);border-color:var(--vscode-errorForeground);background:color-mix(in srgb,var(--vscode-errorForeground) 8%,transparent)}.signal-insert-row>button.insert-zone:hover,.signal-insert-row>button.insert-zone:focus-visible{opacity:1;outline:0}.insert-zone::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--insert-color)}.insert-pill{position:relative;pointer-events:none;padding:0 var(--sm-space-lg);height:var(--sm-control-height-compact);line-height:var(--sm-control-height-compact);border-radius:999px;font-size:var(--sm-font-caption);white-space:nowrap;color:color-mix(in srgb,var(--insert-color) 70%,var(--vscode-foreground));background:color-mix(in srgb,var(--insert-color) 18%,var(--vscode-editor-background));border:1px solid color-mix(in srgb,var(--insert-color) 55%,var(--vscode-editor-background))}.signal-row.is-new,.derived-row.is-new{background:color-mix(in srgb,var(--vscode-charts-green) 14%,transparent)}.definition-add-row{position:sticky;left:0;padding:var(--sm-space-sm) var(--sm-space-md)}.signal-row>.cell{align-self:stretch;display:flex;align-items:center}.signal-row>.cell>*{flex:1 1 auto;min-width:0}.derived-row>.cell:last-child{display:flex}.derived-row>.cell:last-child>*{flex:1 1 auto;min-width:0}.column-position{background:color-mix(in srgb,var(--vscode-charts-blue) 6%,transparent)}.column-conversion{background:color-mix(in srgb,var(--vscode-charts-green) 6%,transparent)}.column-range{background:color-mix(in srgb,var(--vscode-charts-orange) 6%,transparent)}
+.signal-insert-row>button.insert-zone:hover,.signal-insert-row>button.insert-zone:focus-visible{opacity:1;outline:0}.insert-zone::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--insert-color)}.insert-pill{position:relative;pointer-events:none;padding:0 var(--sm-space-lg);height:var(--sm-control-height-compact);line-height:var(--sm-control-height-compact);border-radius:999px;font-size:var(--sm-font-caption);white-space:nowrap;color:color-mix(in srgb,var(--insert-color) 70%,var(--vscode-foreground));background:color-mix(in srgb,var(--insert-color) 18%,var(--vscode-editor-background));border:1px solid color-mix(in srgb,var(--insert-color) 55%,var(--vscode-editor-background))}.signal-row.is-new,.derived-row.is-new{background:color-mix(in srgb,var(--vscode-charts-green) 14%,transparent)}.definition-add-row{position:sticky;left:0;padding:var(--sm-space-sm) var(--sm-space-md)}.signal-row>.cell{align-self:stretch;display:flex;align-items:center}.signal-row>.cell>*{flex:1 1 auto;min-width:0}.derived-row>.cell:last-child{display:flex}.derived-row>.cell:last-child>*{flex:1 1 auto;min-width:0}.column-position{background:color-mix(in srgb,var(--vscode-charts-blue) 6%,transparent)}.column-conversion{background:color-mix(in srgb,var(--vscode-charts-green) 6%,transparent)}.column-range{background:color-mix(in srgb,var(--vscode-charts-orange) 6%,transparent)}
 .bit-details[open] > summary > .bit-minimap{display:none}
 .bit-details > summary{min-height:28px;border-radius:var(--sm-radius-legacy-3);list-style:none}
 .bit-details > summary::-webkit-details-marker{display:none}
@@ -150,10 +302,37 @@ body{font-size:var(--vscode-font-size,13px)}
 .bit-summary-label{display:inline-flex;align-items:center;gap:var(--sm-space-xs);flex-shrink:0;white-space:nowrap}
 .bit-summary-label .codicon{font-size:var(--sm-font-heading)}
 .bit-details[open] .bit-summary-label .codicon{transform:rotate(90deg)}
-${ICON_BUTTON_STYLES}${EDITABLE_TABLE_STYLES}${COMPONENT_STYLES}</style><div id="content"><p class="muted">${t('Loading frame definition…', 'フレーム定義を読み込み中…')}</p></div>`;
+${FRAME_TABLE_STYLES}
+#app{display:flex;min-width:0;min-height:100vh;padding:0}#content{flex:1 1 0;min-width:0}
+#signal-details{position:sticky;top:0;align-self:flex-start;height:100vh} .property-fields{padding:0 var(--sm-space-md)}
+.value-label-indicator{flex:none;color:var(--vscode-descriptionForeground)}.value-label-indicator[hidden]{display:none}.is-inspected{box-shadow:inset 2px 0 var(--vscode-focusBorder)}
+
+</style><div id="content" class="definition-page"><p class="muted">${t('Loading frame definition…', 'フレーム定義を読み込み中…')}</p></div><aside id="signal-details" hidden><div class="property-fields"></div></aside>`;
 
 const content = document.getElementById('content')!;
+const propertiesPanel = new EditorSidePanel(document.getElementById('signal-details')!, t('Properties', 'プロパティ'),
+  t('Close properties', 'プロパティを閉じる'), t('Resize properties', 'プロパティの幅を変更'), () => {
+    inspectSignal(inspectedSignalId);
+    const cells = activeRow()?.querySelectorAll<HTMLElement>('[data-control-key]');
+    const target = cells && (Array.from(cells).find(cell => cell.dataset.controlKey === lastCellKey) ?? cells[0]);
+    restoringCell = true; target?.focus({ preventScroll: true }); restoringCell = false;
+  });
+const propertiesBody = propertiesPanel.element.querySelector<HTMLElement>('.property-fields')!;
 
+
+content.addEventListener('focusin', event => {
+  const target = event.target as HTMLElement;
+  if (!restoringCell && !target.closest('[data-signal-id]') && target.closest('.header-fields')) inspectSignal(undefined, true);
+});
+content.addEventListener('click', event => {
+  const target = event.target as HTMLElement;
+  if (target === content || target.closest('h1') || target.classList.contains('section-heading')) inspectSignal(undefined, true);
+});
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !isTableComposition(event) && !event.defaultPrevented && inspectedSignalId && propertiesPanel.isOpen) {
+    inspectSignal(undefined, true);
+  }
+});
 // ---- Keyboard entry in the Signal tables, as in a spreadsheet ----
 // ↑/↓ and Enter/Shift+Enter move within a column, Tab/Shift+Tab along a row and on to the next row, Esc puts back the value
 // the cell had. A cell is ready to type into as soon as it is entered (its text is selected); there is no separate edit mode.
@@ -162,7 +341,10 @@ const ROW_SELECTOR = '.signal-row,.derived-row';
 const valueAtFocus = new WeakMap<HTMLElement, string>();
 let keyboardMoveAt = 0;
 const cellControls = (cell: Element): HTMLElement[] => Array.from(cell.querySelectorAll<HTMLElement>('input,select,button,summary')).filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length > 0);
-const rowControls = (row: Element): HTMLElement[] => Array.from(row.children).flatMap((cell) => cellControls(cell));
+function definitionControl(key: string | undefined): HTMLElement | undefined {
+  return key === undefined ? undefined : Array.from(content.querySelectorAll<HTMLElement>('[data-control-key]')).find(item => item.dataset.controlKey === key);
+}
+let definitionVersion = 0;
 function enterCell(control: HTMLElement | undefined): void {
   if (!control) return;
   control.focus({ preventScroll: true }); if (control instanceof HTMLInputElement && control.type !== 'checkbox') control.select();
@@ -170,10 +352,14 @@ function enterCell(control: HTMLElement | undefined): void {
 }
 /** Leaves the current cell (which commits it and may redraw the table), then enters the cell that had `key`. */
 function moveToControl(from: HTMLElement, target: HTMLElement | undefined, otherwise?: () => void): void {
-  const key = target?.dataset.controlKey; keyboardMoveAt = performance.now();
+  const key = target?.dataset.controlKey;
+  const version = definitionVersion;
+  keyboardMoveAt = performance.now();
   from.blur();
+  if (!renderPending && target?.isConnected) { enterCell(target); return; }
   requestAnimationFrame(() => {
-    const next = key === undefined ? undefined : Array.from(content.querySelectorAll<HTMLElement>('[data-control-key]')).find((item) => item.dataset.controlKey === key);
+    if (version !== definitionVersion || (document.activeElement !== document.body && document.activeElement !== from)) return;
+    const next = definitionControl(key);
     if (next) enterCell(next); else otherwise?.();
   });
 }
@@ -183,56 +369,45 @@ content.addEventListener('focusin', (event) => {
   // Reached with Tab: the text is selected, so typing replaces it.
   if (control instanceof HTMLInputElement && control.type !== 'checkbox' && performance.now() - keyboardMoveAt < 150) control.select();
 });
-// Noted before any cell's own handler moves the focus, so the cell reached with Tab selects its text.
-content.addEventListener('keydown', (event) => { if (event.key === 'Tab') keyboardMoveAt = performance.now(); }, { capture: true });
-content.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-  const control = event.target as HTMLElement; const row = control.closest<HTMLElement>(ROW_SELECTOR); if (!row) return;
-  const cell = Array.from(row.children).find((item) => item.contains(control)); if (!cell) return;
-  const rows = Array.from((row.closest('.table-wrap') ?? content).querySelectorAll<HTMLElement>(row.classList.contains('signal-row') ? '.signal-row' : '.derived-row'));
-  const rowIndex = rows.indexOf(row); const column = Array.from(row.children).indexOf(cell);
-  const typing = control instanceof HTMLInputElement && control.type !== 'checkbox'; const choice = control instanceof HTMLSelectElement || !!control.closest('.choice-group');
-  const inColumn = (target: HTMLElement | undefined) => { const controls = target ? cellControls(target.children[column]) : []; return controls.find((item) => item.getAttribute('aria-pressed') === 'true') ?? controls[0]; };
-  if (event.key === 'Tab') {
-    keyboardMoveAt = performance.now();
-    // The row's own handler moves within the row; from its last (or first) cell, Tab goes on to the next (or previous) row.
-    const controls = rowControls(row); const index = controls.indexOf(control); const target = rows[rowIndex + (event.shiftKey ? -1 : 1)];
-    if (index < 0 || !target || (event.shiftKey ? index !== 0 : index !== controls.length - 1)) return;
-    event.preventDefault(); const next = rowControls(target); moveToControl(control, event.shiftKey ? next[next.length - 1] : next[0]); return;
-  }
+content.addEventListener('keydown', event => {
+  if (event.defaultPrevented || isTableComposition(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+  const control = event.target;
+  if (!(control instanceof HTMLElement) || control.closest('.definition-subtable')) return;
+  const row = control.closest<HTMLElement>(ROW_SELECTOR);
+  if (!row) return;
   if (event.key === 'Escape') {
-    if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement) || !valueAtFocus.has(control) || control.value === valueAtFocus.get(control)) return;
-    // Text cells apply what is typed at once, so putting the value back is applied the same way.
-    event.preventDefault(); control.value = valueAtFocus.get(control)!; control.dispatchEvent(new Event('input', { bubbles: true })); if (control instanceof HTMLInputElement) control.select(); return;
+    const initial = valueAtFocus.get(control);
+    if ((control instanceof HTMLInputElement || control instanceof HTMLSelectElement) && initial !== undefined && control.value !== initial) {
+      event.preventDefault(); control.value = initial; control.dispatchEvent(new Event('input', { bubbles: true }));
+      if (control instanceof HTMLInputElement) control.select();
+    }
+    return;
   }
-  if (control instanceof HTMLSelectElement && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-    const next = control.selectedIndex + (event.key === 'ArrowLeft' ? -1 : 1); if (next < 0 || next >= control.options.length) return;
-    event.preventDefault(); control.selectedIndex = next; control.dispatchEvent(new Event('change', { bubbles: true })); return;
-  }
-  const vertical = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : event.key === 'Enter' && (typing || choice) ? (event.shiftKey ? -1 : 1) : 0;
-  if (!vertical || (event.shiftKey && event.key !== 'Enter') || !(typing || choice)) return;
-  event.preventDefault();
-  const target = rows[rowIndex + vertical];
-  if (target) { moveToControl(control, inColumn(target)); return; }
-  // Enter in the last row starts the next one, like typing down a column.
-  if (event.key === 'Enter' && vertical === 1) {
-    const signalTable = row.classList.contains('signal-row');
-    // Where the Frame has no free bits left, a Signal is only added on purpose, with the button.
-    moveToControl(control, undefined, () => { const add = Array.from(content.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.dataset.addRow === (signalTable ? 'signal' : 'derived')); if (add?.classList.contains('is-full')) add.focus({ preventScroll: true }); else add?.click(); });
-  }
+  if (event.key === 'Tab') keyboardMoveAt = performance.now();
+  const table = tableOf(row);
+  navigateDefinitionTable(event, row, {
+    rows: () => tableRows(table), controls: cellControls, move: moveToControl,
+    append: from => moveToControl(from, undefined, () => {
+      const add = tableAddButton(table);
+      if (add?.classList.contains('is-full')) add.focus({ preventScroll: true }); else add?.click();
+    }),
+  });
 });
 // ---- Cells from a spreadsheet, and the value of the cell above ----
 // Pasting more than one cell fills the table from the focused cell: across the columns as they are shown, and down the rows,
 // adding rows after the last one. Ctrl+D (⌘D) copies the cell above into the focused cell.
-const tableOf = (row: HTMLElement) => { const selector = row.classList.contains('signal-row') ? '.signal-row' : '.derived-row'; const wraps = Array.from(content.querySelectorAll('.table-wrap')); return { selector, wrap: wraps.indexOf(row.closest('.table-wrap') as Element) }; };
-// Setting a cell redraws the table, so rows are always looked up again.
-const tableRows = (table: { selector: string; wrap: number }) => Array.from((content.querySelectorAll('.table-wrap')[table.wrap] ?? content).querySelectorAll<HTMLElement>(table.selector));
+type SignalTable = 'signal' | 'derived';
+const tableOf = (row: HTMLElement): SignalTable => row.classList.contains('signal-row') ? 'signal' : 'derived';
+const tableViewport = (table: SignalTable) => content.querySelector<HTMLElement>(`[data-scroll-key="${table}-table"]`);
+const tableAddButton = (table: SignalTable) => tableViewport(table)?.querySelector<HTMLButtonElement>(`button[data-add-row="${table}"]`);
+// The rows may be redrawn when the editor adds one or commits a value.
+const tableRows = (table: SignalTable) => Array.from(tableViewport(table)?.querySelectorAll<HTMLElement>(`:scope > .${table}-row`) ?? []);
 /**
  * The row's values in the order shown: text and number boxes, checkboxes and choices. A choice shown as buttons counts once,
  * as its (hidden) select. Buttons such as delete are not values, so pasted columns never land on them.
  */
 const rowFields = (row: Element | undefined): (HTMLInputElement | HTMLSelectElement)[] => !row ? [] : Array.from(row.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select'))
-  .filter((field) => field instanceof HTMLSelectElement ? field.dataset.choiceEnhanced !== undefined || field.getClientRects().length > 0 || !!field.parentElement?.querySelector('.choice-group') : field.type !== 'hidden' && field.getClientRects().length > 0);
+  .filter((field) => !field.closest('.definition-subtable') && (field instanceof HTMLSelectElement ? field.dataset.choiceEnhanced !== undefined || field.getClientRects().length > 0 || !!field.parentElement?.querySelector('.choice-group') : field.type !== 'hidden' && field.getClientRects().length > 0));
 /** The value the focused control belongs to: itself, or the select behind a choice button. */
 const fieldOf = (control: HTMLElement): HTMLInputElement | HTMLSelectElement | undefined => control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control
   : control.closest('.choice-group')?.parentElement?.querySelector<HTMLSelectElement>('select') ?? undefined;
@@ -259,21 +434,34 @@ function enterField(field: HTMLInputElement | HTMLSelectElement | undefined): vo
 }
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 let pasteNote: HTMLElement | undefined;
+let pasteVersion = 0;
 /** A line under the table saying what a paste could not place. It goes away with the next redraw of the editor. */
-function showPasteNote(table: { selector: string; wrap: number }, text: string): void {
+function showPasteNote(table: SignalTable, text: string): void {
   pasteNote?.remove(); pasteNote = undefined; if (!text) return;
-  const wrap = content.querySelectorAll('.table-wrap')[table.wrap]; if (!wrap) return;
+  const wrap = tableViewport(table); if (!wrap) return;
   pasteNote = document.createElement('p'); pasteNote.className = 'paste-note'; pasteNote.setAttribute('role', 'status'); pasteNote.style.cssText = 'margin:var(--sm-space-sm) 0 0;color:var(--vscode-errorForeground)'; pasteNote.textContent = text; wrap.after(pasteNote);
 }
 async function pasteCells(row: HTMLElement, column: number, cells: readonly (readonly string[])[]): Promise<void> {
-  const table = tableOf(row); const first = tableRows(table).indexOf(row); if (first < 0 || table.wrap < 0) return;
+  const table = tableOf(row);
+  const rows = tableRows(table);
+  const first = rows.indexOf(row);
+  if (first < 0) return;
+  const initialIds = rows.map(item => item.dataset.signalId);
+  const version = definitionVersion;
+  const thisPaste = ++pasteVersion;
+  const stillEditingTable = () => {
+    if (definitionVersion !== version || pasteVersion !== thisPaste || document.hidden) return false;
+    const current = tableRows(table);
+    return initialIds.every((id, index) => current[index]?.dataset.signalId === id);
+  };
   let refused = 0; let rowsLeft = 0;
   for (let r = 0; r < cells.length; r++) {
     if (!tableRows(table)[first + r]) {
       // Past the last row: a row is added, unless the Frame has no free bits (then adding is only done on purpose).
-      const add = Array.from(content.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.dataset.addRow === (table.selector === '.signal-row' ? 'signal' : 'derived'));
+      const add = tableAddButton(table);
       if (!add || add.disabled || add.classList.contains('is-full')) { rowsLeft = cells.length - r; break; }
       add.click(); await nextFrame();
+      if (!stillEditingTable()) return;
       if (!tableRows(table)[first + r]) { rowsLeft = cells.length - r; break; }
     }
     for (let c = 0; c < cells[r].length; c++) {
@@ -283,28 +471,45 @@ async function pasteCells(row: HTMLElement, column: number, cells: readonly (rea
     }
   }
   await nextFrame();
-  enterField(rowFields(tableRows(table)[first])[column]);
+  if (!stillEditingTable()) return;
+  if (document.activeElement === document.body || tableViewport(table)?.contains(document.activeElement)) {
+    enterField(rowFields(tableRows(table)[first])[column]);
+  }
   showPasteNote(table, [
     refused ? t(`${refused} value(s) could not be pasted.`, `${refused}件は貼り付けできませんでした。`) : '',
     rowsLeft ? t(`${rowsLeft} row(s) were not added: the Frame has no free bits.`, `空きビットがないため、${rowsLeft}行は追加していません。`) : '',
   ].filter(Boolean).join(' '));
 }
-content.addEventListener('paste', (event) => {
-  const control = event.target as HTMLElement; const row = control.closest<HTMLElement>(ROW_SELECTOR); const text = event.clipboardData?.getData('text/plain') ?? '';
-  // One cell of text is typed into the focused cell as usual.
-  if (!row || !isCellBlock(text)) return;
-  const field = fieldOf(control); const column = field ? rowFields(row).indexOf(field) : -1; if (column < 0) return;
-  event.preventDefault(); void pasteCells(row, column, parseCopiedCells(text));
+content.addEventListener('paste', event => {
+  const control = event.target;
+  if (event.defaultPrevented || !(control instanceof HTMLElement) || control.closest('.definition-subtable')) return;
+  const row = control.closest<HTMLElement>(ROW_SELECTOR);
+  if (!row) return;
+  const field = fieldOf(control);
+  const column = field ? rowFields(row).indexOf(field) : -1;
+  if (column < 0) return;
+  const cells = readDefinitionTablePaste(event.clipboardData?.getData('text/plain') ?? '');
+  if (!cells) { event.preventDefault(); showPasteNote(tableOf(row), definitionPasteLimitMessage()); return; }
+  // Ordinary one-cell text stays with the native editor.
+  if (cells.length === 0 || (cells.length === 1 && cells[0].length === 1)) return;
+  event.preventDefault(); void pasteCells(row, column, cells);
 });
-content.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'd') return;
-  const control = event.target as HTMLElement; const row = control.closest<HTMLElement>(ROW_SELECTOR); if (!row) return;
-  const field = fieldOf(control); const column = field ? rowFields(row).indexOf(field) : -1; if (!field || column < 0) return;
-  const table = tableOf(row); const rows = tableRows(table); const rowIndex = rows.indexOf(row);
-  const above = rowFields(rows[rowIndex - 1])[column]; if (!above) return;
+content.addEventListener('keydown', event => {
+  if (event.defaultPrevented || isTableComposition(event) || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'd') return;
+  const control = event.target;
+  if (!(control instanceof HTMLElement) || control.closest('.definition-subtable')) return;
+  const row = control.closest<HTMLElement>(ROW_SELECTOR);
+  if (!row) return;
+  const field = fieldOf(control);
+  const column = field ? rowFields(row).indexOf(field) : -1;
+  if (!field || column < 0) return;
+  const table = tableOf(row);
+  const rows = tableRows(table);
+  const above = rowFields(rows[rows.indexOf(row) - 1])[column];
+  if (!above) return;
   event.preventDefault(); event.stopPropagation();
   setField(field, fieldValue(above));
-  requestAnimationFrame(() => enterField(rowFields(tableRows(table)[rowIndex])[column]));
+  moveToControl(control, control);
 });
 const template = (columns: readonly { readonly id: string }[]) => columns.map((column) => {
   const flex = allColumns.find((item) => item.id === column.id)?.flex;
@@ -337,12 +542,13 @@ function fitRenderedColumns(): void {
     if (changed) applyTableWidths(columns, `${headerSelector},${rowSelector}`);
   }
 }
-const persist = () => { vscode.setState({ widths }); vscode.postMessage({ type: 'saveViewState', widths }); };
+const persist = () => { vscode.setState({ widths }); if (!independent) vscode.postMessage({ type: 'saveViewState', widths }); };
 const signalColumns = () => frame?.multiplexing ? columnDefinitions : columnDefinitions.filter((column) => column.id !== 'activation');
 
 function changed(record = true): void {
   if (record) remember();
   editRevision++;
+  if (independent) setIndependentDirty(true);
   serverDiagnostics = [];
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(saveFrame, 150);
@@ -358,7 +564,7 @@ function resetHistory(): void { undoStack.length = 0; redoStack.length = 0; hist
 function stepHistory(redo: boolean): void {
   const target = (redo ? redoStack : undoStack).pop(); if (!target || !frame) return;
   (redo ? undoStack : redoStack).push(frame); frame = target; historyBase = frame; lastEdit = undefined;
-  editingSignalId = undefined; changed(false); refreshDependencyDiagram(); render();
+  editingSignalId = undefined; changed(false); refreshDependencyDiagram(); render(); inspectSignal(inspectedSignalId);
 }
 window.addEventListener('keydown', (event) => {
   if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
@@ -373,14 +579,29 @@ function updateSignal(id: string, transform: (signal: ManualSignalDefinition) =>
 }
 function updateMultiplexerActivation(id: string, text: string): void {
   if (!frame) return;
-  const always = !text.trim() || /^always$/i.test(text.trim());
-  const multiplexing = parseMultiplexerActivation(text);
-  if (!always && !multiplexing) return;
-  const makeMultiplexer = multiplexing?.type === 'multiplexer';
-  updateFrame({ signals: frame.signals.map((signal) => ({
-    ...signal,
-    multiplexing: signal.id === id ? multiplexing : makeMultiplexer && signal.multiplexing?.type === 'multiplexer' ? undefined : signal.multiplexing,
-  })) });
+  const edit = activationEdit(text);
+  if (!edit) return;
+  const replaceRoot = edit.multiplexing?.type === 'multiplexer' && !hasAdvancedActivation(frame);
+  updateFrame({ signals: frame.signals.map(signal => signal.id === id ? { ...signal, multiplexing: undefined, activeWhen: undefined, ...edit }
+    : replaceRoot && signal.multiplexing?.type === 'multiplexer' ? { ...signal, multiplexing: undefined } : signal) });
+}
+function activationEdit(text: string): Pick<ManualSignalDefinition, 'multiplexing' | 'activeWhen'> | undefined {
+  const signals = frame?.signals ?? [];
+  const value = text.trim();
+  if (!value || /^always$/i.test(value)) return {};
+  const byName = new Map(signals.map(signal => [signal.name, signal]));
+  const keyed = /^(Multiplexer\s+)?\[([^\]]+)\]\s*=\s*([^;]+?)(?:;\s*([\s\S]+))?$/i.exec(value);
+  const selector = keyed && byName.get(keyed[2]);
+  const range = keyed && parseMultiplexerActivation(keyed[3]);
+  if (keyed && selector && isMultiplexer(selector) && range?.type === 'conditional') {
+    const activeWhen = keyed[4];
+    if (activeWhen && !compileFrameCondition(activeWhen, byName)) return undefined;
+    return { multiplexing: { ...range, selectorId: selector.id, ...(keyed[1] ? { isMultiplexer: true } : {}) }, activeWhen };
+  }
+  const combined = /^([^;]+);\s*([\s\S]+)$/.exec(value);
+  const mux = parseMultiplexerActivation(combined?.[1] ?? value);
+  if (mux && (!combined || compileFrameCondition(combined[2], byName))) return { multiplexing: mux, activeWhen: combined?.[2] };
+  return compileFrameCondition(value, byName) ? { activeWhen: value } : undefined;
 }
 function updateDerivedSignal(id: string, transform: (signal: ManualDerivedSignalDefinition) => ManualDerivedSignalDefinition): void {
   if (frame) { frame = { ...frame, derivedSignals: (frame.derivedSignals ?? []).map((signal) => signal.id === id ? transform(signal) : signal) }; changed(); refreshDependencyDiagram(); }
@@ -388,11 +609,9 @@ function updateDerivedSignal(id: string, transform: (signal: ManualDerivedSignal
 function uuid(): string { return `signal-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`; }
 
 function inputField(label: string, value: string, onChange: (value: string) => void, options: { type?: string; width?: string; disabled?: boolean } = {}): HTMLElement {
-  const wrap = document.createElement('div'); wrap.className = 'field';
-  const caption = document.createElement('label'); caption.textContent = label;
   const input = document.createElement('input'); input.type = options.type ?? 'text'; input.value = value; input.style.width = options.width ?? '150px'; input.disabled = options.disabled ?? false;
   input.addEventListener('change', () => { onChange(input.value); serverDiagnostics = []; render(); });
-  wrap.append(caption, input); return wrap;
+  return field(label, input);
 }
 
 function render(): void {
@@ -402,17 +621,12 @@ function render(): void {
   requestAnimationFrame(() => { renderPending = false; renderNow(viewport); });
 }
 
-function renderNow(viewport: { windowX: number; windowY: number }): void {
+function renderFrameHeader(): void {
   if (!frame) return;
-  const view = { ...captureRenderView(), ...viewport };
-  previewDisposers.splice(0).forEach((dispose) => dispose());
-  bitOwners.clear();
-  hoveredSignalId = undefined; hoveredByteSignalIds = [];
-  content.replaceChildren();
-  const title = document.createElement('h1'); const openList = (level: string) => () => vscode.postMessage({ type: 'openList', level });
+  const openList = (level: string) => () => vscode.postMessage({ type: 'openList', level });
   // Every step above the Frame links to a Frame definitions page: the workspace's, a group's, or the list this Frame is in.
-  renderCrumbs(title, [...crumbs.map((crumb) => ({ label: crumb.label, open: crumb.level === undefined ? undefined : openList(crumb.level) })), { label: t('Frame Definitions', 'フレーム定義'), open: openList(listLevel) }, { label: `${formatCanId(frame.canId, frame.extended)} ${frame.name}` }]);
-  const fields = document.createElement('div'); fields.className = 'header-fields';
+  const title = definitionPageTitle([...crumbs.map((crumb) => ({ label: crumb.label, open: crumb.level === undefined ? undefined : openList(crumb.level) })), { label: t('Frame Definitions', 'フレーム定義'), open: openList(listLevel) }, { label: `${formatCanId(frame.canId, frame.extended)} ${frame.name}` }]);
+  const fields = headerFields();
   const pluginOwned = frame.origin?.type === 'plugin';
   fields.append(
     inputField('CAN ID', formatCanId(frame.canId, frame.extended), (value) => {
@@ -431,7 +645,7 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
   const multiplexingControl = document.createElement('span'); multiplexingControl.className = 'check-field';
   const multiplexing = document.createElement('input'); multiplexing.type = 'checkbox'; multiplexing.checked = frame.multiplexing === true;
   const multiplexingText = document.createElement('span'); multiplexingText.textContent = multiplexing.checked ? 'ON' : 'OFF';
-  multiplexing.addEventListener('change', () => { updateFrame({ multiplexing: multiplexing.checked || undefined, ...(!multiplexing.checked ? { signals: frame?.signals.map((signal) => ({ ...signal, multiplexing: undefined })) } : {}) }); multiplexerPreview = 0; render(); });
+  multiplexing.addEventListener('change', () => { updateFrame({ multiplexing: multiplexing.checked || undefined, ...(!multiplexing.checked ? { signals: frame?.signals.map((signal) => ({ ...signal, multiplexing: undefined, activeWhen: undefined })) } : {}) }); multiplexerPreview = 0; activationPreviewText = ''; render(); });
   multiplexingControl.append(multiplexing, multiplexingText); multiplexingField.append(multiplexingCaption, multiplexingControl); fields.appendChild(multiplexingField);
   if (pluginOwned) { const ownership = document.createElement('div'); ownership.className = 'muted'; const pluginId = frame.origin?.type === 'plugin' ? frame.origin.pluginId : ''; ownership.textContent = t(`Provided by ${pluginId}`, `${pluginId} が提供`); fields.appendChild(ownership); }
   fields.appendChild(inputField(t('Expected period (ms)', '期待周期 (ms)'), frame.expectedPeriodMs === undefined ? '' : String(frame.expectedPeriodMs), (value) => updateFrame({ expectedPeriodMs: value.trim() ? Number(value) : undefined }), { width: '120px' }));
@@ -444,7 +658,18 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
   content.append(title, fields);
 
   const bitHeading = document.createElement('div'); bitHeading.className = 'bit-heading';
-  if (frame.multiplexing) {
+  if (frame.multiplexing && hasAdvancedActivation(frame)) {
+    const data = el('input'); data.value = activationPreviewText; data.placeholder = '00 00';
+    data.dataset.controlKey = 'bit:preview';
+    data.oninput = () => data.setCustomValidity('');
+    data.onchange = () => {
+      if (!parseHexBytes(data.value)) {
+        data.setCustomValidity(t('Enter up to 64 hexadecimal bytes.', '16進数で64バイトまで入力してください。')); data.reportValidity(); return;
+      }
+      activationPreviewText = data.value.trim(); render();
+    };
+    bitHeading.append(field(t('Preview data (hex)', 'プレビュー データ（16進）'), data));
+  } else if (frame.multiplexing) {
     const selector = frame.signals.find((signal) => signal.multiplexing?.type === 'multiplexer'); const maximum = selector ? Math.min(2 ** Math.min(selector.lengthBits, 32) - 1, Number.MAX_SAFE_INTEGER) : 0;
     multiplexerPreview = Math.max(0, Math.min(maximum, multiplexerPreview));
     const preview = document.createElement('span'); preview.className = 'mux-preview';
@@ -455,6 +680,7 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
   }
   const bitDetails = document.createElement('details'); bitDetails.className = 'bit-details'; bitDetails.open = bitLayoutExpanded;
   const summary = document.createElement('summary');
+  summary.dataset.controlKey = 'bit:summary';
   const summaryLabel = document.createElement('span'); summaryLabel.className = 'bit-summary-label';
   const chevron = document.createElement('span'); chevron.className = 'codicon codicon-chevron-right'; chevron.setAttribute('aria-hidden', 'true');
   const summaryText = document.createElement('span');
@@ -471,7 +697,7 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
       byteCells = document.createElement('span'); byteCells.className = 'bits'; box.append(label, byteCells); miniGrid.appendChild(box);
     }
     const swatch = document.createElement('span'); swatch.className = 'bit';
-    const owners = frame.signals.filter((signal) => signalBitEndpoints(signal).start !== undefined && (!frame?.multiplexing || isSignalActive(signal, multiplexerPreview)) && occupiedBits(signal).some((bit) => Math.floor(bit / 8) === byte));
+    const owners = frame.signals.filter((signal) => signalBitEndpoints(signal).start !== undefined && (!frame?.multiplexing || previewActive(signal)) && occupiedBits(signal).some((bit) => Math.floor(bit / 8) === byte));
     if (owners[0]) { swatch.classList.add('owned'); swatch.style.setProperty('--signal-color', definitionSignalColor(owners[0].id)); }
     swatch.title = `BYTE ${byte} · ${owners.length ? owners.map((signal) => signal.name).join(' / ') : t('Unassigned', '未割り当て')}`; swatch.setAttribute('aria-label', swatch.title);
     bitOwners.set(swatch, owners.map((signal) => signal.id));
@@ -480,23 +706,49 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
     byteCells!.appendChild(swatch);
   }
   summary.appendChild(mini); bitDetails.append(summary); if (bitHeading.childElementCount) bitDetails.append(bitHeading); bitDetails.append(buildBitLayout(frame)); bitDetails.addEventListener('toggle', () => { bitLayoutExpanded = bitDetails.open; updateSummary(); }); content.appendChild(bitDetails);
-  content.appendChild(buildE2ESection(frame));
-  const signalTitle = document.createElement('h2'); signalTitle.textContent = t('Signal Definitions', 'シグナル定義');
-  const toolbar = document.createElement('div'); toolbar.className = 'section-heading';
-  const add = button(t('+ Add Signal', '+ シグナルを追加'), () => { if (!frame) return; const added = newSignalAt(frame, frame.signals.length, uuid()).signal; addedSignalId = added.id; updateFrame({ signals: [...frame.signals, added] }); render(); }, false);
+
+}
+function renderDerivedSection(): void {
+  if (!frame) return;
+  const addDerived = addRowButton(t('+ Add Derived Signal', '+ 派生シグナルを追加'), () => { expandedDerivedId = uuid(); addedSignalId = expandedDerivedId; if (frame) updateFrame({ derivedSignals: [...(frame.derivedSignals ?? []), createManualDerivedSignal(expandedDerivedId)] }); render(); });
+  addDerived.dataset.addRow = 'derived';
+  const derivedTable = buildDerivedTable(frame); derivedTable.appendChild(addRow(addDerived));
+  content.append(definitionTableHeading('DERIVED SIGNALS'), derivedTable);
+}
+
+function renderNow(viewport: { windowX: number; windowY: number }): void {
+  if (!frame) return;
+  if (inspectedSignalId && !frame.signals.some(item => item.id === inspectedSignalId) && !frame.derivedSignals?.some(item => item.id === inspectedSignalId)) inspectedSignalId = undefined;
+  const view = { ...captureRenderView(), ...viewport };
+  previewDisposers.splice(0).forEach((dispose) => dispose());
+  bitOwners.clear();
+  hoveredSignalId = undefined; hoveredByteSignalIds = [];
+  const data = activationPreviewText ? parseHexBytes(activationPreviewText) : undefined;
+  previewActivation = hasAdvancedActivation(frame) ? (data && frameActivation(frame, data)) ?? (() => true) : undefined;
+  content.replaceChildren();
+  if (!independent) renderFrameHeader();
+  const add = addRowButton(t('+ Add Signal', '+ シグナルを追加'), () => { if (!frame) return; const added = newSignalAt(frame, frame.signals.length, uuid()).signal; addedSignalId = added.id; updateFrame({ signals: [...frame.signals, added] }); render(); });
   add.dataset.addRow = 'signal';
   if (!newSignalAt(frame, frame.signals.length, 'probe').fits) { add.classList.add('is-full'); add.title = frameFullMessage(); }
-  toolbar.append(signalTitle); const signalTable = buildSignalTable(frame); signalTable.appendChild(addRow(add)); content.append(toolbar, signalTable);
-  const derivedTitle = document.createElement('h2'); derivedTitle.textContent = t('Derived Signal Definitions', '派生シグナル定義');
-  const derivedToolbar = document.createElement('div'); derivedToolbar.className = 'section-heading';
-  const addDerived = button(t('+ Add Derived Signal', '+ 派生シグナルを追加'), () => { expandedDerivedId = uuid(); addedSignalId = expandedDerivedId; if (frame) updateFrame({ derivedSignals: [...(frame.derivedSignals ?? []), createManualDerivedSignal(expandedDerivedId)] }); render(); }, false);
-  addDerived.dataset.addRow = 'derived';
-  derivedToolbar.append(derivedTitle); const derivedTable = buildDerivedTable(frame); derivedTable.appendChild(addRow(addDerived)); content.append(derivedToolbar, derivedTable);
+  if (!independent) content.append(definitionTableHeading('SIGNALS'));
+  const signalTable = buildSignalTable(frame); signalTable.appendChild(addRow(add)); content.append(signalTable);
+  if (!independent) renderDerivedSection();
+  else {
+    discardIndependent.hidden = !independentDirty;
+    content.append(discardIndependent);
+  }
   const validation = validationDiagnostics();
   if (validation.length) content.appendChild(buildDiagnostics(validation));
   content.querySelectorAll<HTMLElement>('.header-fields input,.header-fields select').forEach((control, index) => { control.dataset.controlKey = `frame:${index}`; });
   content.querySelectorAll<HTMLSelectElement>('select[data-finite-choice]').forEach((select) => enhanceChoiceSelect(select));
+  inspectSignal(inspectedSignalId);
   restoreRenderView(view);
+  if (independent && initialSignal !== undefined) {
+    const selection = initialSignal;
+    initialSignal = undefined;
+    if (selection === '') add.click();
+    else content.querySelector<HTMLInputElement>(`.signal-row[data-signal-id="${CSS.escape(selection)}"] input`)?.focus({ preventScroll:true });
+  }
   fitRenderedColumns();
   columnHover.refresh();
   updateLinkedHighlights();
@@ -526,8 +778,17 @@ function restoreRenderView(view: RenderViewState): void {
     if (saved) { element.scrollLeft = saved.left; element.scrollTop = saved.top; }
   });
   if (view.activeControlKey !== undefined) {
-    const control = Array.from(content.querySelectorAll<HTMLElement>('[data-control-key]')).find((item) => item.dataset.controlKey === view.activeControlKey);
-    control?.focus({ preventScroll: true });
+    let control = definitionControl(view.activeControlKey);
+    if (view.activeControlKey.startsWith('bit:cell:')) {
+      if (control instanceof HTMLButtonElement && !control.disabled) {
+        const first = content.querySelector<HTMLButtonElement>('.bit-layout button[tabindex="0"]');
+        if (first) first.tabIndex = -1;
+        control.tabIndex = 0;
+      } else {
+        control = content.querySelector<HTMLButtonElement>('.bit-layout button[tabindex="0"]') ?? definitionControl('bit:preview');
+      }
+    }
+    restoringCell = true; control?.focus({ preventScroll: true }); restoringCell = false;
     if (control instanceof HTMLInputElement && view.selectionStart != null && view.selectionEnd != null) {
       control.setSelectionRange(view.selectionStart, view.selectionEnd);
     }
@@ -581,12 +842,12 @@ function buildE2ESection(value: ManualFrameDefinition): HTMLElement {
 
 function buildBitLayout(value: ManualFrameDefinition): HTMLElement {
   const owner = new Map<number, number[]>();
-  value.signals.forEach((signal, signalIndex) => { if (signalBitEndpoints(signal).start === undefined || (value.multiplexing && !isSignalActive(signal, multiplexerPreview))) return; for (const bit of occupiedBits(signal)) { const entries = owner.get(bit) ?? []; entries.push(signalIndex); owner.set(bit, entries); } });
+  value.signals.forEach((signal, signalIndex) => { if (signalBitEndpoints(signal).start === undefined || (value.multiplexing && !previewActive(signal))) return; for (const bit of occupiedBits(signal)) { const entries = owner.get(bit) ?? []; entries.push(signalIndex); owner.set(bit, entries); } });
   const wrap = document.createElement('div'); wrap.className = 'bit-layout'; wrap.dataset.scrollKey = 'bit-layout'; const grid = document.createElement('div'); grid.className = 'byte-grid';
   for (let byte = 0; byte < value.frameLength; byte++) {
-    const box = document.createElement('div'); box.className = 'byte'; const label = document.createElement('div'); label.className = 'byte-label'; label.textContent = `BYTE ${byte}`; const bits = document.createElement('div'); bits.className = 'bits';
-    for (let bit = 7; bit >= 0; bit--) {
+    grid.append(bitTile(byte, bit => {
       const element = document.createElement('button'); element.type = 'button'; element.className = 'bit'; element.dataset.bit = String(byte * 8 + bit); element.tabIndex = -1;
+      element.dataset.controlKey = `bit:cell:${byte * 8 + bit}`;
       const owners = (owner.get(byte * 8 + bit) ?? []).map((index) => value.signals[index]); element.textContent = String(bit); element.disabled = owners.length === 0;
       if (owners.length) { element.classList.add('owned'); element.style.setProperty('--signal-color', definitionSignalColor(owners[0].id)); }
       if (owners.length > 1) element.classList.add('overlap');
@@ -602,9 +863,8 @@ function buildBitLayout(value: ManualFrameDefinition): HTMLElement {
         const row = Array.from(content.querySelectorAll<HTMLElement>('[data-signal-id]')).find((item) => item.dataset.signalId === selected.id);
         row?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); row?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true }); updateLinkedHighlights();
       });
-      bits.appendChild(element);
-    }
-    box.append(label, bits); grid.appendChild(box);
+      return element;
+    }));
   }
   const owned = Array.from(grid.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')); if (owned[0]) owned[0].tabIndex = 0;
   grid.addEventListener('keydown', (event) => {
@@ -621,24 +881,22 @@ function buildBitLayout(value: ManualFrameDefinition): HTMLElement {
 
 let addedSignalId: string | undefined;
 function linkSignalRow(row: HTMLElement, id: string, columns: readonly { id: string }[]): void {
-  row.dataset.signalId = id; row.style.setProperty('--signal-color', definitionSignalColor(id));
+  row.dataset.signalId = id; row.classList.toggle('is-inspected', propertiesPanel.isOpen && inspectedSignalId === id); row.style.setProperty('--signal-color', definitionSignalColor(id));
   // A row just added is tinted and its name takes the focus, so it is found at once and can be typed into.
   if (id === addedSignalId) { addedSignalId = undefined; row.classList.add('is-new'); requestAnimationFrame(() => { const name = row.querySelector<HTMLInputElement>('input'); name?.focus({ preventScroll: true }); name?.select(); row.scrollIntoView({ block: 'nearest' }); }); }
   Array.from(row.children).forEach((cell, column) => cell.querySelectorAll<HTMLElement>('input,select,button,summary').forEach((control, index) => { control.dataset.controlKey = definitionControlKey(id, columns[column].id, index); }));
   row.querySelectorAll<HTMLInputElement>('input').forEach((input) => { input.addEventListener('mouseenter', () => { input.title = input.value; }); });
   row.addEventListener('mouseenter', () => { hoveredSignalId = id; updateLinkedHighlights(); });
   row.addEventListener('mouseleave', () => { hoveredSignalId = undefined; updateLinkedHighlights(); });
-  row.addEventListener('focusin', () => { editingSignalId = id; updateLinkedHighlights(); });
+  const inspectRow = () => {
+    if (restoringCell) return;
+    lastCellKey = (document.activeElement as HTMLElement | null)?.dataset.controlKey;
+    if (inspectedSignalId !== id || !propertiesPanel.isOpen) inspectSignal(id, true);
+  };
+  row.addEventListener('click', inspectRow);
+  row.addEventListener('focusin', () => { inspectRow(); editingSignalId = id; updateLinkedHighlights(); });
   row.addEventListener('focusout', () => queueMicrotask(() => { if (row.isConnected && !row.contains(document.activeElement) && editingSignalId === id) { editingSignalId = undefined; updateLinkedHighlights(); } }));
-  row.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return;
-    const controls = Array.from(row.querySelectorAll<HTMLElement>('input,select,button,summary')).filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length > 0);
-    const index = controls.indexOf(document.activeElement as HTMLElement); const next = controls[index + (event.shiftKey ? -1 : 1)];
-    if (index < 0 || !next) return;
-    event.preventDefault(); next.focus({ preventScroll: true });
-    const scroll = row.closest<HTMLElement>('.table-wrap');
-    if (scroll) { const bounds = scroll.getBoundingClientRect(); const rect = next.getBoundingClientRect(); if (rect.right > bounds.right) scroll.scrollLeft += rect.right - bounds.right + 4; else if (rect.left < bounds.left) scroll.scrollLeft -= bounds.left - rect.left + 4; }
-  });
+
 }
 
 function updateLinkedHighlights(): void {
@@ -660,18 +918,19 @@ function updateLinkedHighlights(): void {
   const detail = content.querySelector<HTMLElement>('[data-bit-detail]');
   if (detail) {
     const position = (bit: number | undefined) => bit === undefined ? '—' : `${Math.floor(bit / 8)}.${bit % 8}`;
-    detail.textContent = direct ? `${direct.name} · ${direct.byteOrder.toUpperCase()} · ${direct.lengthBits} bit · MSB ${position(endpoints.msb)} / LSB ${position(endpoints.lsb)}${frame?.multiplexing && !isSignalActive(direct, multiplexerPreview) ? ` · ${t('Inactive at this MUX', '現在のMUXでは非アクティブ')}` : ''}` : '';
+    detail.textContent = direct ? `${direct.name} · ${direct.byteOrder.toUpperCase()} · ${direct.lengthBits} bit · MSB ${position(endpoints.msb)} / LSB ${position(endpoints.lsb)}${frame?.multiplexing && !previewActive(direct) ? ` · ${t('Inactive in this preview', '現在のプレビューでは非アクティブ')}` : ''}` : '';
     detail.title = detail.textContent;
   }
 }
 
 /** The last row of a definition table: one button as wide as the table, so adding is always under the last row. */
-function addRow(add: HTMLButtonElement): HTMLElement { const row = document.createElement('div'); row.className = 'definition-add-row'; add.type = 'button'; add.classList.add('add-row-button'); row.appendChild(add); return row; }
+function addRow(add: HTMLButtonElement): HTMLElement { const row = document.createElement('div'); row.className = 'definition-add-row'; row.appendChild(add); return row; }
 /**
  * The Signal that adding at `index` creates: it starts right after the previous Signal and keeps that Signal's length,
  * shortened to the free bits there. `fits` is false when not even one bit is free (it overlaps or leaves the Frame).
  */
 function newSignalAt(value: ManualFrameDefinition, index: number, id: string): { signal: ManualSignalDefinition; fits: boolean } {
+  if (independent) return { signal: createManualSignal(id), fits: true };
   const layoutErrors = (signals: readonly ManualSignalDefinition[]) => validateFrameDefinition({ ...value, signals: [...signals] }).diagnostics.filter((item) => item.code === 'SIGNAL_OVERLAP' || item.code === 'SIGNAL_OUTSIDE_FRAME').length;
   const base = createManualSignal(id, value.signals[index - 1], value.frameLength); const before = layoutErrors(value.signals);
   for (let lengthBits = base.lengthBits; lengthBits >= 1; lengthBits--) {
@@ -687,11 +946,21 @@ function columnGroupClass(index: number): string | undefined {
   return index >= 2 && index <= 6 ? 'column-position' : index === 7 || index === 8 ? 'column-conversion' : index === 9 || index === 10 ? 'column-range' : undefined;
 }
 
+function bindSignalTableCopy(wrap: HTMLElement, rowSelector: string): void {
+  bindDefinitionTableCopy(wrap, rowSelector, '.cell:not(:last-child)', cell => {
+    const summary = cell.querySelector('summary');
+    if (summary) return summary.textContent ?? '';
+    const field = cell.querySelector<HTMLInputElement | HTMLSelectElement>('input,select');
+    if (field) return fieldValue(field);
+    return cell.innerText;
+  });
+}
+
 function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
-  const columns = signalColumns(); const wrap = document.createElement('div'); wrap.className = 'table-wrap'; wrap.dataset.scrollKey = 'signal-table'; const header = document.createElement('div'); header.className = 'signal-header'; header.style.gridTemplateColumns = template(columns);
+  const columns = signalColumns(); const wrap = document.createElement('div'); wrap.className = 'table-wrap table-scroll'; wrap.dataset.scrollKey = 'signal-table'; bindSignalTableCopy(wrap, '.signal-row'); const header = document.createElement('div'); header.className = 'signal-header'; header.style.gridTemplateColumns = template(columns);
   setTableMinimum(wrap, columns); wrap.style.setProperty('--definition-template', template(columns));
-  columns.forEach((column, index) => { const head = definitionHeader(column, columns, () => frame?.signals ?? [], '.signal-header,.signal-row'); const group = columnGroupClass(index); if (group) head.classList.add(group); header.appendChild(head); }); wrap.appendChild(header);
-  const validation = validateFrameDefinition(value).diagnostics;
+  columns.forEach((column, index) => { const head = definitionHeader(wrap, column, columns, () => frame?.signals ?? [], '.signal-header,.signal-row'); const group = columnGroupClass(index); if (group) head.classList.add(group); header.appendChild(head); }); wrap.appendChild(header);
+  const validation = signalDiagnostics(value);
   for (const [signalIndex, signal] of value.signals.entries()) {
     const insertRow = document.createElement('div'); insertRow.className = 'signal-insert-row';
     const insert = button('', () => {
@@ -708,7 +977,7 @@ function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
     const cells = [
       cell(signalNameInput(signal)),
       cell(sizedTextInput(signal.unit, (next) => updateSignal(signal.id, (current) => ({ ...current, unit: next })), 'unit', columns, '.signal-header,.signal-row')),
-      cell(numberInput(signal.byteOffset, 0, 63, (next) => updateSignal(signal.id, (current) => ({ ...current, byteOffset: next })))),
+      cell(numberInput(signal.byteOffset, 0, independent ? Math.floor((Number.MAX_SAFE_INTEGER - 63) / 8) : 63, (next) => updateSignal(signal.id, (current) => ({ ...current, byteOffset: next })))),
       cell(numberInput(signal.bitOffset, 0, 7, (next) => updateSignal(signal.id, (current) => ({ ...current, bitOffset: next })))),
       cell(numberInput(signal.lengthBits, 1, 64, (next) => updateSignal(signal.id, (current) => ({ ...current, lengthBits: next })))),
       cell(selectInput([['unsigned',t('Unsigned','符号なし')],['signed',t('Signed','符号あり')],['float',t('Float','浮動小数点')]], signal.signedness, (next) => updateSignal(signal.id, (current) => ({ ...current, signedness: next as 'unsigned' | 'signed' | 'float' })), false)),
@@ -718,10 +987,12 @@ function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
       cell(optionalNumberInput(signal.maximum, (next) => updateSignal(signal.id, (current) => ({ ...current, maximum: next }))))
     ];
     if (value.multiplexing) cells.push(cell(multiplexerActivationInput(signal)));
-    cells.push(cell(trashButton(t(`Delete ${signal.name}`, `${signal.name}を削除`), () => { if (frame) updateFrame({ signals: frame.signals.filter((item) => item.id !== signal.id) }); render(); })));
+    cells.push(cell(deleteRowButton(t(`Delete ${signal.name}`, `${signal.name}を削除`), () => { if (!frame) return;
+      updateFrame({ signals: frame.signals.filter(item => item.id !== signal.id),
+        signalGroups: frame.signalGroups?.map(group => ({ ...group, signalIds: group.signalIds.filter(id => id !== signal.id) })) });
+      render(); })));
     cells.forEach((element, index) => { const group = columnGroupClass(index); if (group) element.classList.add(group); });
     row.append(...cells); linkSignalRow(row, signal.id, columns); wrap.appendChild(row);
-    if (expandedValueLabelsId === signal.id) wrap.appendChild(valueLabelsEditor(signal));
   }
   if (!value.signals.length) { const empty = document.createElement('p'); empty.className = 'muted'; empty.style.padding = '8px'; empty.textContent = t('No manual signals are defined.', 'シグナルが定義されていません。'); wrap.appendChild(empty); }
   return wrap;
@@ -729,66 +1000,34 @@ function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
 
 function signalNameInput(signal: ManualSignalDefinition): HTMLElement {
   const wrap = document.createElement('div'); wrap.style.cssText = 'display:flex;align-items:center;gap:var(--sm-space-xs)';
-  const input = sizedTextInput(signal.name, (next) => updateSignal(signal.id, (current) => ({ ...current, name: next })), 'name', signalColumns(), '.signal-header,.signal-row');
-  const toggle = iconButton('symbol-enum', t('Value labels', '値ラベル'), () => { expandedValueLabelsId = expandedValueLabelsId === signal.id ? undefined : signal.id; render(); });
-  toggle.setAttribute('aria-expanded', String(expandedValueLabelsId === signal.id)); toggle.style.flex = '0 0 24px'; toggle.style.color = 'var(--vscode-descriptionForeground)';
-  const labelCount = Object.keys(signal.valueLabels ?? {}).length;
-  if (labelCount) {
-    toggle.title = `${t('Value labels', '値ラベル')}: ${labelCount}`;
-    toggle.style.position = 'relative';
-    toggle.style.color = 'var(--vscode-textLink-foreground)';
-    const indicator = document.createElement('span');
-    indicator.className = 'value-label-indicator'; indicator.setAttribute('aria-hidden', 'true');
-    indicator.style.cssText = 'position:absolute;right:1px;top:1px;width:4px;height:4px;border-radius:var(--sm-radius-round);background:currentColor;pointer-events:none';
-    toggle.append(indicator);
-  }
-  wrap.append(input, toggle); return wrap;
+  let referencedName = signal.name.trim();
+  const input = sizedTextInput(signal.name, next => {
+    if (!frame) return;
+    const name = next.trim();
+    const canRename = name && !name.includes(']') && name !== referencedName &&
+      !frame.signals.some(item => item.id !== signal.id && item.name.trim() === name);
+    updateFrame({ signals: frame.signals.map(item => {
+      const activeWhen = item.activeWhen && canRename ? renameFrameConditionSignal(item.activeWhen, referencedName, name) : item.activeWhen;
+      return item.id === signal.id ? { ...item, name: next, activeWhen } : activeWhen === item.activeWhen ? item : { ...item, activeWhen };
+    }) });
+    if (canRename) referencedName = name;
+  }, 'name', signalColumns(), '.signal-header,.signal-row');
+  const indicator = el('span'); indicator.className = 'value-label-indicator codicon codicon-symbol-enum';
+  indicator.setAttribute('role', 'img'); updateLabelIndicator(indicator, signal);
+  wrap.append(input, indicator); return wrap;
 }
-
-
-function definitionSubtable(labels: readonly string[], numeric: readonly number[]): { table: HTMLTableElement; appendRow: (...controls: HTMLElement[]) => void; appendAddRow: (add: HTMLButtonElement) => void } {
-  const table = document.createElement('table'); table.className = 'data-table definition-subtable';
-  const head = table.createTHead().insertRow();
-  for (const [index, label] of labels.entries()) { const cell = document.createElement('th'); cell.scope = 'col'; cell.textContent = label; cell.className = !label ? 'actions' : numeric.includes(index) ? 'table-number' : ''; if (!label) cell.setAttribute('aria-label', t('Actions', '操作')); head.append(cell); }
-  const body = table.createTBody();
-  return { table, appendRow: (...controls) => { const row = body.insertRow(); controls.forEach((control, index) => { const cell = row.insertCell(); cell.className = !labels[index] ? 'actions' : numeric.includes(index) ? 'table-number' : 'table-name'; cell.append(control); }); },
-    // Adding a row is always the table's own last row: one button as wide as the table.
-    appendAddRow: (add) => { const cell = table.createTFoot().insertRow().insertCell(); cell.colSpan = labels.length; cell.className = 'add-row-cell'; add.type = 'button'; add.className = 'add-row-button'; cell.append(add); } };
-}
-
-function valueLabelsEditor(signal: ManualSignalDefinition): HTMLElement {
-  const panel = document.createElement('div'); panel.className = 'value-label-editor'; panel.style.cssText = 'padding:var(--sm-space-md) var(--sm-space-lg);border-bottom:1px solid var(--vscode-panel-border);max-width:420px';
-  const title = document.createElement('div'); title.textContent = `${signal.name} · ${t('Value labels', '値ラベル')}`; title.style.cssText = 'font-size:var(--sm-font-small);margin-bottom:var(--sm-space-sm)'; panel.append(title);
-  const entries = valueLabelDrafts.get(signal.id) ?? Object.entries(signal.valueLabels ?? {}).map(([raw, label]) => ({ raw, label })); valueLabelDrafts.set(signal.id, entries);
-  const error = document.createElement('div'); error.className = 'inline-error'; error.setAttribute('role', 'status');
-  const commit = (save = true) => {
-    const labels: Record<string, string> = {}; const seen = new Set<string>(); let message = '';
-    for (const entry of entries) {
-      const value = parseValueLabelRaw(entry.raw);
-      if (value === undefined) { message = t('Enter the RAW value as a decimal or hexadecimal (0x…) integer.', 'RAW値は10進または16進（0x…）の整数で入力してください。'); break; }
-      if (seen.has(value.toString())) { message = t('RAW values must be unique.', 'RAW値が重複しています。'); break; }
-      seen.add(value.toString()); labels[entry.raw.trim()] = entry.label;
-    }
-    const current = frame?.signals.find((item) => item.id === signal.id);
-    if (!message && frame && current) message = validateFrameDefinition({ ...frame, signals: [{ ...current, valueLabels: labels }], derivedSignals: [] }).diagnostics.find((item) => item.code.startsWith('SIGNAL_VALUE_LABEL'))?.message ?? '';
-    error.textContent = message;
-    if (!message && save) updateSignal(signal.id, (current) => ({ ...current, valueLabels: Object.keys(labels).length ? labels : undefined }));
-  };
-  const { table, appendRow, appendAddRow } = definitionSubtable(['RAW', t('Label', 'ラベル'), ''], [0]); panel.append(table);
-  entries.forEach((entry, index) => {
-    const raw = document.createElement('input'); raw.value = entry.raw; raw.setAttribute('aria-label', `RAW ${index + 1}`); raw.dataset.controlKey = `value-label:${signal.id}:${index}:raw`;
-    const label = document.createElement('input'); label.value = entry.label; label.setAttribute('aria-label', `${t('Label', 'ラベル')} ${index + 1}`); label.dataset.controlKey = `value-label:${signal.id}:${index}:label`;
-    raw.addEventListener('input', () => { entry.raw = raw.value; commit(); }); label.addEventListener('input', () => { entry.label = label.value; commit(); });
-    appendRow(raw, label, trashButton(t('Delete value label', '値ラベルを削除'), () => { entries.splice(index, 1); commit(); render(); }));
-  });
-  const add = button(t('+ Add value label', '+ 値ラベルを追加'), () => { const used = new Set(entries.map((entry) => entry.raw)); let raw = signal.signedness === 'signed' ? -(2n ** BigInt(signal.lengthBits - 1)) : 0n; if (!used.has('0')) raw = 0n; while (used.has(raw.toString())) raw++; entries.push({ raw: raw.toString(), label: '' }); commit(); render(); });
-  appendAddRow(add); panel.append(error); commit(false); return panel;
+function updateLabelIndicator(indicator: HTMLElement, signal: ManualSignalDefinition): void {
+  const count = Object.keys(signal.valueLabels ?? {}).length;
+  indicator.hidden = !signal.labelSource && count === 0;
+  const source = signal.labelSource ? ' · ' + signal.labelSource.table : '';
+  indicator.title = t(`Value labels: ${count}${source}`, `値ラベル: ${count}件${source}`);
+  indicator.setAttribute('aria-label', indicator.title);
 }
 
 function buildDerivedTable(value: ManualFrameDefinition): HTMLElement {
-  const derived = value.derivedSignals ?? []; const wrap = document.createElement('div'); wrap.className = 'table-wrap'; wrap.dataset.scrollKey = 'derived-table'; const header = document.createElement('div'); header.className = 'derived-header'; header.style.gridTemplateColumns = template(derivedColumnDefinitions);
+  const derived = value.derivedSignals ?? []; const wrap = document.createElement('div'); wrap.className = 'table-wrap table-scroll'; wrap.dataset.scrollKey = 'derived-table'; bindSignalTableCopy(wrap, '.derived-row'); const header = document.createElement('div'); header.className = 'derived-header'; header.style.gridTemplateColumns = template(derivedColumnDefinitions);
   setTableMinimum(wrap, derivedColumnDefinitions);
-  for (const column of derivedColumnDefinitions) header.appendChild(definitionHeader(column, derivedColumnDefinitions, () => frame?.derivedSignals ?? [], '.derived-header,.derived-row')); wrap.appendChild(header);
+  for (const column of derivedColumnDefinitions) header.appendChild(definitionHeader(wrap, column, derivedColumnDefinitions, () => frame?.derivedSignals ?? [], '.derived-header,.derived-row')); wrap.appendChild(header);
   const validation = validateFrameDefinition(value).diagnostics;
   derived.forEach((signal, index) => {
     const errors = validation.filter((item) => item.details?.signalId === signal.id); const row = document.createElement('div'); row.className = `derived-row${errors.length ? ' invalid-row' : ''}`; row.title = errors.map((item) => diagnosticText(item.message, document.documentElement.lang)).join('\n'); row.style.gridTemplateColumns = template(derivedColumnDefinitions);
@@ -798,7 +1037,7 @@ function buildDerivedTable(value: ManualFrameDefinition): HTMLElement {
       cell(sizedTextInput(signal.unit, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, unit: next })), 'derivedUnit', derivedColumnDefinitions, '.derived-header,.derived-row')),
       cell(selectInput([['expression',t('Expression','計算式')],['lookup',t('Linear interpolation','線形補間')],['filter',t('Filter','フィルター')]], signal.operation.type, (next) => { expandedDerivedId = signal.id; updateDerivedSignal(signal.id, (current) => ({ ...current, operation: operationForType(next as ManualDerivedSignalDefinition['operation']['type'], current.operation, available) })); }, false)),
       cell(derivedDefinitionInput(signal, available)),
-      cell(trashButton(t(`Delete ${signal.name}`, `${signal.name}を削除`), () => { if (frame) updateFrame({ derivedSignals: (frame.derivedSignals ?? []).filter((item) => item.id !== signal.id) }); render(); }))
+      cell(deleteRowButton(t(`Delete ${signal.name}`, `${signal.name}を削除`), () => { if (frame) updateFrame({ derivedSignals: (frame.derivedSignals ?? []).filter((item) => item.id !== signal.id) }); render(); }))
     ); linkSignalRow(row, signal.id, derivedColumnDefinitions); wrap.appendChild(row);
     if (expandedDependencyId === signal.id) wrap.appendChild(makeDependencyDiagram(value, signal.id));
   });
@@ -812,10 +1051,11 @@ function derivedNameInput(signal: ManualDerivedSignalDefinition): HTMLElement {
   const toggle = iconButton('type-hierarchy-sub', t('Signal flow', 'シグナル接続図'), () => { expandedDependencyId = expandedDependencyId === signal.id ? undefined : signal.id; render(); }); toggle.setAttribute('aria-expanded', String(expandedDependencyId === signal.id)); toggle.style.cssText = 'flex:0 0 28px;color:var(--vscode-descriptionForeground)'; wrap.append(input, toggle); return wrap;
 }
 function makeDependencyDiagram(value: ManualFrameDefinition, id: string): HTMLElement {
-  return dependencyDiagram(value, id, (selected) => {
+  return dependencyDiagram(value, id, focusSignalRow);
+}
+function focusSignalRow(selected: string): void {
     const row = Array.from(content.querySelectorAll<HTMLElement>('.signal-row,.derived-row')).find((element) => element.dataset.signalId === selected);
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); row?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true }); selectedSignalId = selected; updateLinkedHighlights();
-  });
 }
 function refreshDependencyDiagram(): void {
   const previous = content.querySelector<HTMLElement>('.dependency-diagram');
@@ -854,7 +1094,10 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     signalNameSelect(available, operation.input, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, input: next } : current.operation }))),
     selectInput([['clamp',t('Clamp outside range','範囲外を端値に固定')],['error',t('Error outside range','範囲外をエラー')]], operation.outOfRange, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, outOfRange: next as 'clamp' | 'error' } : current.operation })))
   );
-  const { table, appendRow, appendAddRow } = definitionSubtable(['INPUT', 'OUTPUT', ''], [0, 1]); table.classList.add('lookup-table');
+  const { table, viewport, status, appendRow } = frameTable(['INPUT', 'OUTPUT', ''], [0, 1], {
+    addLabel: t('+ Add Point', '+ 点を追加'), append: addPoint, paste,
+    restore: input => input.dispatchEvent(new Event('change',{bubbles:true})),
+  }); table.classList.add('lookup-table');
   const pointInputs: Array<{ input: HTMLInputElement; output: HTMLInputElement }> = [];
   const preview = createCurvePreview({ title: t('Linear interpolation', '線形補間'), xLabel: t('INPUT', '入力'), yLabel: signal.unit ? `${t('OUTPUT', '出力')} (${signal.unit})` : t('OUTPUT', '出力'), lines: [{ points: lookupPreviewPoints(operation.points) }], clamp: operation.outOfRange === 'clamp', onSelect: (index) => pointInputs[index]?.output.focus({ preventScroll: true }) });
   previewDisposers.push(preview.dispose);
@@ -869,11 +1112,31 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     appendRow(
       input,
       output,
-      trashButton(`Delete Lookup point ${index + 1}`, () => { updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, points: current.operation.points.filter((_, pointIndex) => pointIndex !== index) } : current.operation })); render(); })
+      deleteRowButton(t(`Delete lookup point ${index + 1}`, `補間点 ${index + 1} を削除`), () => { updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, points: current.operation.points.filter((_, pointIndex) => pointIndex !== index) } : current.operation })); render(); })
     );
   });
-  const add = button(t('+ Add Point', '+ 点を追加'), () => { updateDerivedSignal(signal.id, (current) => { if (current.operation.type !== 'lookup') return current; const last = current.operation.points.at(-1); return { ...current, operation: { ...current.operation, points: [...current.operation.points, { input: (last?.input ?? 0) + 1, output: last?.output ?? 0 }] } }; }); render(); }); appendAddRow(add);
-  const visual = document.createElement('div'); visual.className = 'definition-visual'; const editing = document.createElement('div'); editing.append(table); visual.append(editing, preview.element);
+  function addPoint(column: number): void {
+    // Commit a number still being typed before computing the new last point.
+    if (document.activeElement instanceof HTMLInputElement && table.contains(document.activeElement)) document.activeElement.blur();
+    updateDerivedSignal(signal.id, current => {
+      if (current.operation.type !== 'lookup') return current;
+      const points = current.operation.points;
+      return { ...current, operation: { ...current.operation, points: [...points, nextLookupPoint(points.at(-1))] } };
+    });
+    render();
+    requestAnimationFrame(() => {
+      const target = content.querySelector<HTMLElement>(`.derived-row[data-signal-id="${CSS.escape(signal.id)}"] .lookup-table tbody tr:last-child`);
+      const input = target?.children[column]?.querySelector('input'); input?.focus(); input?.select();
+    });
+  }
+  function paste(row: number, column: number, cells: readonly (readonly string[])[]): void {
+    const current = pointInputs.map(pair => ({ input: pair.input.valueAsNumber, output: pair.output.valueAsNumber }));
+    const points = pasteLookupPoints(current, row, column, cells);
+    if (!points) { status.textContent = t('Each lookup cell needs a finite number.', '補間点の各セルには有限の数値を入力してください。'); return; }
+    updateDerivedSignal(signal.id, item => item.operation.type === 'lookup' ? { ...item, operation: { ...item.operation, points } } : item);
+    render();
+  }
+  const visual = document.createElement('div'); visual.className = 'definition-columns definition-visual'; visual.append(viewport, preview.element);
   wrap.append(controls, visual); return wrap;
 }
 
@@ -892,16 +1155,22 @@ function filterInput(signal: ManualDerivedSignalDefinition, available: readonly 
   time.append(caption, input);
   const preview = createCurvePreview({ title: t('Example step response', 'ステップ応答の例'), xLabel: 's', yLabel: t('Relative value', '相対値'), lines: filterStepPreview(operation) }); previewDisposers.push(preview.dispose);
   input.addEventListener('input', () => preview.update(filterStepPreview({ ...operation, timeSeconds: input.valueAsNumber })));
-  const visual = document.createElement('div'); visual.className = 'definition-visual'; const example = document.createElement('div'); const label = document.createElement('p'); label.className = 'preview-caption'; label.textContent = t('Example step response · dashed: input / solid: output', 'ステップ応答の例 · 破線: 入力 / 実線: 出力'); example.append(label, preview.element); visual.append(time, example);
+  const visual = document.createElement('div'); visual.className = 'definition-columns definition-visual'; const example = document.createElement('div'); const label = document.createElement('p'); label.className = 'preview-caption'; label.textContent = t('Example step response · dashed: input / solid: output', 'ステップ応答の例 · 破線: 入力 / 実線: 出力'); example.append(label, preview.element); visual.append(time, example);
   wrap.append(controls, visual); return wrap;
 }
 
 function textInput(value: string, change: (value: string) => void): HTMLInputElement { const input = document.createElement('input'); input.value = value; input.addEventListener('change', () => { change(input.value); serverDiagnostics = []; render(); }); return input; }
 function multiplexerActivationInput(signal: ManualSignalDefinition): HTMLInputElement {
-  const input = document.createElement('input'); input.value = formatMultiplexerActivation(signal); input.placeholder = 'Always / Multiplexer / 1, 2-4';
+  const input = document.createElement('input'); input.value = formatMultiplexerActivation(signal, frame?.signals);
+  input.title = input.value; input.placeholder = 'Always / Multiplexer / 1, 2-4';
+  input.setAttribute('aria-label', t('Active when', '有効条件'));
+  input.addEventListener('input', () => input.setCustomValidity(''));
   input.addEventListener('change', () => {
-    const text = input.value.trim(); const valid = !text || /^always$/i.test(text) || parseMultiplexerActivation(text) !== undefined;
-    if (!valid) { input.setCustomValidity(t('Enter Always, Multiplexer, a value, or ranges such as 1, 2-4.', 'Always、Multiplexer、値、または1, 2-4のような範囲を入力してください。')); input.reportValidity(); return; }
+    const text = input.value.trim();
+    if (!activationEdit(text)) {
+      input.setCustomValidity(t('Enter a MUX range or a condition using Signals from this Frame.', 'MUXの範囲、または同じフレーム内のシグナルを使う条件を入力してください。'));
+      input.reportValidity(); return;
+    }
     input.setCustomValidity(''); updateMultiplexerActivation(signal.id, text); serverDiagnostics = []; render();
   });
   return input;
@@ -936,7 +1205,7 @@ function expressionInput(signal: ManualDerivedSignalDefinition, names: readonly 
   };
   const selectActive = (delta: number) => { if (!candidates.length) return; active = (active + delta + candidates.length) % candidates.length; Array.from(suggestions.children).forEach((child, index) => child.classList.toggle('active', index === active)); };
   input.addEventListener('input', () => { updateExpression(input.value); refresh(); }); input.addEventListener('click', refresh); input.addEventListener('keydown', (event) => {
-    if (suggestions.classList.contains('hidden')) return;
+    if (isTableComposition(event) || suggestions.classList.contains('hidden')) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); selectActive(event.key === 'ArrowDown' ? 1 : -1); }
     else if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); if (candidates[active]) insert(candidates[active]); }
     else if (event.key === 'Escape') { event.preventDefault(); close(); }
@@ -946,21 +1215,22 @@ function expressionInput(signal: ManualDerivedSignalDefinition, names: readonly 
   wrap.append(input, suggestions); return wrap;
 }
 function cell(child: Node): HTMLElement { const element = document.createElement('div'); element.className = 'cell'; element.appendChild(child); return element; }
-function definitionHeader<Row>(column: SizingColumn<Row>, columns: readonly SizingColumn<Row>[], rows: () => readonly Row[], selector: string): HTMLElement {
+function definitionHeader<Row>(scroller: HTMLElement, column: SizingColumn<Row>, columns: readonly SizingColumn<Row>[], rows: () => readonly Row[], selector: string): HTMLElement {
   const head = document.createElement('div'); head.className = 'head'; head.textContent = column.label; head.title = column.label; head.dataset.columnId = column.id;
   if (column.minWidth !== column.maxWidth) {
-    const resize = document.createElement('span'); resize.className = 'resize';
-    resize.addEventListener('mousedown', (event) => startResize(event, column, columns, selector));
-    const fit = () => { widths[column.id] = autoFitColumns([column], rows(), measureText)[column.id]; applyTableWidths(columns, selector); persist(); };
-    resize.addEventListener('dblclick', fit);
-    bindResizeKeyboard(resize, { label: column.label, width: () => head.getBoundingClientRect().width, setWidth: (width) => { widths[column.id] = Math.max(column.minWidth, Math.min(column.maxWidth, width)); applyTableWidths(columns, selector); persist(); }, fit });
-    head.append(resize);
+    bindDefinitionHeading(head, scroller, { label: column.label, width: () => head.getBoundingClientRect().width,
+      setWidth: width => {
+        widths[column.id] = Math.max(column.minWidth, Math.min(column.maxWidth, width));
+        applyTableWidths(columns, selector);
+      },
+      fit: () => { widths[column.id] = autoFitColumns([column], rows(), measureText)[column.id]; applyTableWidths(columns, selector); persist(); },
+    }, true, persist);
   }
   return head;
 }
 function button(label: string, click: () => void, primary = false): HTMLButtonElement { const element = document.createElement('button'); element.textContent = label; if (primary) element.className = 'primary'; element.addEventListener('click', click); return element; }
 function iconButton(icon: string, title: string, click: () => void): HTMLButtonElement { const element = styleIconButton(document.createElement('button'), icon, title); element.type = 'button'; element.classList.add('icon'); element.addEventListener('click', click); return element; }
-function trashButton(title: string, click: () => void): HTMLButtonElement { const result = iconButton('trash', title, click); result.classList.add('danger'); return result; }
+
 const textMeasureContext = document.createElement('canvas').getContext('2d');
 function measureText(text: string): number { if (!textMeasureContext) return text.length * 8; textMeasureContext.font = getComputedStyle(document.body).font; return textMeasureContext.measureText(text).width; }
 // Include the input padding, cell padding and adjacent controls, not just the text.
@@ -1007,33 +1277,65 @@ function fitTextColumnsOnEntry(): void {
   const fitted = { ...autoFitColumns(columnDefinitions.filter((column) => column.id === 'name' || column.id === 'unit'), frame.signals, measureText), ...autoFitColumns(derivedColumnDefinitions.filter((column) => column.id === 'derivedName' || column.id === 'derivedUnit'), frame.derivedSignals ?? [], measureText) };
   for (const [id, width] of Object.entries(fitted)) widths[id] = Math.max(widths[id] ?? 0, width);
 }
-function startResize<T>(event: MouseEvent, column: SizingColumn<T>, columns: readonly { readonly id: string }[], selector: string): void {
-  event.preventDefault(); const start = event.clientX;
-  const initial = (event.currentTarget as HTMLElement).parentElement!.getBoundingClientRect().width;
-  const move = (next: MouseEvent) => {
-    widths[column.id] = Math.max(column.minWidth, Math.min(column.maxWidth, initial + next.clientX - start));
-    applyTableWidths(columns, selector);
-  };
-  const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); persist(); };
-  window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
-}
 function buildDiagnostics(items: readonly Diagnostic[]): HTMLElement { const box = document.createElement('div'); box.className = 'diagnostics'; const strong = document.createElement('strong'); strong.textContent = t(`Definition has ${items.length} issue${items.length === 1 ? '' : 's'}`, `定義に${items.length}件の問題があります`); const list = document.createElement('ul'); for (const item of items.slice(0, 20)) { const row = document.createElement('li'); row.textContent = diagnosticText(item.message, document.documentElement.lang); list.appendChild(row); } box.append(strong,list); return box; }
 function saveFrame(): void {
   saveTimer = undefined;
   if (!frame) return;
-  const validation = validateFrameDefinition(frame);
-  serverDiagnostics = validation.diagnostics;
-  if (!validation.valid) {
+  serverDiagnostics = signalDiagnostics(frame);
+  if (serverDiagnostics.some(item => item.severity === 'error')) {
     refreshValidation();
     return;
   }
+  if (independent) {
+    if (pendingRevision !== undefined || !independentDirty) return;
+    pendingRevision = editRevision;
+    discardIndependent.disabled = true;
+    vscode.postMessage({ type: 'saveIndependentList', before: baseline, values: structuredClone(frame.signals) });
+    return;
+  }
   const revision = editRevision;
-  vscode.postMessage({ type: 'save', revision, frame: structuredClone(frame) });
+  vscode.postMessage({ type: 'save', revision, identityRevision, frame: structuredClone(frame) });
 }
 
+function signalDiagnostics(value: ManualFrameDefinition): readonly Diagnostic[] {
+  if (!independent) return validateFrameDefinition(value).diagnostics;
+  const items: Diagnostic[] = [];
+  const names = new Set<string>();
+  for (const signal of value.signals) {
+    const add = (code: string, message: string) => items.push({ id: signal.id + code, source: 'definition', severity: 'error', code, message, details: { signalId: signal.id } });
+    if (!signal.name.trim() || names.has(signal.name)) add('SIGNAL_NAME', t('Enter a unique Signal name.', '重複しないシグナル名を入力してください。'));
+    names.add(signal.name);
+    validateSignalFields(signal, add);
+  }
+  return items;
+}
+
+const discardIndependent = button(t('Discard edits', '変更を破棄'), () => {
+  if (lastPage && pendingRevision === undefined) {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = undefined;
+    setIndependentDirty(false);
+    loadIndependent(lastPage);
+  }
+});
+function setIndependentDirty(value: boolean): void {
+  independentDirty = value;
+  independentShell?.lock(value);
+  const copy = propertiesBody.querySelector<HTMLButtonElement>('[data-copy-independent]');
+  if (copy) copy.disabled = value;
+  discardIndependent.hidden = !value;
+}
+function loadIndependent(page: LabelPage): void {
+  definitionVersion++;
+  baseline = page.independentSignals;
+  // The table owns its draft. Only its Signal array crosses the workspace save boundary.
+  frame = { id: 'independent', name: t('Independent Signals', '独立シグナル'), canId: 0, extended: false, frameLength: 0, signals: structuredClone(baseline) };
+  serverDiagnostics = []; renderedProperties = ''; resetHistory();
+  fitTextColumnsOnEntry(); render();
+}
 function validationDiagnostics(): readonly Diagnostic[] {
   if (!frame) return [];
-  return [...new Map([...validateFrameDefinition(frame).diagnostics, ...serverDiagnostics].map((item) => [`${item.code}:${item.details?.signalId ?? ''}:${item.message}`, item])).values()];
+  return [...new Map([...signalDiagnostics(frame), ...serverDiagnostics].map((item) => [`${item.code}:${item.details?.signalId ?? ''}:${item.message}`, item])).values()];
 }
 
 function refreshValidation(): void {
@@ -1056,25 +1358,93 @@ function sortSignalsForPageEntry(): void {
   render();
 }
 
-window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) => {
+window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | LabelPage | CommonSaveResult>) => {
   const message = event.data;
+  if (independent && (message.type === 'common' || message.type === 'commonSaved')) {
+    const page = message.type === 'common' ? message : message.page;
+    if (!independentShell) {
+      Object.assign(independentLocation, page.listState);
+      initialSignal = independentLocation.key ?? page.independentSignals[0]?.id;
+      independentShell = definitionShell(page, independentLocation, 'independent', (target, key) => {
+        if (independentDirty) return;
+        if (target === 'independent') {
+          if (key) content.querySelector<HTMLInputElement>(`.signal-row[data-signal-id="${CSS.escape(key)}"] input`)?.focus();
+          return;
+        }
+        vscode.postMessage({ type: 'openSection', section: 'list', listState: { ...independentLocation, section: target, key } });
+      }, () => vscode.postMessage({ type: 'openWorkspace' }));
+      const style = document.createElement('style'); style.textContent = COMMON_LAYOUT_STYLES; document.head.append(style);
+      app.replaceWith(independentShell.host); independentShell.main.append(definitionTableHeading('INDEPENDENT SIGNALS'), app);
+    } else independentShell.update(page);
+    lastPage = page; propertyCatalog = page; valueTables = page.tables;
+    if (message.type === 'commonSaved') {
+      const revision = pendingRevision;
+      pendingRevision = undefined; discardIndependent.disabled = false;
+      if (!message.ok) return;
+      baseline = page.independentSignals;
+      if (editRevision !== revision) { saveFrame(); return; }
+      setIndependentDirty(false);
+    } else if (!independentDirty) {
+      if (!frame || JSON.stringify(page.independentSignals) !== JSON.stringify(baseline)) loadIndependent(page);
+      else { renderedProperties = ''; inspectSignal(inspectedSignalId); }
+    }
+    return;
+  }
   if (message.type === 'init') {
+    identityRevision = message.identityRevision ?? 0;
+    activationPreviewText = '';
+    definitionVersion++;
     crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? '';
     expandedDependencyId = undefined;
-    valueLabelDrafts.clear(); expandedValueLabelsId = undefined;
+    inspectedSignalId = undefined; relationSelection.node = undefined; renderedProperties = ''; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? [];
     const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; resetHistory();
     widths = initialWidths(message.widths ?? saved.widths);
     fitTextColumnsOnEntry();
-    editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; render();
-  } else if (message.type === 'sortSignals') sortSignalsForPageEntry();
-  else if (message.type === 'saveResult') { if (message.revision < editRevision) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) { frame = structuredClone(message.frame); historyBase = frame; } refreshValidation(); }
+    editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; inspectSignal(undefined, true); render();
+  } else if (message.type === 'appendSignal' && frame) {
+    addedSignalId = message.signal.id;
+    updateFrame({ signals: [...frame.signals, message.signal] });
+    render();
+  } else if (message.type === 'focusSignal') {
+    focusSignalRow(message.id);
+  } else if (message.type === 'identityChanged' && frame) {
+    if (message.identityRevision <= identityRevision) return;
+    identityRevision = message.identityRevision;
+    const rewrite = (value: ManualFrameDefinition) => updateFrameIdentity(value, message.edit);
+    frame = rewrite(frame);
+    if (historyBase) historyBase = rewrite(historyBase);
+    for (const stack of [undoStack, redoStack]) stack.forEach((item, index) => { stack[index] = rewrite(item); });
+    if (message.edit.target.kind === 'node' && relationSelection.node === message.edit.target.name) relationSelection.node = message.edit.replacement;
+    renderedProperties = '';
+    inspectSignal(inspectedSignalId);
+  } else if (message.type === 'tableRenamed' && frame) {
+    const rename = (item: ManualFrameDefinition): ManualFrameDefinition => ({...item,signals:item.signals.map(signal => {
+      const next = renameSignalTable(signal,message.from,message.to);
+      return next !== signal && next.labelSource?.table === message.to
+        ? {...next,valueLabels:valueTables.find(table => table.name === message.to)?.values} : next;
+    })});
+    frame = rename(frame);
+    if (historyBase) historyBase = rename(historyBase);
+    for (const stack of [undoStack,redoStack]) stack.forEach((item,index) => {stack[index]=rename(item);});
+    renderedProperties = ''; inspectSignal(inspectedSignalId);
+  } else if (message.type === 'valueTables') {
+    propertyCatalog = message.catalog ?? {}; renderedProperties = ''; setValueTables(message.tables); inspectSignal(inspectedSignalId); render();
+  } else if (message.type === 'sortSignals') {
+    setValueTables(message.tables);
+    sortSignalsForPageEntry(); inspectSignal(inspectedSignalId);
+  }
+  else if (message.type === 'saveResult') { if (message.revision < editRevision ||
+    (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
+      frame = structuredClone(message.frame); historyBase = frame;
+      inspectSignal(inspectedSignalId);
+    } refreshValidation(); }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (saveTimer) { clearTimeout(saveTimer); saveFrame(); }
     return;
   }
-  sortSignalsForPageEntry();
+  if (!independent) sortSignalsForPageEntry();
 });
 window.addEventListener('beforeunload', () => { if (saveTimer) { clearTimeout(saveTimer); saveFrame(); } });
 vscode.postMessage({ type: 'ready' });

@@ -1,14 +1,24 @@
+import { t } from '../i18n';
 import * as vscode from 'vscode';
 import type { FrameDefinitionStub, PluginRegistrationStub } from '../../core/project/schema';
 import { formatCanId } from '../../core/frame/canId';
 
-export class FrameDefinitionsProvider implements vscode.TreeDataProvider<FrameDefinitionStub> {
+type FrameEntry = FrameDefinitionStub | { readonly commonDefinitions: true; readonly id?: undefined };
+const common: FrameEntry = { commonDefinitions: true };
+
+export class FrameDefinitionsProvider implements vscode.TreeDataProvider<FrameEntry> {
   private readonly changes = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.changes.event;
   private frames: readonly FrameDefinitionStub[] = [];
   setItems(frames: readonly FrameDefinitionStub[]): void { this.frames = frames; this.changes.fire(); }
-  getChildren(item?: FrameDefinitionStub): FrameDefinitionStub[] { return item ? [] : [...this.frames]; }
-  getTreeItem(frame: FrameDefinitionStub): vscode.TreeItem {
+  getChildren(item?: FrameEntry): FrameEntry[] { return item ? [] : [common, ...this.frames]; }
+  getTreeItem(frame: FrameEntry): vscode.TreeItem {
+    if ('commonDefinitions' in frame) {
+      const item = new vscode.TreeItem(t('Common Definitions', '共通定義'));
+      item.iconPath = new vscode.ThemeIcon('library');
+      item.command = { command: 'sigmixa.openCommonDefinitions', title: String(item.label) };
+      return item;
+    }
     const id = formatCanId(frame.canId, frame.extended);
     const item = new vscode.TreeItem(frame.name ? `${id}  ${frame.name}` : id);
     // Layers: definitions overlay level by level (common → groups). Orange, like the other kinds' colours.

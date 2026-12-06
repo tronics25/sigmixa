@@ -1,3 +1,5 @@
+import type { ManualLookupPoint } from './manualDefinition';
+
 /**
  * Cells copied in a spreadsheet arrive as text: rows on lines, cells separated by tabs. A cell holding a line break or a
  * tab is wrapped in double quotes, with a quote inside written twice.
@@ -21,6 +23,12 @@ export function parseCopiedCells(text: string): string[][] {
   return rows.map((cells) => cells.map((value) => value.trim()));
 }
 
+export function definitionPasteCells(text: string): string[][] | undefined {
+  if (text.length > 1_048_576) return undefined;
+  const cells = parseCopiedCells(text);
+  return cells.length <= 4096 ? cells : undefined;
+}
+
 /** True when the text is more than one cell, so it is spread over cells instead of typed into one. */
 export function isCellBlock(text: string): boolean { const rows = parseCopiedCells(text); return rows.length > 1 || (rows[0]?.length ?? 0) > 1; }
 
@@ -28,4 +36,23 @@ export function isCellBlock(text: string): boolean { const rows = parseCopiedCel
 export function matchChoice(text: string, choices: readonly { readonly value: string; readonly label: string }[]): string | undefined {
   const wanted = text.trim().toLowerCase(); if (!wanted) return undefined;
   return (choices.find((choice) => choice.value.toLowerCase() === wanted) ?? choices.find((choice) => choice.label.trim().toLowerCase() === wanted))?.value;
+}
+
+export function nextLookupPoint(previous?: ManualLookupPoint): ManualLookupPoint {
+  return { input: (previous?.input ?? 0) + 1, output: previous?.output ?? 0 };
+}
+
+/** A block is one edit. Reject the whole block if any destination cell would contain a non-number. */
+export function pasteLookupPoints(points: readonly ManualLookupPoint[], row: number, column: number, cells: readonly (readonly string[])[]): ManualLookupPoint[] | undefined {
+  const result = [...points];
+  for (const [index, values] of cells.entries()) {
+    const position = row + index;
+    const next = { ...(result[position] ?? nextLookupPoint(result[position - 1])) };
+    for (const [offset, value] of values.slice(0, 2 - column).entries()) {
+      if (!value.trim() || !Number.isFinite(Number(value))) return undefined;
+      next[column + offset === 0 ? 'input' : 'output'] = Number(value);
+    }
+    result[position] = next;
+  }
+  return result;
 }

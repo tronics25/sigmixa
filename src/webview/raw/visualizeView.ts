@@ -1,4 +1,5 @@
 import { TraceTableView } from './traceTable';
+import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindSidePanelResizer } from '../shared/sidePanelResizer';
 import type { ViewContextAction } from '../shared/viewContextAction';
 import { iconButton, labeledIconButton, viewActionGroup, type ViewCardState } from '../shared/iconButton';
@@ -58,7 +59,7 @@ export class VisualizeView {
   private readonly list: HTMLElement;
   private readonly options: HTMLElement;
   private selectedId?: string;
-  private optionsCollapsed = false;
+  private readonly settingsPanel: EditorSidePanel;
   private traceHeight: number;
   private readonly trace: HTMLElement;
   private traceCollapsed = false;
@@ -68,8 +69,7 @@ export class VisualizeView {
   constructor(private readonly host: HTMLElement, initial: LogViewState, private readonly post: (message: ToExtensionMessage) => void, private readonly save: (partial: Partial<LogViewState>) => void) {
     this.traceHeight = typeof initial.visualizeTraceHeight === 'number' && Number.isFinite(initial.visualizeTraceHeight) ? Math.max(0, initial.visualizeTraceHeight) : 220;
     this.selectedId = initial.visualizeSelectedViewId;
-    this.optionsCollapsed = initial.visualizeOptionsCollapsed ?? initial.visualizeOptionsPinned !== true;
-    host.innerHTML = `<div class="view-toolbar"><button class="add-view" type="button" aria-haspopup="menu" aria-expanded="false"><span class="codicon codicon-add" aria-hidden="true"></span> ${t('Add view', 'ビューを追加')}</button><span class="spacer"></span><span class="reference-time muted"></span><div class="range-controls visualize-range" role="group" aria-label="${t('Selected range', '選択範囲')}" hidden><span class="clip-range muted"></span><span class="range-edge"><span class="clip-edge-label">${t('Start', '開始')}</span><span class="segmented"><button class="vr-start-prev" type="button"></button><button class="vr-start-next" type="button"></button></span></span><span class="range-edge"><span class="clip-edge-label">${t('End', '終了')}</span><span class="segmented"><button class="vr-end-prev" type="button"></button><button class="vr-end-next" type="button"></button></span></span><span class="range-actions segmented"><button class="vr-zoom" type="button"></button><button class="vr-clip" type="button"></button></span><button class="vr-clear" type="button"></button></div><div class="view-action-group visualize-zoom-all" role="group" aria-label="${t('Zoom', 'ズーム')}" hidden><span class="segmented"><button class="zoom-all-in" type="button"></button><button class="zoom-all-out" type="button"></button><button class="zoom-all-reset" type="button"></button></span></div><button class="condition-search-toggle" type="button" aria-pressed="false" aria-controls="visualize-condition"></button><button class="save-sheet" type="button"></button></div><div class="visualize-workspace"><div class="visualize-content"><div class="visualize-list"></div><div class="trace-splitter" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="visualize-trace" aria-label="${t('Trace height', 'トレースの高さ')}"></div><section id="visualize-trace" class="last-values"><button class="trace-toggle" type="button" aria-controls="visualize-trace-data"><span class="codicon codicon-chevron-down" aria-hidden="true"></span>${t('Trace', 'トレース')}</button><div class="trace-playback"><div class="trace-playback-actions"><button class="trace-marker-toggle" type="button"></button><button class="trace-start"></button><button class="trace-play"></button><button class="trace-end"></button></div><output class="trace-time" aria-live="off">—</output><input class="trace-seek" type="range" min="0" max="1000000" step="1" value="0" aria-label="${t('Trace position', 'トレース位置')}"><span class="trace-range-end" aria-label="${t('End time', '終端時刻')}"></span><select class="trace-speed" aria-label="${t('Playback speed', '再生速度')}"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option></select><span class="trace-selection-status status selection-status" hidden></span></div><div id="visualize-trace-data" class="trace-data"><div class="last-value-table"></div></div></section></div><aside id="visualize-options" class="visualize-options" aria-label="${t('Graph settings', 'グラフ設定')}"><header><strong>${t('Graph settings', 'グラフ設定')}</strong><button class="close-view-options" type="button"></button></header><div class="options-view-name"></div><p class="options-empty muted">${t('Add a graph to configure it.', 'ビューを追加すると設定できます。')}</p><div class="view-options-panels"></div></aside><aside id="visualize-condition" class="visualize-condition" aria-label="${t('Condition search', '条件検索')}" hidden></aside></div>`;
+    host.innerHTML = `<div class="view-toolbar"><button class="add-view" type="button" aria-haspopup="menu" aria-expanded="false"><span class="codicon codicon-add" aria-hidden="true"></span> ${t('Add view', 'ビューを追加')}</button><span class="spacer"></span><span class="reference-time muted"></span><div class="range-controls visualize-range" role="group" aria-label="${t('Selected range', '選択範囲')}" hidden><span class="clip-range muted"></span><span class="range-edge"><span class="clip-edge-label">${t('Start', '開始')}</span><span class="segmented"><button class="vr-start-prev" type="button"></button><button class="vr-start-next" type="button"></button></span></span><span class="range-edge"><span class="clip-edge-label">${t('End', '終了')}</span><span class="segmented"><button class="vr-end-prev" type="button"></button><button class="vr-end-next" type="button"></button></span></span><span class="range-actions segmented"><button class="vr-zoom" type="button"></button><button class="vr-clip" type="button"></button></span><button class="vr-clear" type="button"></button></div><div class="view-action-group visualize-zoom-all" role="group" aria-label="${t('Zoom', 'ズーム')}" hidden><span class="segmented"><button class="zoom-all-in" type="button"></button><button class="zoom-all-out" type="button"></button><button class="zoom-all-reset" type="button"></button></span></div><button class="condition-search-toggle" type="button" aria-pressed="false" aria-controls="visualize-condition"></button><button class="save-sheet" type="button"></button></div><div class="visualize-workspace"><div class="visualize-content"><div class="visualize-list"></div><div class="trace-splitter" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="visualize-trace" aria-label="${t('Trace height', 'トレースの高さ')}"></div><section id="visualize-trace" class="last-values"><button class="trace-toggle" type="button" aria-controls="visualize-trace-data"><span class="codicon codicon-chevron-down" aria-hidden="true"></span>${t('Trace', 'トレース')}</button><div class="trace-playback"><div class="trace-playback-actions"><button class="trace-marker-toggle" type="button"></button><button class="trace-start"></button><button class="trace-play"></button><button class="trace-end"></button></div><output class="trace-time" aria-live="off">—</output><input class="trace-seek" type="range" min="0" max="1000000" step="1" value="0" aria-label="${t('Trace position', 'トレース位置')}"><span class="trace-range-end" aria-label="${t('End time', '終端時刻')}"></span><select class="trace-speed" aria-label="${t('Playback speed', '再生速度')}"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option></select><span class="trace-selection-status status selection-status" hidden></span></div><div id="visualize-trace-data" class="trace-data"><div class="last-value-table"></div></div></section></div><aside id="visualize-options" class="visualize-options" aria-label="${t('Graph settings', 'グラフ設定')}"><div class="options-view-name"></div><p class="options-empty muted">${t('Add a graph to configure it.', 'ビューを追加すると設定できます。')}</p><div class="view-options-panels"></div></aside><aside id="visualize-condition" class="visualize-condition" aria-label="${t('Condition search', '条件検索')}" hidden></aside></div>`;
     this.list = host.querySelector('.visualize-list')!;
     this.content = host.querySelector('.visualize-content')!;
     this.trace = host.querySelector('.last-values')!;
@@ -81,18 +81,23 @@ export class VisualizeView {
     this.traceTable = new TraceTableView(host.querySelector('.last-value-table')!, initial.traceSettings, (settings) => this.save({ traceSettings: settings }),
       // The Trace's menus close when the Trace's own data scrolls, as its heading menus do.
       (actions, label, x, y, returnFocus) => showActionMenu(actions, label, x, y, returnFocus, { scroller: host.querySelector<HTMLElement>('.trace-data') ?? this.list }), (message) => this.post(message));
-    bindSidePanelResizer(host.querySelector<HTMLElement>('.visualize-options')!);
+    this.settingsPanel = new EditorSidePanel(host.querySelector<HTMLElement>('.visualize-options')!, t('Graph settings', 'グラフ設定'),
+      t('Close graph settings', 'グラフ設定を閉じる'), t('Resize graph settings', 'グラフ設定の幅を変更'), () => {
+        this.updateOptionsVisibility(); this.persist();
+        this.entries.find(entry => entry.definition.id === this.selectedId)?.element.querySelector<HTMLElement>('.visualize-card-header')?.focus({ preventScroll: true });
+      });
+    this.settingsPanel.closeButton.classList.add('close-view-options');
+    if (initial.visualizeOptionsCollapsed ?? initial.visualizeOptionsPinned !== true) this.settingsPanel.close();
     // The condition search opens where the graph settings are; one of the two shows at a time.
     const conditionToggle = labeledIconButton(host.querySelector<HTMLButtonElement>('.condition-search-toggle')!, 'search', t('Condition search', '条件検索'));
     this.conditionSearch = new ConditionSearchPanel(host.querySelector<HTMLElement>('.visualize-condition')!, this.timeline, (message) => this.post(message), () => { conditionToggle.classList.remove('active'); conditionToggle.setAttribute('aria-pressed', 'false'); });
     bindSidePanelResizer(host.querySelector<HTMLElement>('.visualize-condition')!);
     conditionToggle.addEventListener('click', () => {
       if (this.conditionSearch.isOpen) { this.conditionSearch.close(); return; }
-      if (!this.optionsCollapsed) { this.optionsCollapsed = true; this.updateOptionsVisibility(); this.persist(); }
+      if (this.settingsPanel.isOpen) { this.settingsPanel.close(); this.updateOptionsVisibility(); this.persist(); }
       this.conditionSearch.open(); conditionToggle.classList.add('active'); conditionToggle.setAttribute('aria-pressed', 'true');
     });
-    const closeOptions = iconButton(host.querySelector<HTMLButtonElement>('.close-view-options')!, 'close', t('Close graph settings', 'グラフ設定を閉じる'));
-    closeOptions.addEventListener('click', () => { this.optionsCollapsed = true; this.updateOptionsVisibility(); this.persist(); this.entries.find((entry) => entry.definition.id === this.selectedId)?.element.querySelector<HTMLElement>('.visualize-card-header')?.focus({ preventScroll: true }); });
+
     this.updateOptionsVisibility();
     this.timeline.subscribe((timestamp) => { host.querySelector('.reference-time')!.textContent = timestamp === undefined ? '' : timeLabel(timestamp); });
     this.timeline.subscribePosition((timestamp) => {
@@ -237,7 +242,7 @@ export class VisualizeView {
     }
   }
   private renderLastValues(): void { this.traceTable.setValues(this.lastValues); }
-  private persist(): void { this.save({ traceSettings: this.traceTable.settings, visualizeViews: this.entries.map((entry) => entry.definition), visualizeSelectedViewId: this.selectedId, visualizeOptionsCollapsed: this.optionsCollapsed, visualizeOptionsPinned: undefined, visualizeTraceHeight: this.traceHeight, visualizeTraceCollapsed: this.traceCollapsed, visualizeTraceMarkerVisible: this.timeline.positionVisible }); }
+  private persist(): void { this.save({ traceSettings: this.traceTable.settings, visualizeViews: this.entries.map((entry) => entry.definition), visualizeSelectedViewId: this.selectedId, visualizeOptionsCollapsed: !this.settingsPanel.isOpen, visualizeOptionsPinned: undefined, visualizeTraceHeight: this.traceHeight, visualizeTraceCollapsed: this.traceCollapsed, visualizeTraceMarkerVisible: this.timeline.positionVisible }); }
   private traceHeightLimits(): { min: number; max: number } {
     const max = Math.max(0, this.content.clientHeight - this.traceSplitter.getBoundingClientRect().height);
     return { min: 0, max };
@@ -294,10 +299,9 @@ export class VisualizeView {
     this.applyTraceHeight();
   }
   private updateOptionsVisibility(): void {
-    if (!this.optionsCollapsed) this.conditionSearch?.close();
-    this.host.querySelector<HTMLElement>('.visualize-options')!.hidden = this.optionsCollapsed;
+    if (this.settingsPanel.isOpen) this.conditionSearch?.close();
     for (const entry of this.entries) {
-      entry.element.classList.toggle('options-editing', !this.optionsCollapsed && entry.definition.id === this.selectedId);
+      entry.element.classList.toggle('options-editing', this.settingsPanel.isOpen && entry.definition.id === this.selectedId);
       entry.element.classList.toggle('view-selected', entry.definition.id === this.selectedId);
       const header = entry.element.querySelector<HTMLElement>('.visualize-card-header')!;
       entry.element.classList.toggle('view-unconfigured', !entry.view.isConfigured);
@@ -332,7 +336,7 @@ export class VisualizeView {
       entry.options.hidden = !selected;
     }
     this.updateOptionsHeading();
-    if (reveal) this.optionsCollapsed = false;
+    if (reveal) this.settingsPanel.open();
     this.updateOptionsVisibility();
     if (persist && (changed || reveal)) this.persist();
   }
@@ -448,7 +452,7 @@ export class VisualizeView {
     this.fitTitle(entry.title);
   }
   private add(definition: VisualizeViewDefinition): Entry {
-    const element = document.createElement('section'); element.className = 'visualize-card'; element.dataset.kind = definition.kind;
+    const element = document.createElement('section'); element.className = 'visualize-card view-card'; element.dataset.kind = definition.kind;
     const header = document.createElement('header'); header.className = 'visualize-card-header'; header.tabIndex = 0;
     const title = document.createElement('input'); title.className = 'visualize-card-title'; title.value = definition.name;
     title.setAttribute('aria-label', t('Graph name', 'グラフ名')); header.appendChild(title);
@@ -524,7 +528,7 @@ export class VisualizeView {
       this.showViewMenu(entry, event.clientX || rect.left + 12, event.clientY || rect.bottom, event.clientX || event.clientY ? { clientX: event.clientX, clientY: event.clientY } : undefined);
     });
     header.addEventListener('keydown', (event) => {
-      if (event.target === header && (!entry.view.isConfigured || !this.optionsCollapsed) && (event.key === 'Enter' || event.key === ' ')) {
+      if (event.target === header && (!entry.view.isConfigured || this.settingsPanel.isOpen) && (event.key === 'Enter' || event.key === ' ')) {
         event.preventDefault(); this.select(entry.definition.id, !entry.view.isConfigured);
       }
       if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {

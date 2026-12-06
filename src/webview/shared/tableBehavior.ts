@@ -66,6 +66,31 @@ export function bindResizeKeyboard(handle: HTMLElement, options: ResizeHandleOpt
   handle.addEventListener('click', (event) => event.stopPropagation());
 }
 
+/** One set of heading gestures for editable definition grids and HTML tables. */
+export function bindDefinitionHeading(head: HTMLElement, scroller: HTMLElement, options: ResizeHandleOptions,
+  resize = true, commit?: () => void): void {
+  head.title = options.label;
+  head.tabIndex = -1;
+  bindHeadingMenu(head, options.label, () => [fitColumnAction(options.fit)], scroller);
+  if (!resize) return;
+  const handle = document.createElement('span');
+  handle.className = 'resize';
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const start = event.clientX, width = head.getBoundingClientRect().width;
+    handle.setPointerCapture(event.pointerId);
+    const move = (next: PointerEvent) => options.setWidth(width + next.clientX - start);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('lostpointercapture', () => {
+      handle.removeEventListener('pointermove', move); commit?.();
+    }, {once:true});
+  });
+  handle.addEventListener('dblclick', options.fit);
+  bindResizeKeyboard(handle, {...options, setWidth: width => { options.setWidth(width); commit?.(); }});
+  head.append(handle);
+}
+
 /**
  * No table cuts off its cells or headers. Given the rendered cells of one column (header included),
  * returns the width the column needs, or undefined when nothing overflows. Callers only ever widen,

@@ -5,10 +5,14 @@ import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { formatCanId, parseCanId } from '../../core/frame/canId';
-import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition } from '../../core/manual/manualDefinition';
+import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition, type ManualSignalDefinition } from '../../core/manual/manualDefinition';
+import { reconcileFrameTableReferences } from '../../core/dbc/valueTableReferences';
+import { validNodeAttributes } from '../../core/dbc/attributeEditing';
+import { updateFrameIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import type { ProjectStore } from '../storage/projectStore';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
 import type { FrameEditorToExtension, FrameEditorToWebview } from './frameDefinitionProtocol';
+
 
 export interface NewFramePrefill {
   readonly canId?: number;
@@ -19,8 +23,27 @@ export interface NewFramePrefill {
 
 export class FrameDefinitionEditor implements vscode.Disposable {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
+  private readonly identityChanges: DefinitionIdentityEdit[] = [];
+  private identityWrite = Promise.resolve();
 
-  constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore) {}
+  private readonly awaitingReady = new Map<vscode.WebviewPanel, ManualSignalDefinition[]>();
+
+  constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore) {
+    let signature = JSON.stringify(this.properties());
+    this.changes = store.onDidChange(() => {
+      const properties = this.properties();
+      const next = JSON.stringify(properties);
+      if (next === signature) return;
+      signature = next;
+      for (const panel of this.panels.values()) void this.send(panel, { type: 'valueTables', ...properties });
+    });
+  }
+  private readonly changes: vscode.Disposable;
+
+  private properties() {
+    const { valueTables, attributeDefinitions, nodes } = this.store.current.database ?? {};
+    return { tables: valueTables, catalog: { attributeDefinitions, nodes }, identityRevision: this.identityChanges.length };
+  }
 
   async create(prefill: NewFramePrefill = {}): Promise<void> {
     if (!this.store.requireWorkspace()) return;
@@ -50,47 +73,95 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     this.open(frame.id, undefined, prefill.groupId);
   }
 
+  private readonly pendingFocus = new WeakMap<vscode.WebviewPanel,string>();
+  tableRenamed(from: string, to: string): void {
+    for (const panel of this.panels.values()) void this.send(panel,{type:'tableRenamed',from,to});
+  }
+
+  changeIdentity(edit: DefinitionIdentityEdit, mutate: (project: SigMixaProject) => SigMixaProject): Promise<void> {
+    this.identityWrite = this.identityWrite.catch(() => undefined).then(async () => {
+      await this.store.update(mutate);
+      this.identityChanges.push(edit);
+      const identityRevision = this.identityChanges.length;
+      for (const panel of this.panels.values()) void this.send(panel, { type: 'identityChanged', edit, identityRevision });
+    });
+    return this.identityWrite;
+  }
+
   open(frameId: string, focusSignalId?: string, groupId?: string, preserveFocus = false): void {
     const frame = this.frames(groupId).find((item) => item.id === frameId);
     if (!frame) { void vscode.window.showErrorMessage(t('CAN frame definition was not found.', "フレーム定義が見つかりません。")); return; }
     const panelKey = `${groupId ?? 'common'}:${frameId}`;
     const existing = this.panels.get(panelKey);
-    if (existing) { existing.reveal(undefined, preserveFocus); return; }
+    if (existing) {
+      existing.reveal(undefined, preserveFocus);
+      if (focusSignalId) {
+        if (this.awaitingReady.has(existing)) this.pendingFocus.set(existing,focusSignalId);
+        else void this.send(existing,{type:'focusSignal',id:focusSignalId});
+      }
+      return;
+    }
     const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', frame.name, { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
-    panel.onDidDispose(() => this.panels.delete(panelKey));
+    this.awaitingReady.set(panel, []);
+    panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); });
     panel.onDidChangeViewState(({ webviewPanel }) => {
-      if (webviewPanel.active) void this.send(webviewPanel, { type: 'sortSignals' });
+      if (webviewPanel.active) void this.send(webviewPanel, { type: 'sortSignals', ...this.properties() });
     });
     panel.webview.onDidReceiveMessage((message: FrameEditorToExtension) => {
-      if (message.type === 'ready') void this.send(panel, { type: 'init', frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
-      else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.frame, groupId);
+      if (message.type === 'ready') {
+        void this.send(panel, { type: 'init', ...this.properties(), frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
+        for (const signal of this.awaitingReady.get(panel) ?? []) void this.send(panel, { type: 'appendSignal', signal });
+        this.awaitingReady.delete(panel);
+        const focus = this.pendingFocus.get(panel);
+        if (focus) { void this.send(panel,{type:'focusSignal',id:focus}); this.pendingFocus.delete(panel); }
+      }
+      else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);
     });
-    void focusSignalId;
+    if (focusSignalId) this.pendingFocus.set(panel,focusSignalId);
+  }
+
+  copySignal(frameId: string, groupId: string | undefined, source: ManualSignalDefinition): void {
+    const frame = this.frames(groupId).find(item => item.id === frameId);
+    if (!frame || frame.origin?.type === 'plugin') { void vscode.window.showErrorMessage(t('Select an editable Frame.', '編集できるフレームを選択してください。')); return; }
+    this.open(frameId, undefined, groupId);
+    const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`)!;
+    const signal = { ...structuredClone(source), id: randomUUID() };
+    const pending = this.awaitingReady.get(panel);
+    if (pending) pending.push(signal);
+    else void this.send(panel, { type: 'appendSignal', signal });
   }
 
   /** Shows a definition changed elsewhere (renamed in the sidebar) in its open page. */
   reload(frameId: string, groupId?: string): void {
     const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`); const frame = this.frames(groupId).find((item) => item.id === frameId); if (!panel || !frame) return;
-    panel.title = frame.name; void this.send(panel, { type: 'init', frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
+    panel.title = frame.name; void this.send(panel, { type: 'init', ...this.properties(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
   }
 
   close(frameId: string, groupId?: string): void { this.panels.get(`${groupId ?? 'common'}:${frameId}`)?.dispose(); }
 
   private frames(groupId?: string): readonly ManualFrameDefinition[] { return groupId ? this.store.current.analysisGroups?.find((group) => group.id === groupId)?.frames ?? [] : this.store.current.frames; }
 
-  dispose(): void { for (const panel of this.panels.values()) panel.dispose(); this.panels.clear(); }
+  dispose(): void { this.changes.dispose(); for (const panel of this.panels.values()) panel.dispose(); this.panels.clear(); }
 
-  private async save(panel: vscode.WebviewPanel, frameId: string, revision: number, candidate: ManualFrameDefinition, groupId?: string): Promise<void> {
+  private async save(panel: vscode.WebviewPanel, frameId: string, revision: number, identityRevision: number, candidate: ManualFrameDefinition, groupId?: string): Promise<void> {
+    await this.identityWrite.catch(() => undefined);
     const current = this.frames(groupId).find((frame) => frame.id === frameId);
     if (!current) return;
-    const frame = normalizeFrameDefinition({ ...candidate, id: frameId, origin: current.origin });
+    const currentIdentity = () => this.identityChanges.slice(identityRevision ?? 0).reduce(updateFrameIdentity, candidate);
+    let frame = normalizeFrameDefinition({ ...currentIdentity(), id: frameId, origin: current.origin });
     const validation = validateFrameDefinition(frame);
     const diagnostics: Diagnostic[] = [...validation.diagnostics];
-    const apply = (project: SigMixaProject): SigMixaProject => groupId ? updateGroup(project, groupId, (group) => ({ ...group, frames: group.frames.map((item) => item.id === frameId ? frame : item) })) : ({ ...project, frames: project.frames.map((item) => item.id === frameId ? frame : item) });
+    const apply = (project: SigMixaProject): SigMixaProject => {
+      const replace = (item: ManualFrameDefinition) => item.id === frameId
+        ? reconcileFrameTableReferences(frame, item, project.database?.valueTables ?? []) : item;
+      return groupId
+        ? updateGroup(project, groupId, group => ({ ...group, frames: group.frames.map(replace) }))
+        : { ...project, frames: project.frames.map(replace) };
+    };
     const duplicate = this.frames(groupId).find((item) => item.id !== frameId && item.canId === frame.canId && item.extended === frame.extended);
     if (duplicate) diagnostics.push({ id: `definition:FRAME_CAN_ID_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_CAN_ID_DUPLICATE', severity: 'error', message: `CAN ID is already registered as “${duplicate.name}”.` });
     const otherSignalIds = new Set(this.frames(groupId).filter((item) => item.id !== frameId).flatMap((item) => [...item.signals, ...(item.derivedSignals ?? [])].map((signal) => signal.id)));
@@ -109,9 +180,25 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     }
     if (diagnostics.length) { await this.send(panel, { type: 'saveResult', revision, saved: false, diagnostics }); return; }
     try {
-      await this.store.update(apply);
+      const nodesOf = (item: ManualFrameDefinition) => [item.transmitter, ...(item.extraTransmitters ?? []), ...item.signals.flatMap(signal => signal.receivers ?? [])];
+      await this.store.update(project => {
+        const latest = (groupId ? project.analysisGroups?.find(group => group.id === groupId)?.frames : project.frames)
+          ?.find(item => item.id === frameId);
+        frame = normalizeFrameDefinition({ ...currentIdentity(), id: frameId, origin: latest?.origin ?? current.origin });
+        const previous = new Set(nodesOf(latest ?? current));
+        const added = [...new Set(nodesOf(frame))].filter((name): name is string => !!name && !previous.has(name));
+        const oldSignals = new Map(latest?.signals.map(signal => [signal.id, signal]));
+        if (!validNodeAttributes(project.database, 'BU_BO_REL_', latest?.nodeAttributes, frame.nodeAttributes) ||
+          frame.signals.some(signal => !validNodeAttributes(project.database, 'BU_SG_REL_', oldSignals.get(signal.id)?.nodeAttributes, signal.nodeAttributes))) {
+          throw new Error(t('Check the node relation attribute type and range.', 'ノード関係属性の型と範囲を確認してください。'));
+        }
+        const next = apply(project);
+        const nodes = next.database?.nodes ?? [];
+        const missing = added.filter(name => !nodes.some(node => node.name === name));
+        return missing.length ? { ...next, database: { ...next.database, nodes: [...nodes, ...missing.map(name => ({ name }))] } } : next;
+      });
       panel.title = frame.name;
-      await this.send(panel, { type: 'saveResult', revision, saved: true, diagnostics: [], frame });
+      await this.send(panel, { type: 'saveResult', revision, identityRevision: this.identityChanges.length, saved: true, diagnostics: [], frame: this.frames(groupId).find(item => item.id === frameId) ?? frame });
     } catch (error) {
       await this.send(panel, { type: 'saveResult', revision, saved: false, diagnostics: [{ id: `storage:save:${frameId}`, source: 'storage', code: 'PROJECT_SAVE_FAILED', severity: 'error', message: (error as Error).message }] });
     }

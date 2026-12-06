@@ -34,21 +34,33 @@ export const EDITABLE_TABLE_STYLES = `${TABLE_BASE_STYLES}
 .signal-row:hover,.derived-row:hover,.signal-row.is-hovered,.derived-row.is-hovered{background:var(--table-hover)}
 .signal-row.is-selected,.derived-row.is-selected{background:var(--table-selected)}
 /* The row being edited is marked exactly like a selected RAW log row: the same wash and the same soft top/bottom edges, drawn above the cells. */
-.signal-row.is-editing::after,.derived-row.is-editing::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:var(--table-active-wash);box-shadow:inset 0 1px var(--table-active-edge),inset 0 -1px var(--table-active-edge)}
+.definition-subtable tbody>tr{position:relative}
+.definition-subtable tbody>tr[aria-selected=true]>td:first-child{box-shadow:inset 3px 0 var(--vscode-focusBorder)}
+.signal-row.is-editing::after,.derived-row.is-editing::after,.definition-subtable tbody>tr:focus-within::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:var(--table-active-wash);box-shadow:inset 0 1px var(--table-active-edge),inset 0 -1px var(--table-active-edge)}
 .table-wrap .cell,.data-table td{padding:var(--sm-space-xs) var(--sm-space-md)}
-.table-wrap .cell input,.table-wrap .cell select,.data-table td input:not([type=checkbox]),.data-table td select{height:26px;padding:var(--sm-space-xs) var(--sm-space-xs);font-size:var(--sm-font-small);line-height:18px;font-family:var(--vscode-editor-font-family)}
-.table-wrap .cell input,.table-wrap .cell select,.data-table td input:not([type=checkbox]),.data-table td select{background:transparent;border-color:transparent}
-.table-wrap .cell input:hover,.table-wrap .cell select:hover,.data-table td input:not([type=checkbox]):hover,.data-table td select:hover{background:var(--vscode-input-background);border-color:var(--vscode-panel-border)}
-.table-wrap .cell input:focus,.table-wrap .cell select:focus,.data-table td input:focus,.data-table td select:focus{background:var(--vscode-input-background);border-color:var(--vscode-focusBorder);outline:0}
+:is(.table-wrap .cell,.data-table td) :is(input:not([type=checkbox]),select,textarea){padding:0 var(--sm-space-xs);padding-inline-end:var(--table-control-end,var(--sm-space-xs));font:var(--sm-font-small)/18px var(--vscode-editor-font-family);background:transparent;border-color:transparent}
+:is(.table-wrap .cell,.data-table td) :is(input:not([type=checkbox]),select,textarea):hover{background:var(--vscode-input-background);border-color:var(--vscode-panel-border)}
+:is(.table-wrap .cell,.data-table td) :is(input,select,textarea):focus{background:var(--vscode-input-background);border-color:var(--vscode-focusBorder);outline:0}
 .table-wrap .lookup-table input.is-point-active{border-color:var(--vscode-focusBorder)}
 .table-wrap .definition-summary{min-height:26px;line-height:26px;font-size:var(--sm-font-small)}
 .signal-row>.cell:first-child input,.derived-row>.cell:first-child input{font-family:var(--vscode-font-family);font-weight:var(--sm-weight-medium)}
 .data-table td.actions{padding:0 var(--sm-space-xs)}
-.definition-subtable.data-table{display:table;table-layout:fixed;width:100%;max-width:none;border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-md);overflow:hidden}
+.definition-subtable.data-table{display:table;table-layout:fixed;width:100%;max-width:none;border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-md);overflow:clip}
+.definition-table-scroll{min-width:0;box-sizing:border-box}
+.definition-table-scroll>.definition-subtable{border:0;border-radius:0;overflow:visible}
+.definition-table-scroll>.definition-subtable>thead{position:sticky;top:0;z-index:1}
+.definition-subtable th{position:relative}
+.definition-subtable th>.resize{position:absolute;inset-block:0;right:0;cursor:col-resize}
+.definition-subtable.data-table td select{width:100%;min-width:0;--table-control-end:var(--sm-space-xs);text-overflow:ellipsis}
 .definition-subtable .actions{width:32px;text-align:center}
-.definition-subtable td input{width:100%;min-width:0}
+.definition-subtable td input:not([type=checkbox]){width:100%;min-width:0}
 .data-table td.table-number input,.table-wrap .cell input[type=number],.table-wrap .resolution input{text-align:right}
-.definition-subtable td.table-name input{font-family:var(--vscode-font-family)}
+.definition-subtable td.table-name :is(input,textarea){font-family:var(--vscode-font-family)}
+.definition-subtable tbody tr:focus-within{background:var(--table-selected)}
+.definition-subtable td textarea:not([hidden]){display:block;width:100%;min-width:0;box-sizing:border-box;height:var(--sm-control-height-compact);line-height:calc(var(--sm-control-height-compact) - 2px);resize:none;white-space:pre;overflow:auto;scrollbar-width:none}
+.definition-subtable td.table-name{white-space:pre-wrap;overflow-wrap:anywhere}
+.definition-subtable + [role=status]{margin:var(--sm-space-xs) 0;color:var(--vscode-errorForeground)}
+.definition-subtable + [role=status]:empty{display:none}
 /* Column titles are left-aligned in every table; only the cell values keep their own alignment. */
 .data-table th,.head,.signal-head{text-align:left}
 `;
@@ -96,9 +108,13 @@ export const DATA_TABLE_STYLES = `${TABLE_BASE_STYLES}
 .last-values th.table-number .trace-sort{justify-content:flex-start}
 `;
 let context: ChartContext | null | undefined;
-export function measureTableText(text: string): number {
+export function measureTableText(text: string, rendered?: CSSStyleDeclaration): number {
   context ??= document.createElement('canvas').getContext('2d');
   if (!context) return text.length * 7;
+  if (rendered) {
+    context.font = rendered.fontWeight + ' ' + rendered.fontSize + ' ' + rendered.fontFamily;
+    return context.measureText(text).width + (parseFloat(rendered.letterSpacing) || 0) * text.length;
+  }
   const style = getComputedStyle(document.body);
   context.font = `12px ${style.getPropertyValue('--vscode-editor-font-family') || 'monospace'}`;
   const body = context.measureText(text).width;

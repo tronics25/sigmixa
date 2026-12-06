@@ -1,6 +1,7 @@
 import type { CanFrame } from '../../core/frame/canFrame';
 import { createManualDecodeContext, decodeManualDerived, decodeManualFrame, decodeManualSignals, derivedBeforeFilter } from '../../core/manual/manualDecoder';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
+import { indexJ1939, j1939Pgn } from '../../core/frame/j1939';
 import { unpackFrame, type PackedFrames, type PackedSignals } from './packedFrames';
 
 /**
@@ -27,6 +28,7 @@ export function decodesAlone(definition: ManualFrameDefinition): boolean {
 
 export class ChunkDecoder {
   private readonly definitions = new Map<number, ManualFrameDefinition>();
+  private readonly pgns: ReturnType<typeof indexJ1939>;
   private readonly pluginKeys = new Set<number>();
   private readonly alone = new Map<ManualFrameDefinition, boolean>();
   private readonly signalNumbers = new Map<string, number>();
@@ -35,6 +37,7 @@ export class ChunkDecoder {
 
   constructor(spec: DecodeSpec) {
     for (const definition of spec.definitions) { this.definitions.set(key(definition.canId, definition.extended), definition); this.alone.set(definition, decodesAlone(definition)); }
+    this.pgns = indexJ1939(this.definitions.values());
     for (const text of spec.pluginKeys) this.pluginKeys.add(key(Number(text.slice(2)), text.startsWith('e')));
     spec.signalIds.forEach((id, index) => this.signalNumbers.set(id, index));
   }
@@ -52,8 +55,10 @@ export class ChunkDecoder {
     const labelTexts: string[] = []; const labelNumbers = new Map<string, number>();
     let used = 0;
     for (let index = 0; index < packed.count; index++) {
-      const frameKey = key(packed.canIds[index], (packed.flags[index] & 1) !== 0);
-      const plugin = this.pluginKeys.has(frameKey); const definition = this.definitions.get(frameKey);
+      const canId = packed.canIds[index], extended = (packed.flags[index] & 1) !== 0;
+      const frameKey = key(canId, extended);
+      const plugin = this.pluginKeys.has(frameKey);
+      const definition = this.definitions.get(frameKey) ?? (extended && this.pgns.size ? this.pgns.get(j1939Pgn(canId)) : undefined);
       if (!definition && !plugin) continue;
       const alone = !definition || this.alone.get(definition)!;
       const frame = unpackFrame(packed, index) as CanFrame;

@@ -1,0 +1,92 @@
+import { parseCopiedCells } from '../../core/manual/tablePaste';
+import { t } from '../shared/i18n';
+
+export const DEFINITION_NAME_MIN_WIDTH = 160;
+
+export function isTableComposition(event: Pick<KeyboardEvent, 'isComposing' | 'keyCode'>): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
+export function readDefinitionTablePaste(text: string): string[][] | undefined {
+  if (text.length > 1_048_576) return undefined;
+  const rows = parseCopiedCells(text);
+  return rows.length <= 4096 ? rows : undefined;
+}
+
+export function definitionPasteLimitMessage(): string {
+  return t('Paste up to 4096 rows and 1,048,576 characters at a time.', '一度に貼り付けできるのは4096行、1,048,576文字までです。');
+}
+
+interface TableNavigation {
+  rows(): readonly HTMLElement[];
+  controls(cell: HTMLElement): readonly HTMLElement[];
+  move(from: HTMLElement, to: HTMLElement): void;
+  append?(from: HTMLElement, column: number): void;
+}
+
+/** The table supplies its own row renderer and decides how an edit is committed before focus moves. */
+export function navigateDefinitionTable(event: KeyboardEvent, row: HTMLElement, table: TableNavigation): void {
+  if (event.defaultPrevented || isTableComposition(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+  const control = event.target;
+  if (!(control instanceof HTMLElement)) return;
+  const cells = Array.from(row.children) as HTMLElement[];
+  const column = cells.findIndex(cell => cell.contains(control));
+  if (column === -1 || !table.controls(cells[column]).includes(control)) return;
+  const rows = table.rows().filter(item => !item.hidden);
+  const index = rows.indexOf(row);
+  if (index < 0) return;
+  const backward = event.shiftKey || event.key === 'ArrowUp' || event.key === 'ArrowLeft';
+  const step = backward ? -1 : 1;
+
+  if (event.key === 'Tab') {
+    const fields = (item: HTMLElement) => Array.from(item.children).flatMap(cell => [...table.controls(cell as HTMLElement)]);
+    const current = fields(row);
+    let next: HTMLElement | undefined = current[current.indexOf(control) + step];
+    for (let other = index + step; !next && other >= 0 && other < rows.length; other += step) {
+      const adjacent = fields(rows[other]);
+      next = backward ? adjacent.at(-1) : adjacent[0];
+    }
+    if (next) { event.preventDefault(); table.move(control, next); }
+    return;
+  }
+
+  if (control instanceof HTMLSelectElement && !event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    let next = control.selectedIndex + step;
+    while (control.options[next]?.disabled) next += step;
+    event.preventDefault();
+    if (control.options[next]) {
+      control.selectedIndex = next;
+      control.dispatchEvent(new Event('input', { bubbles: true }));
+      control.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return;
+  }
+
+  const text = control instanceof HTMLTextAreaElement || (control instanceof HTMLInputElement && control.type !== 'checkbox');
+  const preview = control.matches('[data-cell-preview]');
+  const editable = text || control instanceof HTMLSelectElement || control.closest('.choice-group') !== null;
+  const enter = event.key === 'Enter';
+  if ((enter && editable) || ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey && (editable || preview))) {
+    event.preventDefault();
+    for (let next = index + step; next >= 0 && next < rows.length; next += step) {
+      const cell = rows[next].children[column] as HTMLElement | undefined;
+      const controls = cell ? table.controls(cell) : [];
+      const target = controls.find(item => item.getAttribute('aria-pressed') === 'true') ?? controls[0];
+      if (target) { table.move(control, target); return; }
+    }
+    if (enter && !backward && index === rows.length - 1) table.append?.(control, column);
+    return;
+  }
+
+  if (event.shiftKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') || (!text && !preview)) return;
+  if (text) {
+    // Numeric inputs have no text selection API. Leave their editing shortcuts to the browser.
+    const start = control.selectionStart, end = control.selectionEnd;
+    const edge = backward ? 0 : control.value.length;
+    if (start === null || end === null || ((start !== 0 || end !== control.value.length) && (start !== edge || end !== edge))) return;
+  }
+  for (let next = column + step; next >= 0 && next < cells.length; next += step) {
+    const target = table.controls(cells[next])[0];
+    if (target) { event.preventDefault(); table.move(control, target); return; }
+  }
+}

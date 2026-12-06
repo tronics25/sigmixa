@@ -2,11 +2,57 @@
 
 ## Unreleased
 
+- Align Common Definitions lists and selected details. Keep definition actions beside the selected name, size ENUM columns for the index and label, and place the value-table filter next to its table title.
+- Keep rename and delete visible when selecting non-ENUM attributes and show the selected scope beside the attribute name.
+
+- Keep keyboard focus when updating the frame bit preview and return it to the selected action when a definition rename or deletion is cancelled.
+
+- Rename nodes and DBC attribute definitions from Common Definitions and update their references across workspace and group definitions. Deleting a definition shows how many references or assignments will be cleared.
+
+- Signal tables and Common Definitions share keyboard navigation and spreadsheet limits. Confirming Japanese text does not move to another cell. Enter at the last matching value table adds a row even when later rows are hidden.
+
+- Assign, edit or clear node relation attributes in the properties of Frames, Signals, independent Signals and environment variables. Assignments are saved with workspace definitions and included in full DBC exports.
+
+- NAME columns in definition tables keep at least 160 pixels of editing space. Focusing VALUES keeps the column width stable. Navigate the inline editor with Enter, Tab and arrow keys, and copy complete cells or a Shift-click range for spreadsheets.
+
+- Frame and Common Definitions tables use the same title height and text alignment, including when the title contains a search field.
+
+- Definition tables share column-header menus, hover highlighting, and width controls. Click a row or focus its cell to select it. Add value tables at the bottom or paste table names and their value lists together.
+
+- Value tables fit NAME to the longest table name and give the remaining width to VALUES. Scrollbars have their own space beside the row actions.
+
+- Find value tables by name, RAW integer or label. Edit NAME and VALUES directly in one row per table. Typing a trailing comma inserts the next unused RAW integer and a colon. Paste two spreadsheet columns or open a referencing Signal from SIGNALS. Renaming a table updates its workspace references.
+- Add or delete named value tables with their RAW and LABEL rows in Common Definitions. A table in use shows which Signals reference it when deletion is requested. Attribute headings stay visible on scroll, and fitted dropdown columns include native arrow widths.
+- Definition tables keep text cells one row high and reserve space for dropdown arrows. Select an ENUM attribute to edit its indexed labels in the shared table.
+- Common Definitions automatically saves valid edits and spreadsheet pastes. The Network attribute table shows types, defaults and editable overrides, with an entry point for defining a network attribute.
+
+- Edit Common Definitions in their table cells, add definitions in the last row and paste multiple rows in one save. Definition tables share column fitting, keyboard navigation and compact uppercase column headers.
+
+- Common Definitions, the Frame list and the Frame editor share page title styling. Common Definitions keeps category navigation beside the editor and supports search across categories. Inspect Frame formats, the Frames each node sends and the Signals it receives, attribute scopes, RAW label translations, and initial values within their configured ranges.
+- Edit environment variables and independent Signals in Common Definitions, including labels and attributes. Independent Signals use the Frame editor’s Signal table, keyboard editing and properties pane. Copy a Signal into a Frame or include it in a full DBC export. Export counts include only actual CAN Frames.
+
+- Create and edit DBC attribute definitions and their defaults in Common Definitions. New definitions are available when assigning attributes to matching objects and are included in DBC exports.
+
+- Keep inherited J1939 Frame formats on DBC export and honor explicit Frame formats when the database default is CAN FD.
+
+- Edit the network version, protocol, comments, node definitions and their assigned attributes in Common Definitions. Import and export shared definitions even in a workspace without CAN Frames.
+- Linear interpolation points now share cell navigation, Enter-to-add and spreadsheet paste with value labels. Pasting into a lookup table updates its points in one edit.
+- Create, edit or delete DBC Signal groups in Frame properties. Membership follows Signal renames and deletions, and empty groups survive DBC export.
+- Clearing a Frame’s expected period or switching its send mode to automatic now survives DBC export when the imported database specifies a default.
+
+- Fixed blank extension views during development when a new webview bundle was added while the F5 build task was already running. The task now reloads changes to its bundle configuration.
+
+- Focusing a Signal cell opens its properties without moving keyboard focus. An icon marks Signals with value labels. Frame and Signal properties expose their comments, senders or receivers and DBC attributes. Edit Signal limits in the MIN and MAX table columns. Signal properties show the current multiplexing condition. Edit the condition in the ACTIVE WHEN column. Derived Signal units are edited in the UNIT column.
+- Workspace value tables, individual Signal labels and linear interpolation points share editable table headers, cells, row actions and inline validation feedback with the same control styles in the editor and its properties pane.
+- Edit individual Signal value labels in the Frame editor’s resizable settings pane. The Frame editor and Visualize use the same in-editor pane controls. The two-column grid supports keyboard navigation, adding a row with Enter and pasting a block from a spreadsheet.
+- Open **Common Definitions** from the Frame Definitions tree to edit named workspace value tables. Each Signal can refer to a shared table and keeps its previous individual labels when linked. DBC export writes the effective Signal labels as `VAL_`.
+
 - DBC import now keeps everything a DBC holds, and DBC export writes it back: the sending and receiving nodes of Frames and Signals, comments (`CM_`) of the network, nodes, Frames, Signals and environment variables, attributes of every kind with their definitions and defaults (`BA_DEF_`, `BA_DEF_DEF_`, `BA_`, and the node relation forms `BA_DEF_REL_` / `BA_REL_`), value tables (`VAL_TABLE_`), Signal groups (`SIG_GROUP_`), further senders (`BO_TX_BU_`), environment variables (`EV_`, `ENVVAR_DATA_`), Signals that no Frame sends (`VECTOR__INDEPENDENT_SIG_MSG`, which was reported as an invalid CAN ID before), the version, new symbols and bit timing. Statements SigMixa does not read, such as `SGTYPE_` or `CAT_DEF_`, are kept as written and exported again. Importing a DBC and exporting it gives a DBC with the same content.
 - Names that a DBC cannot hold, such as Japanese names, are exported as ASCII names (the characters a DBC identifier cannot hold are dropped; `Frame_<ID>`, `Signal_<n>`, `Node_<n>` or `EnvVar_<n>` when none are left), and the original name is kept in the attribute `SigMixaOriginalName`. Importing such a DBC gives the original names back. Before, these names were exported with `_` for every such character.
 - Long names written with `SystemSignalLongSymbol`, `SystemMessageLongSymbol`, `SystemNodeLongSymbol` or `SystemEnvVarLongSymbol` are imported in full. On export a name longer than 32 characters is shortened, with its full name in that attribute, as CANdb++ does.
 - `VFrameFormat` is read: a CAN FD Frame of 8 bytes or less is now known as CAN FD, and `ExtendedCAN` marks a Frame extended even without the extended-ID flag.
-- Signals of nested multiplexing are still not decoded, but their definitions are kept and written back on export.
+- Decode and edit nested multiplexing with each Signal's direct selector. Compound ACTIVE WHEN conditions use values from the same received frame and round-trip through SigMixa's DBC attribute.
+- Match J1939 Frames by PGN when no exact CAN ID definition applies. Raw Log, Trace and worker-thread decoding use the same rules.
 - When a Frame uses extended multiplexing, DBC export now writes `SG_MUL_VAL_` for each of its multiplexed Signals, so tools such as cantools find every Signal's multiplexer.
 - Anything in a DBC that cannot be attached to what it refers to (such as a comment for an unknown Frame) is kept and listed in the diagnostics instead of being skipped.
 - Importing a second DBC merges its nodes, attribute definitions, value tables and environment variables with those already imported, following the same **Replace** / **Skip duplicates** choice as for Frames.

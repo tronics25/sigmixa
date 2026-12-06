@@ -140,7 +140,12 @@ export function serializeProject(project: SigMixaProject): unknown {
 }
 
 function serializeFrame({ canId, extended, ...frame }: ManualFrameDefinition): unknown {
-  return { ...frame, canId: formatCanId(canId, extended) };
+  const signals = frame.signals.map((signal) => {
+    if (!signal.labelSource) return signal;
+    const { valueLabels: _resolved, ...stored } = signal;
+    return stored;
+  });
+  return { ...frame, signals, canId: formatCanId(canId, extended) };
 }
 
 /** Unregisters an External CSV source without touching its file or unrelated project definitions. */
@@ -179,7 +184,7 @@ export function migrateProject(value: unknown, issues?: string[]): SigMixaProjec
     throw new Error(`Unsupported project schema version: ${String(candidate.schemaVersion)}`);
   }
   const frames = Array.isArray(candidate.frames) ? candidate.frames.map(coerceFrame) : [];
-  return {
+  return resolveWorkspaceLabels({
     schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
     frames,
     analysisGroups: Array.isArray(candidate.analysisGroups) ? skipInvalid(candidate.analysisGroups, (value) => {
@@ -197,7 +202,22 @@ export function migrateProject(value: unknown, issues?: string[]): SigMixaProjec
     calculations: Array.isArray(candidate.calculations) ? candidate.calculations.map(coerceCalculation) : [],
     viewStates: candidate.viewStates && typeof candidate.viewStates === 'object' ? candidate.viewStates as Readonly<Record<string, unknown>> : {},
     ...databaseField(candidate.database),
+  });
+}
+
+/** Only an explicit selection links a Signal. Legacy valueTableName is an export hint. */
+export function resolveWorkspaceLabels(project: SigMixaProject): SigMixaProject {
+  const tables = new Map(project.database?.valueTables?.map((table) => [table.name, table.values]));
+  const resolveSignal = (signal: ManualSignalDefinition): ManualSignalDefinition => signal.labelSource
+    ? { ...signal, valueLabels: tables.get(signal.labelSource.table) } : signal;
+  const resolve = (frame: ManualFrameDefinition): ManualFrameDefinition => {
+    if (!frame.signals.some((signal) => signal.labelSource)) return frame;
+    return { ...frame, signals: frame.signals.map(resolveSignal) };
   };
+  const db = project.database;
+  const resolved = db?.independentSignals?.some(signal => signal.labelSource)
+    ? { database: { ...db, independentSignals: db.independentSignals.map(resolveSignal) } } : {};
+  return { ...project, ...resolved, frames: project.frames.map(resolve), analysisGroups: project.analysisGroups?.map((group) => ({ ...group, frames: group.frames.map(resolve) })) };
 }
 
 function skipInvalid<T>(values: readonly unknown[], coerce: (value: unknown) => T, issues?: string[]): T[] {
@@ -284,7 +304,10 @@ function coerceSignal(value: unknown): ManualSignalDefinition {
   const signal = record(value);
   const multiplexingValue = record(signal.multiplexing);
   const multiplexing: ManualSignalDefinition['multiplexing'] = multiplexingValue.type === 'multiplexer' ? { type: 'multiplexer' }
-    : multiplexingValue.type === 'conditional' ? { type: 'conditional', ranges: Array.isArray(multiplexingValue.ranges) ? multiplexingValue.ranges.map((item) => { const range = record(item); return { from: Number(range.from), to: Number(range.to) }; }) : [] }
+    : multiplexingValue.type === 'conditional' ? { type: 'conditional',
+      ranges: Array.isArray(multiplexingValue.ranges) ? multiplexingValue.ranges.map((item) => { const range = record(item); return { from: Number(range.from), to: Number(range.to) }; }) : [],
+      ...optional('selectorId', typeof multiplexingValue.selectorId === 'string' ? multiplexingValue.selectorId : undefined),
+      ...optional('isMultiplexer', multiplexingValue.isMultiplexer === true ? true : undefined) }
     : undefined;
   const conversionValue = record(signal.conversion);
   const isScaleOffset = conversionValue.type === 'scale-offset';
@@ -305,10 +328,12 @@ function coerceSignal(value: unknown): ManualSignalDefinition {
     minimum: signal.minimum === undefined ? undefined : Number(signal.minimum),
     maximum: signal.maximum === undefined ? undefined : Number(signal.maximum),
     multiplexing,
+    ...optional('activeWhen', typeof signal.activeWhen === 'string' && signal.activeWhen.trim() ? signal.activeWhen : undefined),
     ...optional('receivers', stringList(signal.receivers)),
     ...optional('comment', typeof signal.comment === 'string' ? signal.comment : undefined),
     ...optional('attributes', attributes(signal.attributes)),
     ...optional('nodeAttributes', nodeAttributes(signal.nodeAttributes)),
+    ...(typeof record(signal.labelSource).table === 'string' ? { labelSource: { table: String(record(signal.labelSource).table), individual: labels(record(signal.labelSource).individual) } } : {}),
     ...optional('valueTableName', typeof signal.valueTableName === 'string' ? signal.valueTableName : undefined),
   };
 }
@@ -356,6 +381,7 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
     ...optional('attributes', attributes(frame.attributes)),
     ...optional('nodeAttributes', nodeAttributes(frame.nodeAttributes)),
     ...optional('canFd', frame.canFd === true ? true : undefined),
+    ...optional('j1939', frame.j1939 === true ? true : undefined),
     ...optional('signalGroups', Array.isArray(frame.signalGroups) ? frame.signalGroups.flatMap((item): ManualSignalGroup[] => {
       const group = record(item); const signalIds = stringList(group.signalIds);
       return typeof group.name === 'string' && signalIds ? [{ name: group.name, repetitions: finite(group.repetitions) ?? 1, signalIds }] : [];

@@ -15,11 +15,12 @@ import { refuseTransfer, type TransferRefusal } from '../../core/project/logTran
 import { portableClipPath } from '../clips/clipPaths';
 import { FrameDefinitionsProvider, PluginsProvider } from '../sidebar/projectProviders';
 import { ProjectStore } from '../storage/projectStore';
+import { CommonDefinitionsEditor } from '../frame-editor/commonDefinitionsEditor';
 import { FrameDefinitionEditor, type NewFramePrefill } from '../frame-editor/frameDefinitionEditor';
 import { PluginManager } from '../plugins/pluginManager';
 import { PluginEditor } from '../plugin-editor/pluginEditor';
 import { decodeDbcText, exportDbc, importDbc } from '../../core/dbc/dbc';
-import { mergeDbcDatabase } from '../../core/dbc/database';
+import { hasCommonDbcDefinitions, mergeDbcDatabase } from '../../core/dbc/database';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { ClipDefinition } from '../../core/project/schema';
 import { resolveClipPath } from '../clips/clipPaths';
@@ -79,6 +80,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Logs moved or renamed in VS Code keep their Clips and view settings.
   const renames = vscode.workspace.onDidRenameFiles((event) => void projectStore.followRenames(event.files.map((file) => ({ from: file.oldUri.fsPath, to: file.newUri.fsPath }))));
   const frameEditor = new FrameDefinitionEditor(context.extensionUri, projectStore);
+  const commonDefinitions = new CommonDefinitionsEditor(context.extensionUri, projectStore, frameEditor);
   const groupDefinitions = new GroupDefinitionsEditor(projectStore, frameEditor);
   const pluginEditor = new PluginEditor(context.extensionUri, projectStore, pluginManager);
   const comparisonEditor = new ComparisonEditor(context.extensionUri, projectStore, pluginManager);
@@ -202,6 +204,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ...watchers,
     renames,
     { dispose: () => { if (reloadTimer) clearTimeout(reloadTimer); } },
+    commonDefinitions,
+    vscode.commands.registerCommand('sigmixa.openCommonDefinitions', () => commonDefinitions.open()),
     frameEditor,
     pluginManager,
     pluginEditor,
@@ -392,23 +396,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         const { text, encoding } = decodeDbcText(await vscode.workspace.fs.readFile(selected[0]));
         const result = importDbc(text, selected[0].fsPath, { encoding });
         writeDbcDiagnostics(dbcOutput, result.diagnostics);
-        if (!result.frames.length) { void vscode.window.showErrorMessage(t(`No valid CAN Frames were imported from ${selected[0].path.split('/').pop() ?? 'DBC'}. See “SigMixa DBC” output for details.`, `${selected[0].path.split('/').pop() ?? 'DBC'}から有効なフレームをインポートできませんでした。詳細は「SigMixa DBC」出力を確認してください。`)); return; }
+        if (!result.frames.length && (!hasCommonDbcDefinitions(result.database) || result.diagnostics.some(item => item.severity === 'error'))) { void vscode.window.showErrorMessage(t(`No valid CAN Frames were imported from ${selected[0].path.split('/').pop() ?? 'DBC'}. See “SigMixa DBC” output for details.`, `${selected[0].path.split('/').pop() ?? 'DBC'}から有効なフレームをインポートできませんでした。詳細は「SigMixa DBC」出力を確認してください。`)); return; }
         const existingByCan = new Map(projectStore.current.frames.map((frame) => [`${frame.extended ? 'e' : 's'}:${frame.canId}`, frame]));
         const conflicts = result.frames.filter((frame) => existingByCan.has(`${frame.extended ? 'e' : 's'}:${frame.canId}`));
+        const existingDatabase = projectStore.current.database;
+        const commonConflicts = mergeDbcDatabase(existingDatabase, result.database, 'skip').diagnostics.length;
         let replace = false;
-        if (conflicts.length) {
-          const answer = await vscode.window.showWarningMessage(t(`${conflicts.length} imported CAN Frame(s) already exist. Replace them?`, `${conflicts.length}件のフレームはすでにあります。置き換えますか？`), { modal: true }, t('Replace Manual', "手動定義を置換"), t('Skip Duplicates', "重複をスキップ"));
+        if (conflicts.length || commonConflicts) {
+          const prompt = t(`The import conflicts with ${conflicts.length} Frame(s) and ${commonConflicts} shared definition(s). Replace them?`,
+            `フレーム${conflicts.length}件、共通定義${commonConflicts}件が既存の定義と重複します。置き換えますか？`);
+          const answer = await vscode.window.showWarningMessage(prompt, { modal: true }, t('Replace Manual', "手動定義を置換"), t('Skip Duplicates', "重複をスキップ"));
           if (!answer) return;
           replace = answer === t('Replace Manual', "手動定義を置換");
         }
         const replacedIds = new Set<string>(); let added = 0; let replaced = 0; let skipped = 0; let mergeDiagnostics: readonly Diagnostic[] = [];
         await projectStore.update((project) => {
+          const changed = () => new Error(t('Definitions changed during import. Open the DBC again to review the conflicts.', 'インポート中に定義が変更されました。DBCを開き直して重複を確認してください。'));
+          if (replace && JSON.stringify(project.database) !== JSON.stringify(existingDatabase)) throw changed();
           const frames = [...project.frames];
           for (const imported of result.frames) {
             const index = frames.findIndex((frame) => frame.canId === imported.canId && frame.extended === imported.extended);
             if (index < 0) { frames.push(imported); added++; continue; }
             const existing = frames[index];
             if (!replace || existing.origin?.type === 'plugin') { skipped++; continue; }
+            const before = existingByCan.get(`${existing.extended ? 'e' : 's'}:${existing.canId}`);
+            if (JSON.stringify(existing) !== JSON.stringify(before)) throw changed();
             frames[index] = { ...imported, id: existing.id }; replacedIds.add(existing.id); replaced++;
           }
           // The rest of the DBC (nodes, attribute definitions, value tables …) joins the level's database, with the same choice for duplicates.
@@ -420,25 +432,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         if (mergeDiagnostics.length) writeDbcDiagnostics(dbcOutput, [...result.diagnostics, ...mergeDiagnostics]);
         replacedIds.forEach((id) => frameEditor.close(id));
         const warnings = result.diagnostics.filter((item) => item.severity !== 'info').length + mergeDiagnostics.length;
-        void vscode.window.showInformationMessage(t(`DBC import complete: ${added} added, ${replaced} replaced, ${skipped} skipped${warnings ? `, ${warnings} diagnostic(s)` : ''}.`, `DBCをインポートしました: 追加${added}件、置換${replaced}件、スキップ${skipped}件${warnings ? `、診断${warnings}件` : ''}。`));
+        if (!result.frames.length) void vscode.window.showInformationMessage(t('Imported DBC common definitions.', 'DBCの共通定義をインポートしました。'));
+        else void vscode.window.showInformationMessage(t(`DBC import complete: ${added} added, ${replaced} replaced, ${skipped} skipped${warnings ? `, ${warnings} diagnostic(s)` : ''}.`, `DBCをインポートしました: 追加${added}件、置換${replaced}件、スキップ${skipped}件${warnings ? `、診断${warnings}件` : ''}。`));
         if (warnings) dbcOutput.show(true);
       } catch (error) { void vscode.window.showErrorMessage(t(`DBC import failed: ${errorText(error)}`, `DBCをインポートできませんでした: ${errorText(error)}`)); }
     }),
     vscode.commands.registerCommand('sigmixa.exportDbc', async (selection?: { id?: string } | string) => {
       const selectedId = typeof selection === 'string' ? selection : selection?.id;
       const candidates = selectedId ? projectStore.current.frames.filter((frame) => frame.id === selectedId) : projectStore.current.frames;
-      if (!candidates.length) { void vscode.window.showInformationMessage(t('There are no CAN Frame definitions to export.', "エクスポートできるフレーム定義がありません。")); return; }
+      const commonOnly = !selectedId && !candidates.length && hasCommonDbcDefinitions(projectStore.current.database);
+      if (!candidates.length && !commonOnly) { void vscode.window.showInformationMessage(t('There are no CAN Frame definitions to export.', "エクスポートできるフレーム定義がありません。")); return; }
       const result = exportDbc(candidates, projectStore.current.database, { selection: Boolean(selectedId) });
       writeDbcDiagnostics(dbcOutput, result.diagnostics);
-      if (!/^BO_ /m.test(result.text)) { void vscode.window.showErrorMessage(t('No valid CAN Frame definitions could be exported. See “SigMixa DBC” output for details.', "有効なフレーム定義をエクスポートできませんでした。詳細は「SigMixa DBC」出力を確認してください。")); dbcOutput.show(true); return; }
+      if (!commonOnly && result.frameCount === 0) { void vscode.window.showErrorMessage(t('No valid CAN Frame definitions could be exported. See “SigMixa DBC” output for details.', "有効なフレーム定義をエクスポートできませんでした。詳細は「SigMixa DBC」出力を確認してください。")); dbcOutput.show(true); return; }
       const root = vscode.workspace.workspaceFolders?.[0]?.uri;
       const target = await vscode.window.showSaveDialog({ title: selectedId ? t('Export CAN Frame as DBC', "フレームをDBCとしてエクスポート") : t('Export CAN Frames as DBC', "フレームをDBCとしてエクスポート"), defaultUri: root ? vscode.Uri.joinPath(root, selectedId ? `${dbcFileName(candidates[0].name)}.dbc` : 'sigmixa-frames.dbc') : undefined, filters: { 'CAN database': ['dbc'] } });
       if (!target) return;
       try {
         await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(result.text));
         const warnings = result.diagnostics.filter((item) => item.severity !== 'info').length;
-        const exportedCount = result.text.match(/^BO_ /gm)?.length ?? 0;
-        void vscode.window.showInformationMessage(t(`Exported ${exportedCount} CAN Frame definition(s) to ${target.path.split('/').pop() ?? target.path}${warnings ? ` with ${warnings} diagnostic(s)` : ''}.`, `${target.path.split('/').pop() ?? target.path}にフレーム定義を${exportedCount}件エクスポートしました${warnings ? `（診断${warnings}件）` : ''}。`));
+        const exportedCount = result.frameCount;
+        if (commonOnly) void vscode.window.showInformationMessage(t(`Exported common definitions to ${target.path.split('/').pop()}.`, `${target.path.split('/').pop()}に共通定義を書き出しました。`));
+        else void vscode.window.showInformationMessage(t(`Exported ${exportedCount} CAN Frame definition(s) to ${target.path.split('/').pop() ?? target.path}${warnings ? ` with ${warnings} diagnostic(s)` : ''}.`, `${target.path.split('/').pop() ?? target.path}にフレーム定義を${exportedCount}件エクスポートしました${warnings ? `（診断${warnings}件）` : ''}。`));
         if (warnings) dbcOutput.show(true);
       } catch (error) { void vscode.window.showErrorMessage(t(`DBC export failed: ${errorText(error)}`, `DBCをエクスポートできませんでした: ${errorText(error)}`)); }
     }),

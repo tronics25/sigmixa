@@ -39,6 +39,8 @@ import { ROW_DONE, ROW_SIGNALS, type DecodeSpec } from '../../parsers/parallel/c
 import type { BusEventRowDto, RawRowDto } from './rawLogProtocol';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { createManualDecodeContext, decodeManualDerived, decodeManualFrame, derivedBeforeFilter, formatDecodedSignal, type ManualDecodedSignal } from '../../core/manual/manualDecoder';
+import { lookupFrameDefinition, usesJ1939 } from '../../core/frame/j1939';
+import { frameActivation } from '../../core/manual/frameActivation';
 import type { CanFrame } from '../../core/frame/canFrame';
 import { formatCanId } from '../../core/frame/canId';
 import { BUS_EVENT_LABELS, BusEventList, busEventDetail, busEventOf, type BusEvent } from '../../core/frame/busEvent';
@@ -484,7 +486,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    */
   busEventList(): { readonly rows: readonly BusEventRowDto[]; readonly total: number } {
     const all = this.busEvents.all(); const rows: BusEventRowDto[] = []; let total = 0;
-    const neighbour = (frame: CanFrame | undefined, time: number) => frame && { canId: formatCanId(frame.canId, frame.extended), deltaMs: (frame.timestamp - time) * 1000, name: this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`)?.name ?? '' };
+    const neighbour = (frame: CanFrame | undefined, time: number) => frame && { canId: formatCanId(frame.canId, frame.extended), deltaMs: (frame.timestamp - time) * 1000, name: lookupFrameDefinition(this.definitions, frame.canId, frame.extended)?.name ?? '' };
     for (let index = 0; index < all.length; index++) {
       const event = all[index];
       if (this.scope && (compareTimes(event.timestamp, this.scope.start, this.reference) < 0 || compareTimes(event.timestamp, this.scope.end, this.reference) > 0)) continue;
@@ -570,10 +572,12 @@ export class RawLogDocument implements vscode.CustomDocument {
     const catalog = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
     const toTraceRow = (item: TraceSnapshot): LastFrameDto => {
       const { canId, extended, channel, direction } = item.identity;
-      const definition = this.definitions.get(`${extended ? 'e' : 's'}:${canId}`);
+      const definition = lookupFrameDefinition(this.definitions, canId, extended);
       const row = item.frame ? this.toRow(item.frame) : this.unreceivedRow(canId, extended, channel, direction, definition);
       const selectorId = item.multiplexer ? definition?.signals.find((signal) => signal.multiplexing?.type === 'multiplexer')?.id : undefined;
-      const declared = [...(definition?.signals ?? []).filter((signal) => !item.multiplexer || (signal.id !== selectorId && isSignalActive(signal, item.multiplexer.value))),
+      const active = definition && item.frame ? frameActivation(definition, item.frame.data) : undefined;
+      const declared = [...(definition?.signals ?? []).filter((signal) => signal.id !== selectorId &&
+        (active ? active(signal) : !item.multiplexer || isSignalActive(signal, item.multiplexer.value))),
         ...(definition?.derivedSignals ?? []).filter((signal) => !item.multiplexer || item.signals.has(signal.id))];
       const ids = [...new Set([...declared.map((signal) => signal.id), ...item.signals.keys()])].filter((id) => id !== selectorId);
       const signals = ids.map((id) => { const metadata = catalog.get(id) ?? declared.find((signal) => signal.id === id); const sample = item.signals.get(id); return { id, name: metadata?.name ?? id, unit: metadata?.unit, value: sample?.value, valueLabel: sample?.valueLabel, timestamp: sample?.timestamp, ...(sample?.carried ? { carried: true } : {}) }; });
@@ -615,7 +619,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const frameGeneration = frames.generation; const signalGeneration = store.generation; const started = Date.now(); const epoch = this.traceEpoch;
     const snapshot: Iterable<CanFrame> = { *[Symbol.iterator]() { for (let ordinal = 0; ordinal < count; ordinal++) yield frames.frame(ordinal)!; } };
     const steps = TraceIndex.fromColumnSteps(snapshot, (_frame, ordinal) => store.samplesForFrame(ordinal), (frame) => {
-      const definition = this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`);
+      const definition = lookupFrameDefinition(this.definitions, frame.canId, frame.extended);
       const selector = definition?.multiplexing ? definition.signals.find((signal) => signal.multiplexing?.type === 'multiplexer') : undefined;
       if (!selector) return undefined;
       try { return { name: selector.name, value: Number(extractBits(frame.data, selector.byteOffset, selector.bitOffset, selector.lengthBits, selector.byteOrder, 'unsigned')) }; }
@@ -886,7 +890,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       const refs = [...this.store.canRefs()].sort((left, right) => Number(left.extended) - Number(right.extended) || left.canId - right.canId);
       const rows = refs.flatMap((ref): FrameTimingRowDto[] => {
         const times = this.store.canRefTimes(ref.canId, ref.extended); if (!times) return [];
-        const key = `${ref.extended ? 'e' : 's'}:${ref.canId}`; const definition = this.definitions.get(key);
+        const key = `${ref.extended ? 'e' : 's'}:${ref.canId}`; const definition = lookupFrameDefinition(this.definitions, ref.canId, ref.extended);
         const summary = this.timingSummary(key, times);
         if (!summary.count) return [];
         const slice = timingSlice(times, span, slices, most);
@@ -956,7 +960,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** How one CAN ID is sent over the log or Clip; read once and kept until frames are added. */
   private timingSummary(key: string, times: { readonly length: number; at(index: number): number }): FrameTimingSummary {
     if (this.timingGeneration !== this.store.generation) { this.timingSummaries.clear(); this.timingGeneration = this.store.generation; }
-    const definition = this.definitions.get(key); const expectedPeriodMs = definition?.expectedPeriodMs; const sendMode = definition?.sendMode;
+    const definition = lookupFrameDefinition(this.definitions, Number(key.slice(2)), key.startsWith('e:')); const expectedPeriodMs = definition?.expectedPeriodMs; const sendMode = definition?.sendMode;
     const cacheKey = `${key}:${expectedPeriodMs ?? ''}:${sendMode ?? ''}:${this.scope?.start ?? ''}:${this.scope?.end ?? ''}`;
     let summary = this.timingSummaries.get(cacheKey);
     if (!summary) { summary = summarizeTiming(times, expectedPeriodMs, this.scope, sendMode, sendMode && expectedPeriodMs ? undefined : this.sendEstimate(key, times)); this.timingSummaries.set(cacheKey, summary); }
@@ -982,7 +986,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    * period when defined, else the cached estimate. Cheap enough for every Trace update while the log is read.
    */
   private sendInfo(key: string, times: { readonly length: number; at(index: number): number }): { mode?: SendMode; periodMs?: number; estimated: boolean } {
-    const definition = this.definitions.get(key); const defined = definition?.expectedPeriodMs !== undefined && definition.expectedPeriodMs > 0 ? definition.expectedPeriodMs : undefined;
+    const definition = lookupFrameDefinition(this.definitions, Number(key.slice(2)), key.startsWith('e:')); const defined = definition?.expectedPeriodMs !== undefined && definition.expectedPeriodMs > 0 ? definition.expectedPeriodMs : undefined;
     const estimate = definition?.sendMode && defined !== undefined ? undefined : this.sendEstimate(key, times);
     const mode = definition?.sendMode ?? estimatedMode(estimate, defined !== undefined);
     const periodMs = mode === 'event' ? undefined : defined ?? (estimate?.cycle !== undefined ? estimate.cycle * 1000 : undefined);
@@ -1025,7 +1029,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       const span = range ? intersectRange(range, full) ?? full : full;
       const refs = [...this.store.canRefs()].sort((left, right) => Number(left.extended) - Number(right.extended) || left.canId - right.canId).flatMap((ref) => {
         const times = this.store.canRefTimes(ref.canId, ref.extended); if (!times) return [];
-        const refKey = `${ref.extended ? 'e' : 's'}:${ref.canId}`; const definition = this.definitions.get(refKey); const summary = this.timingSummary(refKey, times);
+        const refKey = `${ref.extended ? 'e' : 's'}:${ref.canId}`; const definition = lookupFrameDefinition(this.definitions, ref.canId, ref.extended); const summary = this.timingSummary(refKey, times);
         return summary.count ? [{ key: refKey, canId: formatCanId(ref.canId, ref.extended), name: definition?.name ?? '', times, summary }] : [];
       });
       const ids = refs.map(({ key: refKey, canId, name }) => ({ key: refKey, canId, name }));
@@ -1044,7 +1048,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const refs = [...this.store.canRefs()].sort((left, right) => Number(left.extended) - Number(right.extended) || left.canId - right.canId);
     const rows = refs.flatMap((ref) => {
       const times = this.store.canRefTimes(ref.canId, ref.extended); if (!times) return [];
-      const key = `${ref.extended ? 'e' : 's'}:${ref.canId}`; const definition = this.definitions.get(key); const summary = summarizeTiming(times, definition?.expectedPeriodMs, range, definition?.sendMode);
+      const key = `${ref.extended ? 'e' : 's'}:${ref.canId}`; const definition = lookupFrameDefinition(this.definitions, ref.canId, ref.extended); const summary = summarizeTiming(times, definition?.expectedPeriodMs, range, definition?.sendMode);
       return summary.count ? [{ key, ref, times, summary, name: definition?.name ?? '' }] : [];
     });
     let left = Math.max(0, budget); const whole = new Set<string>();
@@ -1063,7 +1067,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const sorted = [...this.store.canRefs()].sort((left, right) => Number(left.extended) - Number(right.extended) || left.canId - right.canId);
     const entry = (ref: { readonly canId: number; readonly extended: boolean }) => {
       const times = this.store.canRefTimes(ref.canId, ref.extended); if (!times) return undefined;
-      const refKey = `${ref.extended ? 'e' : 's'}:${ref.canId}`; const definition = this.definitions.get(refKey); const summary = summarizeTiming(times, definition?.expectedPeriodMs, range, definition?.sendMode);
+      const refKey = `${ref.extended ? 'e' : 's'}:${ref.canId}`; const definition = lookupFrameDefinition(this.definitions, ref.canId, ref.extended); const summary = summarizeTiming(times, definition?.expectedPeriodMs, range, definition?.sendMode);
       return summary.count ? { key: refKey, canId: formatCanId(ref.canId, ref.extended), name: definition?.name ?? '', times, summary } : undefined;
     };
     // The CAN ID asked for is read alone: a report asks once per chosen CAN ID, and reading every CAN ID each time
@@ -1268,8 +1272,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   ): void {
     for (let index = 0; index < frames.length; index++) {
       const frame = frames[index]; const ref = firstOrdinal === undefined ? this.frameRef(frame) : firstOrdinal + index;
-      const definition = definitions.get(canKey(frame.canId, frame.extended));
-      const manual = definition ? decodeManualFrame(frame, definition, contextFor(contexts, definition.id, frame)) : { decoded: [], diagnostics: [] };
+      const definition = lookupFrameDefinition(definitions, frame.canId, frame.extended);
+      const manual = definition ? decodeManualFrame(frame, definition, contextFor(contexts, definition, frame)) : { decoded: [], diagnostics: [] };
       if (manual.diagnostics.length) analysisDiagnostics.add(frame.timestamp, manual.diagnostics);
       const plugin = pluginHost.processFrame(frame);
       store.appendFrame(ref, frame.timestamp, plugin.decoded.length ? [...manual.decoded, ...plugin.decoded] : manual.decoded);
@@ -1331,10 +1335,10 @@ export class RawLogDocument implements vscode.CustomDocument {
       const frame = this.store.frame(at)!;
       let derived: readonly ManualDecodedSignal[] = [];
       if (kind === ROW_SIGNALS) {
-        const definition = target.definitions.get(canKey(frame.canId, frame.extended))!;
+        const definition = lookupFrameDefinition(target.definitions, frame.canId, frame.extended)!;
         const values: Record<string, number> = {};
         for (let item = from; item < to; item++) values[spec.names[signals.signals[item]]] = signals.values[item];
-        const result = decodeManualDerived(frame, definition, contextFor(target.contexts, definition.id, frame), values, derivedBeforeFilter(definition));
+        const result = decodeManualDerived(frame, definition, contextFor(target.contexts, definition, frame), values, derivedBeforeFilter(definition));
         if (result.diagnostics.length) target.diagnostics.add(frame.timestamp, result.diagnostics);
         derived = result.decoded;
       }
@@ -1380,9 +1384,9 @@ export class RawLogDocument implements vscode.CustomDocument {
     analysisDiagnostics: DiagnosticTally,
   ): void {
     for (const frame of frames) {
-      const definition = definitions.get(canKey(frame.canId, frame.extended));
+      const definition = lookupFrameDefinition(definitions, frame.canId, frame.extended);
       if (!definition || !eligibleFrameIds.has(definition.id)) continue;
-      const manual = decodeManualFrame(frame, definition, contextFor(contexts, definition.id, frame));
+      const manual = decodeManualFrame(frame, definition, contextFor(contexts, definition, frame));
       if (manual.diagnostics.length) analysisDiagnostics.add(frame.timestamp, manual.diagnostics);
       store.appendFrame(this.frameRef(frame), frame.timestamp, manual.decoded);
     }
@@ -1394,7 +1398,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       cacheKey: `project:${this.projectRevision}:display:${this.displayRevision}:e2e:${this.e2eEpoch}:${this.e2e.failureCount}${condition ? `:condition:${condition.key}` : ''}:time:${JSON.stringify(this.reference ?? null)}`,
       ...(condition?.matcher ? { condition: condition.matcher } : {}), timeReference: this.reference,
       additionalSearchText: (frame: CanFrame) => {
-        const definition = this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`);
+        const definition = lookupFrameDefinition(this.definitions, frame.canId, frame.extended);
         return `${definition?.name ?? ''} ${filter?.searchContent === 'raw' ? '' : this.searchTags(frame).join(' ')}`;
       },
       isDecoded: (frame: CanFrame) => this.searchTags(frame).length > 0,
@@ -1509,7 +1513,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     let tags: readonly string[];
     if (cached) tags = cached.tags;
     else {
-      const definition = this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`);
+      const definition = lookupFrameDefinition(this.definitions, frame.canId, frame.extended);
       const ref = this.frameRef(frame); const plugin = this.pluginDisplay.get(ref);
       const decoded = definition ? decodeManualFrame(frame, definition).decoded : [];
       if (!decoded.length) tags = plugin?.tags ?? [];
@@ -1523,7 +1527,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   private buildDisplay(frame: CanFrame) {
-    const definition = this.definitions.get(`${frame.extended ? 'e' : 's'}:${frame.canId}`);
+    const definition = lookupFrameDefinition(this.definitions, frame.canId, frame.extended);
     const result = definition ? decodeManualFrame(frame, definition) : { decoded: [], diagnostics: [] };
     const samples = new Map(this.signalStore.samplesForFrame(this.frameRef(frame)).map(item => [item.signalId, item.sample]));
     const plugin = this.pluginDisplay.get(this.frameRef(frame));
@@ -1659,14 +1663,18 @@ type DecodeContexts = Map<string, ReturnType<typeof createManualDecodeContext>>;
 // Whoever changes a contexts map other than through `contextFor` drops its shortcuts (`contextShortcuts.delete`).
 const contextShortcuts = new WeakMap<DecodeContexts, Map<string, Map<string, Map<number, ReturnType<typeof createManualDecodeContext>>>>>();
 /** The decode context of a definition on one source, channel and direction; found through nested maps, without building a key per frame. */
-function contextFor(contexts: DecodeContexts, definitionId: string, frame: CanFrame): ReturnType<typeof createManualDecodeContext> {
+function contextFor(contexts: DecodeContexts, definition: ManualFrameDefinition, frame: CanFrame): ReturnType<typeof createManualDecodeContext> {
+  const definitionId = definition.id;
   let byDefinition = contextShortcuts.get(contexts); if (!byDefinition) { byDefinition = new Map(); contextShortcuts.set(contexts, byDefinition); }
   let bySource = byDefinition.get(definitionId); if (!bySource) { bySource = new Map(); byDefinition.set(definitionId, bySource); }
   let byRoute = bySource.get(frame.sourceId); if (!byRoute) { byRoute = new Map(); bySource.set(frame.sourceId, byRoute); }
-  const route = frame.channel * 2 + (frame.direction === 'Tx' ? 1 : 0);
+  const channelDirection = frame.channel * 2 + (frame.direction === 'Tx' ? 1 : 0);
+  const address = usesJ1939(definition) ? frame.canId & 0xff : undefined;
+  const route = address === undefined ? channelDirection : channelDirection * 256 + address;
   let context = byRoute.get(route);
   if (!context) {
-    const key = JSON.stringify([definitionId, frame.sourceId, frame.channel, frame.direction]);
+    const key = JSON.stringify(address === undefined ? [definitionId, frame.sourceId, frame.channel, frame.direction]
+      : [definitionId, frame.sourceId, frame.channel, frame.direction, address]);
     context = contexts.get(key); if (!context) { context = createManualDecodeContext(); contexts.set(key, context); }
     byRoute.set(route, context);
   }

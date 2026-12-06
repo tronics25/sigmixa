@@ -8,6 +8,8 @@ import { isSignalActive, signalDefinitionFor, valueLabelFor } from './manualDefi
 import type { ManualDerivedSignalDefinition } from './manualDefinition';
 import { compileExpression, type CompiledExpression } from '../calculation/expression';
 import { convertScaleOffset } from './scaleOffset';
+import { j1939Pgn, usesJ1939 } from '../frame/j1939';
+import { frameActivation } from './frameActivation';
 
 const derivedExpressionCache = new WeakMap<ManualDerivedSignalDefinition, { readonly source: string; readonly compiled: CompiledExpression }>();
 
@@ -29,7 +31,8 @@ export interface ManualDecodeResult {
 }
 
 export function frameMatchesDefinition(frame: CanFrame, definition: ManualFrameDefinition): boolean {
-  return frame.canId === definition.canId && frame.extended === definition.extended;
+  return frame.extended === definition.extended && (frame.canId === definition.canId ||
+    (frame.extended && usesJ1939(definition) && j1939Pgn(frame.canId) === j1939Pgn(definition.canId)));
 }
 
 export function decodeManualFrame(frame: CanFrame, definition: ManualFrameDefinition, context: ManualDecodeContext = createManualDecodeContext()): ManualDecodeResult {
@@ -66,14 +69,15 @@ export function derivedBeforeFilter(definition: ManualFrameDefinition): number {
 }
 
 function decodeSignalsInto(frame: CanFrame, definition: ManualFrameDefinition, decoded: ManualDecodedSignal[], diagnostics: Diagnostic[], values: Record<string, number>): void {
-  const multiplexer = definition.multiplexing ? multiplexerOf(definition) : undefined;
+  const activation = frameActivation(definition, frame.data);
+  const multiplexer = !activation && definition.multiplexing ? multiplexerOf(definition) : undefined;
   let multiplexerValue: number | undefined;
   if (multiplexer) {
     try { multiplexerValue = Number(extractBits(frame.data, multiplexer.byteOffset, multiplexer.bitOffset, multiplexer.lengthBits, multiplexer.byteOrder, 'unsigned')); }
     catch { /* The normal Signal pass reports the short-frame diagnostic. */ }
   }
   for (const signal of definition.signals) {
-    if (!isSignalActive(signal, multiplexerValue)) continue;
+    if (activation ? !activation(signal) : !isSignalActive(signal, multiplexerValue)) continue;
     let raw: bigint | number;
     try {
       raw = extractRaw(frame.data, signal.byteOffset, signal.bitOffset, signal.lengthBits, signal.byteOrder, signal.signedness);

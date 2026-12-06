@@ -4,9 +4,9 @@ import { t } from './i18n';
  * A handle on the left edge of a side panel (the graph settings): dragging it changes the panel's width, the same in
  * Visualize and on the comparison screen. Like column widths, the width is not saved.
  */
-export function bindSidePanelResizer(panel: HTMLElement, minWidth = 240): void {
+export function bindSidePanelResizer(panel: HTMLElement, minWidth = 240, label = t('Resize graph settings', 'グラフ設定の幅を変更')): void {
   const handle = document.createElement('div'); handle.className = 'side-panel-resizer';
-  handle.setAttribute('role', 'separator'); handle.setAttribute('aria-orientation', 'vertical'); handle.setAttribute('aria-label', t('Resize graph settings', 'グラフ設定の幅を変更'));
+  handle.setAttribute('role', 'separator'); handle.setAttribute('aria-orientation', 'vertical'); handle.setAttribute('aria-label', label);
   panel.before(handle);
   handle.addEventListener('mousedown', (event) => {
     event.preventDefault();

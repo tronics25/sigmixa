@@ -1,5 +1,5 @@
 // Build script for the extension host bundle and the webview client bundles.
-// Run with `node esbuild.js` (one-shot) or `node esbuild.js --watch`.
+// During development Node watches this config and esbuild watches each bundle’s source files.
 const esbuild = require('esbuild');
 const fs = require('fs');
 const path = require('path');
@@ -37,6 +37,7 @@ const logWorkerConfig = { ...extensionConfig, entryPoints: [path.join(__dirname,
 // directly into its webview's <script> tag (IIFE, no module system needed).
 const webviewEntries = [
   { name: 'rawLog', source: 'webview/raw/rawLog' },
+  { name: 'valueLabels', source: 'webview/frame-editor/valueLabels' },
   { name: 'frameDefinition', source: 'webview/frame-editor/frameDefinition' },
   { name: 'pluginEditor', source: 'webview/plugin-editor/pluginEditor' },
   { name: 'comparison', source: 'webview/comparison/comparison' },
@@ -58,14 +59,13 @@ const webviewConfigs = webviewEntries.map(({ name, source }) => ({
 
 async function run() {
   // Remove stale bundles before creating a release package.
-  fs.rmSync(path.join(__dirname, 'out'), { recursive: true, force: true });
+  if (!watch) fs.rmSync(path.join(__dirname, 'out'), { recursive: true, force: true });
   copyCodicons();
   const configs = [extensionConfig, logWorkerConfig, ...webviewConfigs];
   if (watch) {
     console.log('[sigmixa-watch] starting');
     const contexts = await Promise.all(configs.map((c) => esbuild.context(c)));
-    // watch() returns before its first build is written, and out/ was just removed: build once first, so "ready"
-    // (which lets F5 start the Extension Development Host) never comes while out/ is empty or half written.
+    // F5 can start as soon as the task reports ready. Write every bundle before that, even on a fresh checkout.
     await Promise.all(contexts.map((ctx) => ctx.rebuild()));
     await Promise.all(contexts.map((ctx) => ctx.watch()));
     console.log('[sigmixa-watch] ready');

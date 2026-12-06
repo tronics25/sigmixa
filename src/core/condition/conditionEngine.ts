@@ -248,7 +248,7 @@ function bitAnd(a: number, b: number): number {
   return (Math.floor(a / split) & Math.floor(b / split)) * split + (((a % split) & (b % split)) >>> 0);
 }
 
-function compare(left: Value, operator: CompareOperator, right: Value): boolean {
+export function compare(left: Value, operator: CompareOperator, right: Value): boolean {
   if (!left || !right) return false;
   // A state name is compared as text (`[Gear] == "D"`); a value with no name never equals a name.
   if (left.text !== undefined && right.number === undefined || right.text !== undefined && left.number === undefined) {

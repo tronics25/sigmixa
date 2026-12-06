@@ -179,26 +179,29 @@ test('export marks CAN FD Frames with BusType and VFrameFormat', () => {
   assert.deepEqual(importDbc(exported).frames, importDbc(sample).frames);
 });
 
-test('nested multiplexing keeps the Frame and leaves out only second-level Signals', () => {
+test('nested multiplexing imports the inner selector and branches that share the same bits', () => {
   const source = `BO_ 100 Nested: 8 ECU\n SG_ Root M : 0|4@1+ (1,0) [0|15] "" ECU\n SG_ Inner m1M : 4|4@1+ (1,0) [0|15] "" ECU\n SG_ Leaf m2 : 8|8@1+ (1,0) [0|255] "" ECU\n SG_ Direct m3 : 8|8@1+ (1,0) [0|255] "" ECU\n SG_ Plain : 16|8@1+ (1,0) [0|255] "" ECU\nSG_MUL_VAL_ 100 Inner Root 1-1;\nSG_MUL_VAL_ 100 Leaf Inner 2-2;\nSG_MUL_VAL_ 100 Direct Root 3-3;\n`;
   const result = importDbc(source);
-  assert.deepEqual(result.diagnostics.map((item) => item.code), ['DBC_NESTED_MULTIPLEXING']);
+  assert.deepEqual(result.diagnostics.map((item) => item.code), []);
   assert.equal(result.frames.length, 1);
+  const [root, inner] = result.frames[0].signals;
   assert.deepEqual(result.frames[0].signals.map((signal) => [signal.name, signal.multiplexing]), [
-    ['Root', { type: 'multiplexer' }], ['Inner', { type: 'conditional', ranges: [{ from: 1, to: 1 }] }], ['Direct', { type: 'conditional', ranges: [{ from: 3, to: 3 }] }], ['Plain', undefined],
+    ['Root', { type: 'multiplexer' }],
+    ['Inner', { type: 'conditional', ranges: [{ from: 1, to: 1 }], selectorId: root.id, isMultiplexer: true }],
+    ['Leaf', { type: 'conditional', ranges: [{ from: 2, to: 2 }], selectorId: inner.id }],
+    ['Direct', { type: 'conditional', ranges: [{ from: 3, to: 3 }] }], ['Plain', undefined],
   ]);
 });
 
-test('three-level nested multiplexing leaves out every Signal below a nested Multiplexer, in any line order', () => {
-  // Leaf's selector Mid is itself left out, so Leaf must not fall back to Root.
+test('three-level nested multiplexing resolves every direct selector in any line order', () => {
   const head = `BO_ 100 Deep: 8 ECU\n SG_ Root M : 0|4@1+ (1,0) [0|15] "" ECU\n SG_ Inner m1M : 4|4@1+ (1,0) [0|15] "" ECU\n SG_ Mid m2M : 8|4@1+ (1,0) [0|15] "" ECU\n SG_ Leaf m3 : 16|8@1+ (1,0) [0|255] "" ECU\n`;
   const mux = ['SG_MUL_VAL_ 100 Inner Root 1-1;', 'SG_MUL_VAL_ 100 Mid Inner 2-2;', 'SG_MUL_VAL_ 100 Leaf Mid 3-3;'];
   for (const order of [mux, [...mux].reverse()]) {
     const result = importDbc(`${head}${order.join('\n')}\n`);
-    assert.deepEqual(result.diagnostics.map((item) => item.code), ['DBC_NESTED_MULTIPLEXING', 'DBC_NESTED_MULTIPLEXING']);
-    assert.deepEqual(result.frames[0].signals.map((signal) => [signal.name, signal.multiplexing]), [
-      ['Root', { type: 'multiplexer' }], ['Inner', { type: 'conditional', ranges: [{ from: 1, to: 1 }] }],
-    ]);
+    assert.deepEqual(result.diagnostics.map((item) => item.code), []);
+    const [root, inner, mid, leaf] = result.frames[0].signals;
+    assert.deepEqual([inner, mid, leaf].map(signal => signal.multiplexing?.type === 'conditional' && signal.multiplexing.selectorId),
+      [root.id, inner.id, mid.id]);
   }
 });
 

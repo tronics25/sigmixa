@@ -151,8 +151,8 @@ Open the [`sample`](sample) directory as a VS Code workspace. Start with `city-d
 
 ## Compatibility notes
 
-- DBC Signal value labels (`VAL_`) are imported and exported. Edit them from the value-label button beside a Signal name; labels match RAW integers before Scale/Offset. RAW Log, Table and chart markers show the label alongside the numeric value. CSV exports remain numeric.
-- DBC Frame/Signal definitions, standard/extended IDs, Intel/Motorola byte order, signedness, Scale/Offset, limits, units, Multiplexing, value labels, floating-point Signals, the expected period (`GenMsgCycleTime`) and CAN FD are supported. Comments, attributes other than `GenMsgCycleTime`, named value tables (`VAL_TABLE_`) and node names are not retained.
+- DBC Signal value labels (`VAL_`) are imported and exported. Focusing a Signal row opens its properties in the Frame editor. An icon beside its name indicates assigned value labels. Choose individual labels or a workspace value table from Common Definitions. Labels match RAW integers before Scale/Offset. RAW Log, Table and chart markers show the label alongside the numeric value. CSV exports remain numeric.
+- DBC Frame/Signal definitions, standard/extended IDs, Intel/Motorola byte order, signedness, Scale/Offset, limits, units, Multiplexing, value labels, floating-point Signals, the expected period (`GenMsgCycleTime`) and CAN FD are supported. SigMixa also retains DBC comments, attributes, named value tables (`VAL_TABLE_`) and nodes.
 - E2E settings are saved with SigMixa's Frame definitions; DBC import and export do not carry them.
 
 ## License

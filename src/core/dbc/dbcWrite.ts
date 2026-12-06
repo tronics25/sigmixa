@@ -1,11 +1,13 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
 import { parseValueLabelRaw, validateFrameDefinition, type DbcAttributes, type DbcAttributeValue, type ManualFrameDefinition, type ManualSignalDefinition } from '../manual/manualDefinition';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcDatabase } from './database';
+import { activationModel } from '../manual/frameActivation';
 import {
-  DBC_NAME_LIMIT, FRAME_FORMATS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
+  DBC_NAME_LIMIT, FRAME_FORMATS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
 } from './dbcText';
 
 export interface DbcExportResult {
+  readonly frameCount: number;
   readonly text: string;
   readonly diagnostics: readonly Diagnostic[];
 }
@@ -21,9 +23,10 @@ export interface DbcExportOptions {
 type Definition = { -readonly [K in keyof DbcAttributeDefinition]: DbcAttributeDefinition[K] } & { values?: string[] };
 const SOURCE = 'export.dbc';
 /** Attributes kept as Frame fields; written from those fields. */
-const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', ...Object.values(LONG_SYMBOL), ORIGINAL_NAME]);
-/** Name attributes, written from the names themselves. */
-const NAME_ATTRIBUTES = new Set([...Object.values(LONG_SYMBOL), ORIGINAL_NAME]);
+const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME]);
+const NODE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.node, ORIGINAL_NAME]);
+const SIGNAL_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.signal, ORIGINAL_NAME]);
+const VARIABLE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.environmentVariable, ORIGINAL_NAME]);
 
 /** Writes Frames, and what the level's database holds, as a DBC in the order Vector tools write. */
 export function exportDbc(frames: readonly ManualFrameDefinition[], database: DbcDatabase = {}, options: DbcExportOptions = {}): DbcExportResult {
@@ -108,7 +111,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
     valueLines.push(`BA_ "${name}" ${objectType ? `${objectType} ${target} ` : ''}${valueText(definition, value)};`);
   };
   const attributeLines = (objectType: DbcAttributeObjectType, target: string, attributes: DbcAttributes | undefined, skip?: ReadonlySet<string>) => {
-    for (const [name, value] of Object.entries(attributes ?? {})) if (!(skip ?? NAME_ATTRIBUTES).has(name)) attributeLine(objectType, target, name, value);
+    for (const [name, value] of Object.entries(attributes ?? {})) if (!skip?.has(name)) attributeLine(objectType, target, name, value);
   };
   const relationAttributeLines = (objectType: 'BU_SG_REL_' | 'BU_BO_REL_' | 'BU_EV_REL_', target: string, nodeAttributes: Readonly<Record<string, DbcAttributes>> | undefined) => {
     for (const [node, attributes] of Object.entries(nodeAttributes ?? {})) for (const [name, value] of Object.entries(attributes)) {
@@ -123,19 +126,27 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   const fd = exported.some(({ frame }) => isFd(frame));
   const periodic = exported.filter(({ frame }) => frame.expectedPeriodMs !== undefined);
   const sent = exported.filter(({ frame }) => frame.sendMode !== undefined || frame.attributes?.GenMsgSendType !== undefined);
-  const writeFormats = fd || exported.some(({ frame }) => frame.attributes?.VFrameFormat !== undefined) || (definitions.has('BO_ VFrameFormat') && exported.length > 0);
+  const writeFormats = fd || exported.some(({ frame }) => frame.j1939 || frame.attributes?.VFrameFormat !== undefined) || (definitions.has('BO_ VFrameFormat') && exported.length > 0);
   const storedBusType = database.attributes?.BusType;
   if (fd && storedBusType === undefined) definitionFor('', 'BusType', undefined, () => ({ name: 'BusType', objectType: '', valueType: 'STRING', default: 'CAN' }));
   if (writeFormats) definitionFor('BO_', 'VFrameFormat', undefined, () => ({ name: 'VFrameFormat', objectType: 'BO_', valueType: 'ENUM', values: [...FRAME_FORMATS], default: 'StandardCAN' }));
-  const cycleTime = periodic.length ? definitionFor('BO_', 'GenMsgCycleTime', undefined, () => ({ name: 'GenMsgCycleTime', objectType: 'BO_', valueType: 'INT', minimum: 0, maximum: 2147483647, default: 0 })) : undefined;
+  const cycleTime = periodic.length || (exported.length && Number(definitions.get('BO_ GenMsgCycleTime')?.default) > 0) ? definitionFor('BO_', 'GenMsgCycleTime', undefined, () => ({ name: 'GenMsgCycleTime', objectType: 'BO_', valueType: 'INT', minimum: 0, maximum: 2147483647, default: 0 })) : undefined;
   if (cycleTime && cycleTime.valueType === 'INT' && !periodic.every(({ frame }) => Number.isInteger(frame.expectedPeriodMs))) cycleTime.valueType = 'FLOAT';
-  const sendType = sent.length ? definitionFor('BO_', 'GenMsgSendType', undefined, () => ({ name: 'GenMsgSendType', objectType: 'BO_', valueType: 'ENUM', values: [...SEND_TYPES], default: 'NoMsgSendType' })) : undefined;
+  const defaultSendType = definitions.get('BO_ GenMsgSendType')?.default;
+  const sendType = sent.length || (exported.length && typeof defaultSendType === 'string' && sendModeOfDbc(defaultSendType)) ? definitionFor('BO_', 'GenMsgSendType', undefined, () => ({ name: 'GenMsgSendType', objectType: 'BO_', valueType: 'ENUM', values: [...SEND_TYPES], default: 'NoMsgSendType' })) : undefined;
 
   // Network
+  if (database.attributes?.ProtocolType !== undefined && typeof database.attributes.ProtocolType === 'string') {
+    definitionFor('', 'ProtocolType', undefined, () => ({ name: 'ProtocolType', objectType: '', valueType: 'STRING', default: '' }));
+  }
   if (full) attributeLines('', '', database.attributes);
-  else if (fd && storedBusType !== undefined) attributeLine('', '', 'BusType', storedBusType);
+  else {
+    if (fd && storedBusType !== undefined) attributeLine('', '', 'BusType', storedBusType);
+    if (database.attributes?.ProtocolType !== undefined) attributeLine('', '', 'ProtocolType', database.attributes.ProtocolType);
+    else if (definitions.has(' ProtocolType')) usedDefinitions.add(' ProtocolType');
+  }
   if (fd && storedBusType === undefined) attributeLine('', '', 'BusType', 'CAN FD');
-  for (const node of nodes) attributeLines('BU_', nodeName(node.name), node.attributes);
+  for (const node of nodes) attributeLines('BU_', nodeName(node.name), node.attributes, NODE_NAME_ATTRIBUTES);
   // Frames and their Signals
   const cycleDefault = cycleTime?.default === undefined ? 0 : Number(cycleTime.default);
   for (const { dbcId, frame, signalNames } of exported) {
@@ -148,16 +159,19 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
     if (sendType) {
       const name = sendTypeName(frame, sendType);
       if (name !== undefined) attributeLine('BO_', `${dbcId}`, 'GenMsgSendType', name);
-      else if (frame.sendMode !== undefined || frame.attributes?.GenMsgSendType !== undefined) warn('DBC_ATTRIBUTE_VALUE', `${frame.name}: its send mode could not be written as GenMsgSendType.`);
     }
-    if (writeFormats) {
-      const stored = frame.attributes?.VFrameFormat;
-      attributeLine('BO_', `${dbcId}`, 'VFrameFormat', stored ?? `${frame.extended ? 'Extended' : 'Standard'}CAN${isFd(frame) ? '_FD' : ''}`);
+    if (writeFormats) attributeLine('BO_', `${dbcId}`, 'VFrameFormat', dbcFrameFormat(frame));
+    for (const signal of frame.signals) {
+      const target = `${dbcId} ${signalNames.get(signal.id)}`;
+      attributeLines('SG_', target, signal.attributes, SIGNAL_NAME_ATTRIBUTES);
+      if (signal.activeWhen) attributeLine('SG_', target, SIGNAL_ACTIVE_WHEN, signal.activeWhen,
+        () => ({ name: SIGNAL_ACTIVE_WHEN, objectType: 'SG_', valueType: 'STRING', default: '' }));
     }
-    for (const signal of frame.signals) attributeLines('SG_', `${dbcId} ${signalNames.get(signal.id)}`, signal.attributes);
+    if (frame.signals.some(signal => signal.activeWhen))
+      warn('DBC_ACTIVE_WHEN_EXTENSION', `${frame.name}: compound ACTIVE WHEN conditions use the SigMixaActiveWhen attribute.`);
   }
-  for (const signal of independentSignals) attributeLines('SG_', `${INDEPENDENT_SIGNALS_ID} ${independentNames.get(signal.id)}`, signal.attributes);
-  for (const variable of variables) attributeLines('EV_', variableNames.get(variable.name)!, variable.attributes);
+  for (const signal of independentSignals) attributeLines('SG_', `${INDEPENDENT_SIGNALS_ID} ${independentNames.get(signal.id)}`, signal.attributes, SIGNAL_NAME_ATTRIBUTES);
+  for (const variable of variables) attributeLines('EV_', variableNames.get(variable.name)!, variable.attributes, VARIABLE_NAME_ATTRIBUTES);
   for (const long of longNames) attributeLine(long.objectType, long.target, long.attribute, long.name, () => ({ name: long.attribute, objectType: long.objectType, valueType: 'STRING', default: '' }));
   for (const { dbcId, frame, signalNames } of exported) {
     relationAttributeLines('BU_BO_REL_', `${dbcId}`, frame.nodeAttributes);
@@ -180,7 +194,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   const extra = (keyword: string) => { const lines = unsupported.get(keyword) ?? []; unsupported.delete(keyword); return lines; };
 
   const lines: string[] = [`VERSION ${quoteDbc(database.version ?? '')}`, '', 'NS_ :', ...(database.newSymbols ?? []).map((symbol) => `\t${symbol}`), '', `BS_:${database.bitTiming ? ` ${database.bitTiming}` : ''}`, '', `BU_: ${nodes.length ? nodes.map((node) => nodeName(node.name)).join(' ') : NO_NODE}`];
-  const tables = (database.valueTables ?? []).filter((table) => full || exported.some(({ frame }) => frame.signals.some((signal) => signal.valueTableName === table.name)));
+  const tables = (database.valueTables ?? []).filter((table) => full || exported.some(({ frame }) => frame.signals.some((signal) => (signal.labelSource?.table ?? signal.valueTableName) === table.name)));
   lines.push('');
   if (tables.length) lines.push(...tables.map((table) => `VAL_TABLE_ ${table.name} ${pairsText(table.values)} ;`), '');
   const valueTypeLines: string[] = []; const multiplexingLines: string[] = []; const valueLabelLines: string[] = [];
@@ -198,18 +212,20 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   const leftOutSignals = extra('SG_');
   for (const { dbcId, frame, name, signalNames } of exported) {
     lines.push(`BO_ ${dbcId} ${name}: ${frame.frameLength} ${frame.transmitter ? nodeName(frame.transmitter) : NO_NODE}`);
-    const selector = frame.signals.find((signal) => signal.multiplexing?.type === 'multiplexer');
+    const activation = activationModel(frame.signals);
     // A kept Signal that selects left-out Signals of nested multiplexing stays marked as a Multiplexer (m<n>M).
     const nestedSelectors = new Set((keptStatements.get(frame) ?? []).flatMap((statement) => { const match = /^\s*SG_MUL_VAL_\s+\S+\s+\S+\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(statement); return match ? [match[1]] : []; }));
     // Extended multiplexing (a range, or kept statements of nested multiplexing): readers then take every multiplexed
     // Signal's selector from SG_MUL_VAL_, so each one gets its own.
-    const extendedMultiplexing = nestedSelectors.size > 0 || frame.signals.some((signal) => signal.multiplexing?.type === 'conditional' && (signal.multiplexing.ranges.length !== 1 || signal.multiplexing.ranges[0].from !== signal.multiplexing.ranges[0].to));
+    const extendedMultiplexing = nestedSelectors.size > 0 || frame.signals.some((signal) => signal.multiplexing?.type === 'conditional' &&
+      (signal.multiplexing.selectorId || signal.multiplexing.isMultiplexer || signal.multiplexing.ranges.length !== 1 || signal.multiplexing.ranges[0].from !== signal.multiplexing.ranges[0].to));
     for (const signal of frame.signals) {
       const signalName = signalNames.get(signal.id)!;
-      const marker = signal.multiplexing?.type === 'multiplexer' ? ' M' : signal.multiplexing?.type === 'conditional' ? ` m${signal.multiplexing.ranges[0]?.from ?? 0}${nestedSelectors.has(signalName) ? 'M' : ''}` : '';
+      const marker = signal.multiplexing?.type === 'multiplexer' ? ' M' : signal.multiplexing?.type === 'conditional' ? ` m${signal.multiplexing.ranges[0]?.from ?? 0}${signal.multiplexing.isMultiplexer || nestedSelectors.has(signalName) ? 'M' : ''}` : '';
       lines.push(signalLine(signal, signalName, marker));
       signalExtras(dbcId, signal, signalName);
-      if (signal.multiplexing?.type === 'conditional' && selector && extendedMultiplexing) multiplexingLines.push(`SG_MUL_VAL_ ${dbcId} ${signalName} ${signalNames.get(selector.id)} ${signal.multiplexing.ranges.map((range) => `${range.from}-${range.to}`).join(', ')};`);
+      const selector = extendedMultiplexing ? activation.selector(signal) : undefined;
+      if (signal.multiplexing?.type === 'conditional' && selector) multiplexingLines.push(`SG_MUL_VAL_ ${dbcId} ${signalName} ${signalNames.get(selector.id)} ${signal.multiplexing.ranges.map((range) => `${range.from}-${range.to}`).join(', ')};`);
     }
     for (const statement of keptStatements.get(frame) ?? []) if (leftOutSignals.includes(statement)) lines.push(` ${statement.trim()}`);
     if (frame.derivedSignals?.length) warn('DBC_DERIVED_SIGNALS_SKIPPED', `${frame.name}: ${frame.derivedSignals.length} Derived Signal definition(s) were not exported because standard DBC SG_ entries cannot preserve their operations.`);
@@ -238,25 +254,28 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   // Definitions: all stored ones on a full export (their order and defaults kept), else those used; then the made-up ones.
   const written = [...[...definitions.entries()].filter(([key, definition]) => !madeUp.includes(definition) && (full || usedDefinitions.has(key))).map(([, definition]) => definition), ...madeUp];
   const isRelation = (definition: Definition) => definition.objectType.endsWith('_REL_');
+  const defaults = (relation: boolean) => {
+    const byName = new Map(written.filter(item => isRelation(item) === relation && item.default !== undefined).map(item => [item.name, item]));
+    const keyword = relation ? 'BA_DEF_DEF_REL_' : 'BA_DEF_DEF_';
+    return [...byName.values()].map(item => `${keyword}  "${item.name}" ${defaultText(item)};`);
+  };
   section([
     ...written.filter((definition) => !isRelation(definition)).map((definition) => `BA_DEF_ ${definition.objectType ? `${definition.objectType} ` : ''} "${definition.name}" ${definitionText(definition)};`),
     ...written.filter(isRelation).map((definition) => `BA_DEF_REL_ ${definition.objectType}  "${definition.name}" ${definitionText(definition)};`),
-    // BA_DEF_DEF_ names no object type: one default per attribute name.
-    ...[...new Map(written.filter((definition) => !isRelation(definition) && definition.default !== undefined).map((definition) => [definition.name, definition])).values()].map((definition) => `BA_DEF_DEF_  "${definition.name}" ${defaultText(definition)};`),
-    ...written.filter((definition) => isRelation(definition) && definition.default !== undefined).map((definition) => `BA_DEF_DEF_REL_ "${definition.name}" ${defaultText(definition)};`),
+    ...defaults(false), ...defaults(true),
     ...valueLines, ...extra('BA_'), ...relationLines, ...extra('BA_REL_'),
   ]);
   section([...valueLabelLines, ...variables.flatMap((variable) => Object.keys(variable.valueLabels ?? {}).length ? [`VAL_ ${variableNames.get(variable.name)} ${pairsText(variable.valueLabels!)};`] : []), ...extra('VAL_')]);
   section([...exported.flatMap(({ dbcId, frame, signalNames }) => (frame.signalGroups ?? []).flatMap((group) => {
     const names = group.signalIds.flatMap((id) => { const name = signalNames.get(id); if (!name) warn('DBC_SIGNAL_GROUP_REFERENCE', `${frame.name}: Signal group ${group.name} lists a Signal that no longer exists; it was left out.`); return name ? [name] : []; });
-    if (!names.length) { warn('DBC_SIGNAL_GROUP_REFERENCE', `${frame.name}: Signal group ${group.name} has no Signals and was not exported.`); return []; }
-    return [`SIG_GROUP_ ${dbcId} ${group.name} ${group.repetitions} : ${names.join(' ')};`];
+    if (group.signalIds.length && !names.length) { warn('DBC_SIGNAL_GROUP_REFERENCE', `${frame.name}: Signal group ${group.name} has no Signals and was not exported.`); return []; }
+    return [`SIG_GROUP_ ${dbcId} ${group.name} ${group.repetitions} :${names.map(name => ' ' + name).join('')};`];
   })), ...extra('SIG_GROUP_')]);
   // SIG_VALTYPE_ records follow the messages, as DBC writers place them.
   section([...valueTypeLines, ...extra('SIG_VALTYPE_')]);
   section([...multiplexingLines, ...extra('SG_MUL_VAL_')]);
   section([...[...unsupported.values()].flat(), ...(full ? database.unknownStatements ?? [] : [])]);
-  return { text: `${lines.join('\n').trimEnd()}\n`, diagnostics };
+  return { frameCount: exported.length, text: `${lines.join('\n').trimEnd()}\n`, diagnostics };
 }
 
 /** The GenMsgSendType value of a Frame: the name it was imported with while it still means the Frame's send mode, else a name of the ENUM that does. */
