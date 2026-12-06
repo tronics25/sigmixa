@@ -33,7 +33,7 @@ export interface SheetActions {
   changed(): void;
   onSelect(key: string): void;
   changeIdentity(message: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement): void;
-  /** Defines a new attribute for an object type, from the "Set attribute" list of a row's properties. */
+  /** Defines a new attribute for an object type, from "+ Add attribute" in a row's properties. */
   defineAttribute(objectType: 'BU_' | 'EV_', attribute: NewAttribute): void;
   openUse: OpenUse;
   /** The VALUE column of attribute definitions. */

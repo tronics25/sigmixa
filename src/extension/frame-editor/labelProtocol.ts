@@ -31,7 +31,7 @@ export type LabelPage = { readonly type: 'common'; readonly tableUses?: readonly
   readonly environmentVariables: readonly DbcEnvironmentVariable[]; readonly independentSignals: readonly ManualSignalDefinition[];
   readonly network: NetworkFields; readonly nodes: readonly DbcNode[]; readonly attributeDefinitions: readonly DbcAttributeDefinition[] };
 export type CommonSaveResult = { readonly type: 'commonSaved'; readonly name: string; readonly ok: boolean; readonly error?: string; readonly page: LabelPage };
-/** A new attribute defined from a "Set attribute" list, in the fields that opened there. */
+/** A new attribute defined from the row "+ Add attribute" opens. */
 export interface DefineAttributeRequest {
   readonly type: 'defineAttribute';
   readonly objectType: DbcAttributeObjectType;

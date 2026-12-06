@@ -75,7 +75,7 @@ function openSection(target: CommonSection, selection?: string): void {
   key = selection ?? remembered.get(target) ?? firstKey(target);
   render(sameCategory, selection !== undefined, selection === '');
 }
-/** Defines the attribute typed in a "Set attribute" list, then sets the value typed with it on that object. */
+/** Defines the attribute typed in the "+ Add attribute" row, then sets the value typed with it on that object. */
 function defineAttribute(objectType: DbcAttributeObjectType, attribute: NewAttribute): void {
   leave(() => {
     editor.disabled = true;

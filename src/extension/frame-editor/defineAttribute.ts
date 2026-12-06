@@ -4,7 +4,7 @@ import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import type { DefineAttributeRequest } from './labelProtocol';
 
-/** Defines the attribute typed in a "Set attribute" list. The caller then sets its value where it was typed. */
+/** Defines the attribute typed in the row "+ Add attribute" opens. The caller then sets its value where it was typed. */
 export async function defineAttribute(store: ProjectStore, request: DefineAttributeRequest): Promise<void> {
   const { name, objectType, valueType, values } = request;
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(t('Use letters, digits and _ (not starting with a digit).', '英数字と _ で入力してください（先頭は数字以外）。'));
