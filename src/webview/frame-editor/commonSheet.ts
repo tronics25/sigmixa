@@ -153,6 +153,8 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
   function append(index: number, key: string): Entry {
     function change(): void {
       entry.revision++; entry.dirty = true; pasted = false;
+      // Once a problem is shown, its marks follow the corrections.
+      if (entry.row.querySelector('[data-problem]')) entry.model.problem?.(true);
       if (!pasting) { refresh(entry); if (section === 'attributes') sheet.fitColumns(); changed(); }
     }
     const model = build(index,change);
@@ -255,7 +257,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
   sheet.onSelectionChanged(row => { if (row) select(rows[row.sectionRowIndex]); });
   if (initial) sheet.selectRow(initial.row);
   function valid(): boolean {
-    return rows.filter(entry => entry.dirty).every(entry => entry.model.valid?.() !== false &&
+    return rows.filter(entry => entry.dirty).every(entry => entry.model.valid?.() !== false && entry.model.problem?.(false) === undefined &&
       [entry.row,entry.detail].every(root => !root?.querySelector(':invalid')));
   }
   function prepare() {
@@ -274,12 +276,21 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
       if (active) onSelect(active.key);
     } };
   }
+  /** Marks every unsaved row that cannot be saved yet and returns the first reason. */
+  function problem(): string | undefined {
+    let first: string | undefined;
+    for (const entry of rows) if (entry.dirty) first ??= entry.model.problem?.(true);
+    return first;
+  }
   function editingNewKey(): boolean {
+    // A row still being typed in is saved once it is complete, or reported when it is left incomplete.
+    const focused = document.activeElement;
+    if (active?.dirty && focused && (active.row.contains(focused) || active.detail?.contains(focused)) && active.model.problem?.(false) !== undefined) return true;
     if (!active?.dirty || active.key || pasted || section === 'environment') return false;
     const cell = document.activeElement?.closest('td');
     return cell?.parentElement === active.row && (cell.cellIndex === 0 || (section === 'attributes' && cell.cellIndex === 1));
   }
-  return { records, valid, prepare, editingNewKey, addRow: () => add(0), focusSelected() {
+  return { records, valid, problem, prepare, editingNewKey, addRow: () => add(0), focusSelected() {
     if (active) focusTableInput(cellInput(active.row,0)!);
   }, selectedKey() {
     if (!active) return '';

@@ -1,4 +1,4 @@
-import { applyAttributeDefinition, sameDefault } from '../../core/dbc/attributeDefinitionEdit';
+import { applyAttributeDefinition, DEFINITION_PROBLEM_TEXT, sameDefault } from '../../core/dbc/attributeDefinitionEdit';
 import type { DbcAttributeDefinition } from '../../core/dbc/database';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
@@ -17,8 +17,8 @@ export async function defineAttribute(store: ProjectStore, request: DefineAttrib
     const result = applyAttributeDefinition(database, [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)],
       { type: 'saveDefinition', create: true, before, value: shared === undefined ? value : { ...value, default: shared } });
     if ('error' in result) {
+      if (result.error === 'definition' && 'problem' in result) { const [en, ja] = DEFINITION_PROBLEM_TEXT[result.problem]; throw new Error(t(en, ja)); }
       throw new Error(result.error === 'conflict' ? t('This attribute is already defined.', 'この属性はすでに定義されています。')
-        : result.error === 'definition' && valueType === 'ENUM' && !values?.length ? t('Enter at least one choice.', '選択肢を1つ以上入力してください。')
         : t(`“${name}” is defined elsewhere with a default that does not fit ${valueType}.`, `「${name}」は別の対象で定義済みで、その既定値が ${valueType} に合いません。`));
     }
     return { ...project, database: result.database };

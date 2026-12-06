@@ -20,15 +20,41 @@ function accepts(definition: DbcAttributeDefinition, value: DbcAttributeValue): 
   return 'value' in parsed && parsed.value === value;
 }
 
-function validDefinition(definition: DbcAttributeDefinition): boolean {
+/** Why a definition cannot be saved, so the editor can point at the cell to correct. */
+export type DefinitionProblem = 'name' | 'nameCharacters' | 'type' | 'choices' | 'range' | 'minimum' | 'maximum' | 'number' | 'order' | 'integer' | 'default';
+/** The message for each problem, in English and Japanese, for both the extension and the webview. */
+export const DEFINITION_PROBLEM_TEXT: Readonly<Record<DefinitionProblem, readonly [string, string]>> = {
+  name: ['Enter a name.', '名前を入力してください。'],
+  nameCharacters: ['A name cannot contain ", \\ or line breaks.', '名前に " や \\ や改行は使えません。'],
+  type: ['Choose a scope and type.', '対象と型を選んでください。'],
+  choices: ['Enter the choices.', '選択肢を入力してください。'],
+  range: ['This type has no MIN and MAX.', 'この型には MIN・MAX を指定できません。'],
+  minimum: ['Enter MIN as well.', 'MIN も入力してください。'],
+  maximum: ['Enter MAX as well.', 'MAX も入力してください。'],
+  number: ['Enter a finite number.', '有限の数値を入力してください。'],
+  order: ['MIN is greater than MAX.', 'MIN が MAX より大きいです。'],
+  integer: ['Enter whole numbers for an INT or HEX range.', 'INT・HEX の範囲は整数で入力してください。'],
+  default: ['The default does not fit the type or range.', '既定値が型または範囲に合いません。'],
+};
+export function definitionProblem(definition: DbcAttributeDefinition): DefinitionProblem | undefined {
   const { name, objectType, valueType, minimum, maximum, values } = definition;
-  if (!name.trim() || /["\r\n\\]/.test(name) || !DBC_ATTRIBUTE_OBJECT_TYPES.includes(objectType) || !DBC_ATTRIBUTE_VALUE_TYPES.includes(valueType)) return false;
-  if (definition.default !== undefined && !accepts(definition, definition.default)) return false;
-  if (valueType === 'ENUM') return !!values?.length && values.every(value => typeof value === 'string') && minimum === undefined && maximum === undefined;
-  if (values !== undefined) return false;
-  if (minimum === undefined && maximum === undefined) return true;
-  if (valueType === 'STRING' || minimum === undefined || maximum === undefined || !Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum > maximum) return false;
-  return valueType === 'FLOAT' || (Number.isSafeInteger(minimum) && Number.isSafeInteger(maximum));
+  if (!name.trim()) return 'name';
+  if (/["\r\n\\]/.test(name)) return 'nameCharacters';
+  if (!DBC_ATTRIBUTE_OBJECT_TYPES.includes(objectType) || !DBC_ATTRIBUTE_VALUE_TYPES.includes(valueType)) return 'type';
+  if (valueType === 'ENUM') {
+    if (!values?.length || !values.every(value => typeof value === 'string')) return 'choices';
+    if (minimum !== undefined || maximum !== undefined) return 'range';
+  } else if (values !== undefined) return 'type';
+  else if (minimum !== undefined || maximum !== undefined) {
+    if (valueType === 'STRING') return 'range';
+    if (minimum === undefined) return 'minimum';
+    if (maximum === undefined) return 'maximum';
+    if (!Number.isFinite(minimum) || !Number.isFinite(maximum)) return 'number';
+    if (minimum > maximum) return 'order';
+    if (valueType !== 'FLOAT' && !(Number.isSafeInteger(minimum) && Number.isSafeInteger(maximum))) return 'integer';
+  }
+  if (definition.default !== undefined && !accepts(definition, definition.default)) return 'default';
+  return undefined;
 }
 
 function* assignedAttributes(database: DbcDatabase, frames: readonly ManualFrameDefinition[], type: DbcAttributeDefinition['objectType']): Generator<DbcAttributes | undefined> {
@@ -56,9 +82,10 @@ function* assignedAttributes(database: DbcDatabase, frames: readonly ManualFrame
 }
 
 export function applyAttributeDefinition(database: DbcDatabase, frames: readonly ManualFrameDefinition[], edit: AttributeDefinitionEdit):
-  { database: DbcDatabase } | { error: 'conflict' | 'definition' | 'assigned' | 'default' } {
+  { database: DbcDatabase } | { error: 'conflict' | 'assigned' | 'default' } | { error: 'definition'; problem: DefinitionProblem } {
   const { value } = edit;
-  if (!validDefinition(value)) return { error: 'definition' };
+  const problem = definitionProblem(value);
+  if (problem) return { error: 'definition', problem };
   const definitions = database.attributeDefinitions ?? [];
   const family = definitions.filter(item => sameDefault(item, value));
   const current = family.find(item => item.objectType === value.objectType);

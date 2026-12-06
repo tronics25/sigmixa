@@ -118,6 +118,7 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .network-identity textarea{resize:vertical}
 .network-overview label{margin:0 0 var(--sm-space-sm)}
 .common-records td .attribute-value{white-space:nowrap}
+.common-records td:has([data-problem]){background:var(--vscode-inputValidation-errorBackground,rgba(229,20,0,.1));box-shadow:inset 0 0 0 1px var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground,#e51400))}
 .common-records td .attribute-value :is(input,select){min-width:8em}
 .common-main>#app{flex:1;min-height:0;overflow:clip}
 .common-main #content{padding:0;min-height:0;overflow:auto}

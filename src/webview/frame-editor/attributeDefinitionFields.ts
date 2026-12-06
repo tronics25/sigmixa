@@ -1,4 +1,4 @@
-import { sameDefault, type AttributeDefinitionEdit } from '../../core/dbc/attributeDefinitionEdit';
+import { DEFINITION_PROBLEM_TEXT, definitionProblem, sameDefault, type AttributeDefinitionEdit, type DefinitionProblem } from '../../core/dbc/attributeDefinitionEdit';
 import { isManagedAttribute, parseAttributeValue } from '../../core/dbc/attributeEditing';
 import { DBC_ATTRIBUTE_OBJECT_TYPES, DBC_ATTRIBUTE_VALUE_TYPES, type DbcAttributeDefinition, type DbcAttributeObjectType, type DbcAttributeValueType } from '../../core/dbc/database';
 import { t } from '../shared/i18n';
@@ -145,9 +145,35 @@ export function attributeRow(definitions: readonly DbcAttributeDefinition[], ori
     const stored = original?.default;
     if (current.default === submittedDefault && stored !== current.default) configure(String(stored ?? ''));
   }
+  /** The cells each problem points at. */
+  function problemCells(problem: DefinitionProblem): HTMLElement[] {
+    switch (problem) {
+      case 'name': case 'nameCharacters': return [name];
+      case 'type': return [scope, type];
+      case 'choices': return [editor.preview, editor.input];
+      case 'range': case 'minimum': case 'number': case 'integer': return problem === 'minimum' || !maximum.value ? [minimum] : !minimum.value ? [maximum] : [minimum, maximum];
+      case 'maximum': return [maximum];
+      case 'order': return [minimum, maximum];
+      case 'default': return [value];
+    }
+  }
   const row = { cells: [name, scope, type, minimum, maximum, defaultCell, values ? valueCell : '', choicesCell],
     detail() {},
     valid: () => type.value !== 'ENUM' || (editor.valid() && labelChoices(editor.values()) !== undefined),
+    problem(mark: boolean) {
+      const found = definitionProblem(row.edit().value);
+      if (mark) {
+        for (const cell of [name, scope, type, minimum, maximum, value, editor.preview, editor.input]) {
+          if (!cell.dataset.problem) continue;
+          delete cell.dataset.problem; cell.removeAttribute('aria-invalid'); cell.removeAttribute('title');
+        }
+      }
+      if (!found) return undefined;
+      const [en, ja] = DEFINITION_PROBLEM_TEXT[found];
+      const text = t(en, ja);
+      if (mark) for (const cell of problemCells(found)) { cell.dataset.problem = found; cell.setAttribute('aria-invalid', 'true'); cell.title = text; }
+      return text;
+    },
     pasteChoices(text: string) {
       if (type.value !== 'ENUM') return;
       const parsed = parseValueLabelText(text);

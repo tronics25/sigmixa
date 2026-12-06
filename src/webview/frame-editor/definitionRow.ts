@@ -7,6 +7,8 @@ export interface DefinitionRow {
   pasteChoices?(text: string): void;
   refresh?(): void;
   valid?(): boolean;
+  /** What keeps the row from being saved; with mark, the cell to correct is outlined and titled with it. */
+  problem?(mark: boolean): string | undefined;
   edit(): CommonRowEdit;
   saved(page: LabelPage, submitted: CommonRowEdit): void;
   sharedDefault?(page: LabelPage, previous: CommonRowEdit): void;

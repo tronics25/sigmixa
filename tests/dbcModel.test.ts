@@ -423,8 +423,10 @@ test('definition edits check assigned values, numeric bounds, and empty string d
   const edit = (patch: Partial<DbcAttributeDefinition>) => applyAttributeDefinition(db, [], {
     type: 'saveDefinition', create: false, before: [old], value: { ...old, ...patch } });
   assert.deepEqual(edit({ maximum: 7 }), { error: 'assigned' });
-  assert.deepEqual(edit({ minimum: 15 }), { error: 'definition' });
-  assert.deepEqual(edit({ default: 13 }), { error: 'definition' });
+  assert.deepEqual(edit({ minimum: 15 }), { error: 'definition', problem: 'order' });
+  assert.deepEqual(edit({ default: 13 }), { error: 'definition', problem: 'default' });
+  assert.deepEqual(edit({ maximum: undefined }), { error: 'definition', problem: 'maximum' });
+  assert.deepEqual(edit({ valueType: 'ENUM', minimum: undefined, maximum: undefined }), { error: 'definition', problem: 'choices' });
   const value = { name: 'Note', objectType: '', valueType: 'STRING', default: '' } as const;
   const created = applyAttributeDefinition(db, [], { type: 'saveDefinition', create: true, before: [], value });
   assert.ok('database' in created);

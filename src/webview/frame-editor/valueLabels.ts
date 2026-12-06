@@ -101,6 +101,7 @@ function render(retainScroll = false, focusRow = false, add = false): void {
   app.replaceChildren(shell.host);
   let prepare: () => { message: LabelMessage; saved(page: LabelPage): void; rejected?(): void };
   let valid = () => true, editingKey = () => false;
+  let problem: () => string | undefined = () => undefined;
   const status = el('div'); status.setAttribute('role','status');
   const discard = button(t('Discard unsaved edits', '未保存の変更を破棄'), () => {
     if (pending) return;
@@ -205,12 +206,12 @@ function render(retainScroll = false, focusRow = false, add = false): void {
     // Choosing a row shows its properties again after the panel was closed.
     const reopen = () => { if (sidePanel && !sidePanel.isOpen) { panelClosed = false; sidePanel.open(); } };
     sheet.records.addEventListener('click', reopen); sheet.records.addEventListener('focusin', reopen);
-    if (!network) column.append(feedback); else editor.append(feedback);
+    column.append(feedback);
     currentRecords.scrollTop = scrollTop;
     sheet.records.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
     if (focusRow) sheet.focusSelected();
     if (add) sheet.addRow();
-    valid = () => sheet.valid() && !sheet.records.querySelector('.attribute-value :invalid'); editingKey = sheet.editingNewKey;
+    valid = () => sheet.valid() && !sheet.records.querySelector('.attribute-value :invalid'); editingKey = sheet.editingNewKey; problem = sheet.problem;
     prepare = () => {
       const batch: ReturnType<typeof sheet.prepare> & { rejected?(): void } = sheet.prepare();
       const value = networkValues?.();
@@ -224,7 +225,7 @@ function render(retainScroll = false, focusRow = false, add = false): void {
     if (!dirty || pending || composing || (!force && editingKey())) return;
     if (!valid() || editor.querySelector(':invalid')) {
       destination = undefined;
-      showProblem(t('Unsaved edits. Check the highlighted fields.', '未保存の変更があります。入力値を確認してください。')); return;
+      showProblem(problem() ?? t('Unsaved edits. Check the highlighted fields.', '未保存の変更があります。入力値を確認してください。')); return;
     }
     const batch = prepare();
     pending = {revision, rejected:batch.rejected, saved(next) { batch.saved(next); shell.update(next); }};
