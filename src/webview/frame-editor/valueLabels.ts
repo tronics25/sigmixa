@@ -207,7 +207,7 @@ function render(retainScroll = false, focusRow = false, add = false): void {
     const original = shown && 'key' in shown ? definitions.find(def => definitionKey(def) === shown.key) : undefined;
     let definition: DefinitionPanel | undefined;
     if (shown && ('scope' in shown || original)) {
-      definition = definitionPanel(page, original, original?.objectType ?? ('scope' in shown ? shown.scope : scope), {
+      definition = definitionPanel(page.attributeDefinitions, original, original?.objectType ?? ('scope' in shown ? shown.scope : scope), {
         changed,
         rename: (target, replacement, input) => changeIdentity({ type: 'changeIdentity', action: 'rename', replacement,
           target: { kind: 'attribute', name: target.name, scope: target.objectType } }, input),

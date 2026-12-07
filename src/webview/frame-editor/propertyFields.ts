@@ -9,6 +9,9 @@ import { iconButton } from '../shared/iconButton';
 import { addRowButton } from './frameTable';
 import { t } from '../shared/i18n';
 import { button, el } from './valueLabelGrid';
+import { definitionPanel } from './definitionPanel';
+import { definitionKey } from './attributeDefinitionFields';
+import type { AttributeDefinitionEdit } from '../../core/dbc/attributeDefinitionEdit';
 
 export function commentField(value: string | undefined, update: (text: string | undefined) => void): HTMLElement {
   const input = el('textarea'); input.rows = 2; input.value = value ?? '';
@@ -76,6 +79,39 @@ export interface NewAttribute { readonly name: string; readonly valueType: DbcAt
 export interface AttributeFieldOptions {
   /** Lets the row "+ Add attribute" opens define a name that is not defined yet. */
   readonly define?: (attribute: NewAttribute) => void;
+  /** Lets an attribute's name open its definition below it, saved with this once it is complete and left. */
+  readonly editDefinition?: (edit: AttributeDefinitionEdit) => void;
+}
+/** The definition open below its attribute, by definitionKey: it stays open while the properties are drawn again. */
+let openDefinition: string | undefined;
+
+/** The definition of an attribute set on the object, opened from its name: type, range, default and choices. */
+function inlineDefinition(catalog: PropertyCatalog, def: DbcAttributeDefinition, save: (edit: AttributeDefinitionEdit) => void,
+  close: () => void): HTMLElement {
+  const box = el('div'); box.className = 'attribute-definition';
+  const panel = definitionPanel(catalog.attributeDefinitions ?? [], def, def.objectType, { changed: () => {} }, true);
+  box.append(panel.host);
+  // Typing here edits the definition, not the object.
+  for (const kind of ['input', 'change']) box.addEventListener(kind, event => event.stopPropagation());
+  function commit(): boolean {
+    if (!panel.edits().length) return true;
+    // The field to correct is outlined with the reason; nothing is saved until it is.
+    if (panel.problem() !== undefined || !panel.valid()) return false;
+    const [edit] = panel.edits();
+    panel.saved(panel.revision());
+    save(edit as AttributeDefinitionEdit);
+    return true;
+  }
+  box.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    else if (event.key === 'Enter' && !(event.target instanceof HTMLTextAreaElement)) { event.preventDefault(); event.stopPropagation(); commit(); }
+  });
+  box.addEventListener('focusout', event => {
+    if (box.contains(event.relatedTarget as Node | null)) return;
+    queueMicrotask(() => { if (box.isConnected && !box.contains(document.activeElement)) commit(); });
+  });
+  return box;
 }
 
 /** ENUM choices typed as 0:No, 1:Yes. The DBC index of a choice is its position, so the numbers must be 0, 1, 2 … */
@@ -203,7 +239,22 @@ export function attributeFields(catalog: PropertyCatalog, type: DbcAttributeObje
     }, false, live);
     const remove = iconButton(button('', () => updateOne(key)), 'close', t('Remove ' + key, key + ' を外す'));
     const row = el('div'); row.className = 'property-row'; row.dataset.attributeName = key;
-    row.append(field(key, control), remove); body.append(row);
+    const save = options.editDefinition;
+    if (!def || !save) { row.append(field(key, control), remove); body.append(row); continue; }
+    // The name opens the definition: a button, so the box is no label and the value keeps the name as its own.
+    const id = definitionKey(def), open = openDefinition === id;
+    const toggle = button(key, () => {
+      openDefinition = open ? undefined : id;
+      const next = attributeFields(catalog, type, values, update, editValue, live, options);
+      body.replaceWith(next);
+      next.querySelector<HTMLElement>(`[data-definition-toggle="${CSS.escape(id)}"]`)?.focus();
+    });
+    toggle.className = 'attribute-caption'; toggle.dataset.definitionToggle = id;
+    toggle.setAttribute('aria-expanded', String(open)); toggle.title = t('Edit the definition', '定義を編集');
+    control.setAttribute('aria-label', key);
+    const box = el('div'); box.className = 'field'; const caption = el('span'); caption.append(toggle); box.append(caption, control);
+    row.append(box, remove); body.append(row);
+    if (open) body.append(inlineDefinition(catalog, def, save, () => toggle.click()));
   }
   const add = addRowButton(t('+ Add attribute', '＋ 属性を追加'), () => {
     add.hidden = true;

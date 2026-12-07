@@ -6,6 +6,7 @@ import { j1939Pgn, usesJ1939 } from '../../core/frame/j1939';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
 import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
+import type { AttributeDefinitionEdit } from '../../core/dbc/attributeDefinitionEdit';
 import type { AttributeDefined, CommonListState, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { bitTile, BIT_TILE_STYLES } from './bitTile';
 import { field, headerFields, panelGroup } from '../shared/definitionField';
@@ -154,7 +155,7 @@ function inspectSignal(id?: string, reveal = false): void {
       propertiesBody.append(panelGroup(t('Multiplexing', 'マルチプレクス'), el('p', activation)));
     }
     propertiesBody.append(panelGroup(attrs, attributeFields(propertyCatalog, 'SG_', direct.attributes, attributes => change({ attributes }),
-      attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('SG_', attribute) }),
+      attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('SG_', attribute), editDefinition }),
       relationAttributeFields(propertyCatalog, 'BU_SG_REL_', direct.nodeAttributes, direct.receivers ?? [], relationSelection,
         nodeAttributes => change({ nodeAttributes }, true))));
     if (independent) {
@@ -188,7 +189,7 @@ function inspectSignal(id?: string, reveal = false): void {
         field(t('Match by J1939 PGN', 'J1939 PGNで照合'), j1939),
         commentField(frame.comment, comment => change({ comment }, true))),
       panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
-        attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute) }),
+        attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute), editDefinition }),
       relationAttributeFields(propertyCatalog, 'BU_BO_REL_', frame.nodeAttributes, senders, relationSelection,
         nodeAttributes => change({ nodeAttributes }, true))));
     propertiesBody.append(panelGroup(t('Signal groups', 'シグナルグループ'), signalGroupFields(frame, selectedGroup, (groups, selected) => {
@@ -197,6 +198,8 @@ function inspectSignal(id?: string, reveal = false): void {
     })), buildE2ESection(frame));
   }
 }
+/** A definition edited below its attribute's name; the extension answers with attributeDefined. */
+function editDefinition(edit: AttributeDefinitionEdit): void { vscode.postMessage({ type: 'saveAttributeDefinition', edit }); }
 /** The value typed with the attribute being defined, set once the extension has defined it (attributeDefined). */
 let definingValue = '';
 function requestAttribute(objectType: 'BO_' | 'SG_', attribute: NewAttribute): void {
@@ -204,7 +207,11 @@ function requestAttribute(objectType: 'BO_' | 'SG_', attribute: NewAttribute): v
   vscode.postMessage({ type: 'defineAttribute', objectType, name: attribute.name, valueType: attribute.valueType, values: attribute.values });
 }
 function attributeDefined(objectType: DbcAttributeObjectType, name: string | undefined, error: string | undefined, catalog: PropertyCatalog): void {
-  propertyCatalog = catalog; renderedProperties = '';
+  propertyCatalog = catalog;
+  // A refused definition edit keeps what was typed below the attribute, with the reason.
+  const opened = propertiesBody.querySelector('.attribute-definition .definition-status');
+  if (error && opened) { opened.textContent = error; return; }
+  renderedProperties = '';
   if (name) withNewAttribute(objectType, name, definingValue, () => inspectSignal(inspectedSignalId));
   else inspectSignal(inspectedSignalId);
   // Refused definitions are rare (a namesake's default that does not fit): say why where the row was.

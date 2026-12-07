@@ -1,5 +1,4 @@
 import type { DbcAttributeDefinition, DbcAttributeObjectType } from '../../core/dbc/database';
-import type { LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { field, headerFields } from '../shared/definitionField';
 import { t } from '../shared/i18n';
 import { attributeRow, scopeNames } from './attributeDefinitionFields';
@@ -9,8 +8,8 @@ import { el } from './valueLabelGrid';
 export interface DefinitionPanelActions {
   /** An edit of the definition: it is saved once focus leaves the panel. */
   changed(): void;
-  /** The name typed in place of a saved definition's name. */
-  rename(target: DbcAttributeDefinition, replacement: string, input: HTMLInputElement): void;
+  /** The name typed in place of a saved definition's name; without it the name is read-only. */
+  rename?(target: DbcAttributeDefinition, replacement: string, input: HTMLInputElement): void;
 }
 
 /** A field whose control is not a single form control, so its caption is no label. */
@@ -22,12 +21,13 @@ function group(caption: string, control: HTMLElement): HTMLElement {
 
 /**
  * The definition of one attribute column in the Properties panel: name (renamed in place), type, range, default and choices.
- * A new definition is typed here in its column's scope.
+ * A new definition is typed here in its column's scope. Inline (in an object's attribute list) it has no heading.
  */
-export function definitionPanel(page: LabelPage, original: DbcAttributeDefinition | undefined, scope: DbcAttributeObjectType, actions: DefinitionPanelActions) {
+export function definitionPanel(definitions: readonly DbcAttributeDefinition[], original: DbcAttributeDefinition | undefined, scope: DbcAttributeObjectType,
+  actions: DefinitionPanelActions, inline = false) {
   const host = el('div'); host.className = 'definition-form';
   let revision = 0, saved = 0;
-  const row = attributeRow(page.attributeDefinitions, original, () => {}, scope);
+  const row = attributeRow(definitions, original, () => {}, scope);
   const [name, , type, minimum, maximum, defaultCell, choicesCell] = row.cells as [HTMLInputElement, HTMLSelectElement, HTMLSelectElement,
     HTMLInputElement, HTMLInputElement, HTMLElement, HTMLElement];
   const title = el('h2', original ? original.name : t('New attribute', '新しい属性'));
@@ -41,7 +41,8 @@ export function definitionPanel(page: LabelPage, original: DbcAttributeDefinitio
   }
   type.addEventListener('change', layout);
   layout();
-  host.append(title, subtitle, field(t('Name', '名前'), name), field(t('Type', '型'), type), range,
+  if (inline) host.classList.add('inline-definition'); else host.append(title, subtitle, field(t('Name', '名前'), name));
+  host.append(field(t('Type', '型'), type), range,
     group(t('Default', '既定値'), defaultCell), choices, status);
   let shown = false;
   for (const kind of ['input', 'change']) host.addEventListener(kind, () => {
@@ -51,7 +52,8 @@ export function definitionPanel(page: LabelPage, original: DbcAttributeDefinitio
   });
   function show(problem: string | undefined): void { status.textContent = problem ?? ''; }
 
-  if (original) {
+  if (original && actions.rename) {
+    const rename = actions.rename;
     // A saved definition is renamed as a whole, with its values everywhere: typing the name is no edit of the fields.
     const saved = original;
     name.readOnly = false;
@@ -60,7 +62,7 @@ export function definitionPanel(page: LabelPage, original: DbcAttributeDefinitio
     const commit = () => {
       const replacement = name.value.trim();
       if (!replacement || replacement === saved.name) { name.value = saved.name; return; }
-      actions.rename(saved, replacement, name);
+      rename(saved, replacement, name);
     };
     name.addEventListener('keydown', event => {
       if (event.isComposing) return;

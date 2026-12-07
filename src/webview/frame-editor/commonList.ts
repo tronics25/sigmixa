@@ -128,15 +128,6 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-records th .add-column{border:0;background:transparent;color:var(--vscode-textLink-foreground);font:inherit;font-weight:var(--sm-weight-semibold);padding:0;cursor:pointer;white-space:nowrap}
 .common-records th .add-column:hover{color:var(--vscode-textLink-activeForeground);text-decoration:underline;background:transparent}
 .network-overview-box{flex:none;margin-bottom:var(--sm-space-md)}
-.definition-form{display:flex;flex-direction:column;gap:var(--sm-space-sm);padding-top:var(--sm-space-md)}
-.definition-form h2{margin:0;overflow-wrap:anywhere}
-.definition-form .definition-scope{margin:0 0 var(--sm-space-sm);color:var(--vscode-descriptionForeground)}
-.definition-form [hidden]{display:none}
-.definition-form .field>span{display:block;margin-bottom:var(--sm-space-2xs)}
-.definition-form :is(input,select,textarea){width:100%}
-.definition-form [data-problem],.definition-form :has(>[data-problem]){outline:1px solid var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground,#e51400));background:var(--vscode-inputValidation-errorBackground,rgba(229,20,0,.1))}
-.definition-form .definition-status{margin:0;color:var(--vscode-errorForeground,#e51400);white-space:normal}
-.definition-form .definition-status:empty{display:none}
 .common-records td:has([data-problem]){background:var(--vscode-inputValidation-errorBackground,rgba(229,20,0,.1));box-shadow:inset 0 0 0 1px var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground,#e51400))}
 .common-records td .attribute-value :is(input,select){min-width:8em}
 .common-main>#app{flex:1;min-height:0;overflow:clip}
@@ -148,10 +139,10 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .value-tables{flex:1;min-height:0;min-width:0;overflow:auto}
 .value-table-index td{vertical-align:top}
 .value-table-index td:nth-child(2){min-width:0}
-:is(.value-table-index,.common-records,.definition-form) .value-preview{display:block;text-align:start;width:100%;height:var(--sm-control-height-compact);padding:0 var(--sm-space-xs);border:0;background:transparent;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:text}
-:is(.value-table-index,.common-records,.definition-form) .value-pair{margin-inline-end:var(--sm-space-md)}
-:is(.value-table-index,.common-records,.definition-form) .value-preview small,.value-table-index small,.value-ref-count:disabled{color:var(--vscode-descriptionForeground)}
-.definition-form textarea.value-text:not([hidden]),:is(.value-table-index,.common-records) td textarea.value-text:not([hidden]){white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(9 * var(--sm-control-height-compact));scrollbar-width:thin}
+:is(.value-table-index,.common-records) .value-preview{display:block;text-align:start;width:100%;height:var(--sm-control-height-compact);padding:0 var(--sm-space-xs);border:0;background:transparent;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:text}
+:is(.value-table-index,.common-records) .value-pair{margin-inline-end:var(--sm-space-md)}
+:is(.value-table-index,.common-records) .value-preview small,.value-table-index small,.value-ref-count:disabled{color:var(--vscode-descriptionForeground)}
+:is(.value-table-index,.common-records) td textarea.value-text:not([hidden]){white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(9 * var(--sm-control-height-compact));scrollbar-width:thin}
 .value-table-index .name-match,.value-table-index mark{background:var(--vscode-editor-findMatchHighlightBackground,var(--table-selected));color:inherit}
 .value-table-index .value-ref-count{border:0;background:transparent;color:inherit;font:inherit;padding:0 var(--sm-space-xs)}
 .value-table-index .actions button{opacity:0}.value-table-index tr:is(:hover,:focus-within) .actions button{opacity:1}

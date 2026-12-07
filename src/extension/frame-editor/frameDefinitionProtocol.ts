@@ -2,7 +2,7 @@ import type { DbcAttributeObjectType, DbcDatabase, DbcValueTable } from '../../c
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import type { DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
-import type { DefineAttributeRequest } from './labelProtocol';
+import type { DefineAttributeRequest, SaveAttributeDefinitionRequest } from './labelProtocol';
 
 
 export type PropertyCatalog = Pick<DbcDatabase, 'attributeDefinitions' | 'nodes'>;
@@ -13,7 +13,8 @@ export type FrameEditorToExtension =
   | { readonly type: 'saveViewState'; readonly widths: Readonly<Record<string, number>> }
   /** A breadcrumb step: opens the Frame definitions page of that level ('' = the workspace). */
   | { readonly type: 'openList'; readonly level: string }
-  | DefineAttributeRequest;
+  | DefineAttributeRequest
+  | SaveAttributeDefinitionRequest;
 
 export type FrameEditorToWebview =
   | { readonly type: 'init'; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>> }

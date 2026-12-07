@@ -36,6 +36,11 @@ export type AttributeDefined = { readonly type: 'attributeDefined'; readonly obj
 export type CommonRowEdit = CommonMetadataEdit | Extract<StandaloneEdit, { type: 'saveEnvironment' }> | AttributeDefinitionEdit
   | { readonly type: 'deleteTable'; readonly name: string; readonly before: Labels }
   | { readonly type: 'saveTable'; readonly originalName?: string; readonly name: string; readonly before?: Labels; readonly values: Labels; readonly create?: boolean };
+/** A saved attribute definition edited where an object sets its value (the attribute list of Frame and Signal properties). */
+export interface SaveAttributeDefinitionRequest {
+  readonly type: 'saveAttributeDefinition';
+  readonly edit: AttributeDefinitionEdit;
+}
 export type LabelMessage = { readonly type: 'ready' } | { readonly type: 'openWorkspace' } | CommonMetadataEdit | AttributeDefinitionEdit | StandaloneEdit
   /** A rename carries the name typed in the table; a delete is confirmed by the extension. */
   | { readonly type: 'changeIdentity'; readonly target: DefinitionIdentity; readonly action: 'rename' | 'delete'; readonly replacement?: string }
@@ -43,6 +48,7 @@ export type LabelMessage = { readonly type: 'ready' } | { readonly type: 'openWo
   | { readonly type: 'saveIndependentList'; readonly before: readonly ManualSignalDefinition[]; readonly values: readonly ManualSignalDefinition[] }
   | { readonly type: 'openTableUse'; readonly frameId: string; readonly signalId?: string; readonly groupId?: string }
   | DefineAttributeRequest
+  | SaveAttributeDefinitionRequest
   | { readonly type: 'copyIndependent'; readonly id: string }
   | Extract<CommonRowEdit, { type: 'saveTable' }>
   | { readonly type: 'saveCommonRows'; readonly edits: readonly CommonRowEdit[]; readonly selected: string };

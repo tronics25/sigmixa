@@ -1,5 +1,5 @@
 import { applyCommonEdit, applyCommonRows } from './commonDefinitionEdits';
-import { defineAttribute } from './defineAttribute';
+import { defineAttribute, saveAttributeDefinition } from './defineAttribute';
 import { formatCanId } from '../../core/frame/canId';
 import type { FrameDefinitionEditor } from './frameDefinitionEditor';
 import { networkFields } from '../../core/dbc/commonMetadata';
@@ -72,11 +72,12 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       }
       if (message.type === 'copyIndependent') { await this.copyIndependent(message.id); return; }
       if (message.type === 'changeIdentity') { await this.changeIdentity(panel, message); return; }
-      if (message.type === 'defineAttribute') {
+      if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') {
         let error: string | undefined;
-        try { await defineAttribute(this.store, message); }
+        try { if (message.type === 'defineAttribute') await defineAttribute(this.store, message); else await saveAttributeDefinition(this.store, message.edit); }
         catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
-        await panel.webview.postMessage({ type: 'attributeDefined', objectType: message.objectType, name: error ? undefined : message.name, error, page: this.page } satisfies AttributeDefined);
+        const { objectType, name } = message.type === 'defineAttribute' ? message : message.edit.value;
+        await panel.webview.postMessage({ type: 'attributeDefined', objectType, name: error ? undefined : name, error, page: this.page } satisfies AttributeDefined);
         return;
       }
       let name = '';

@@ -11,7 +11,7 @@ import { validNodeAttributes } from '../../core/dbc/attributeEditing';
 import { updateFrameIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import type { ProjectStore } from '../storage/projectStore';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
-import { defineAttribute } from './defineAttribute';
+import { defineAttribute, saveAttributeDefinition } from './defineAttribute';
 import type { FrameEditorToExtension, FrameEditorToWebview } from './frameDefinitionProtocol';
 
 
@@ -121,11 +121,12 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);
-      else if (message.type === 'defineAttribute') void (async () => {
+      else if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') void (async () => {
         let error: string | undefined;
-        try { await defineAttribute(this.store, message); }
+        try { if (message.type === 'defineAttribute') await defineAttribute(this.store, message); else await saveAttributeDefinition(this.store, message.edit); }
         catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
-        await this.send(panel, { type: 'attributeDefined', objectType: message.objectType, name: error ? undefined : message.name, error, catalog: this.properties().catalog });
+        const { objectType, name } = message.type === 'defineAttribute' ? message : message.edit.value;
+        await this.send(panel, { type: 'attributeDefined', objectType, name: error ? undefined : name, error, catalog: this.properties().catalog });
       })();
     });
     if (focusSignalId) this.pendingFocus.set(panel,focusSignalId);
