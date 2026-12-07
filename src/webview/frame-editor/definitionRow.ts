@@ -1,3 +1,4 @@
+import type { DbcAttributes } from '../../core/dbc/database';
 import type { CommonRowEdit, LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { el } from './valueLabelGrid';
 
@@ -7,6 +8,8 @@ export interface DefinitionRow {
   pasteChoices?(text: string): void;
   refresh?(): void;
   valid?(): boolean;
+  /** The object's attributes, edited in the sheet's attribute columns. */
+  attributes?: { get(): DbcAttributes | undefined; set(next: DbcAttributes | undefined): void };
   /** What keeps the row from being saved; with mark, the cell to correct is outlined and titled with it. */
   problem?(mark: boolean): string | undefined;
   edit(): CommonRowEdit;

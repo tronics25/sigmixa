@@ -1,5 +1,5 @@
 import { DEFINITION_PROBLEM_TEXT, definitionProblem, sameDefault, type AttributeDefinitionEdit, type DefinitionProblem } from '../../core/dbc/attributeDefinitionEdit';
-import { isManagedAttribute, parseAttributeValue } from '../../core/dbc/attributeEditing';
+import { parseAttributeValue } from '../../core/dbc/attributeEditing';
 import { DBC_ATTRIBUTE_OBJECT_TYPES, DBC_ATTRIBUTE_VALUE_TYPES, type DbcAttributeDefinition, type DbcAttributeObjectType, type DbcAttributeValueType } from '../../core/dbc/database';
 import { t } from '../shared/i18n';
 import { valueTableValues } from './valueTableValues';
@@ -8,19 +8,6 @@ import { parseValueLabelRaw } from '../../core/manual/manualDefinition';
 import type { Labels } from '../../extension/frame-editor/labelProtocol';
 import { choiceCell, numberCell, textCell, type DefinitionRow } from './definitionRow';
 import { el } from './valueLabelGrid';
-import { attributeInput } from './propertyFields';
-import type { DbcAttributeValue } from '../../core/dbc/database';
-
-/**
- * What the VALUE column shows: the network's own value, edited in place, or how many objects of the scope set the attribute.
- * Network values are saved with the page, not with the definition row.
- */
-export interface AttributeValues {
-  network(name: string): DbcAttributeValue | undefined;
-  setNetwork(name: string, value: DbcAttributeValue | undefined, previousName?: string): void;
-  count(key: string): number | undefined;
-}
-
 export const scopeNames: Record<DbcAttributeObjectType, string> = {
   '': t('Network', 'ネットワーク'), BU_: t('Node', 'ノード'), BO_: t('Frame', 'フレーム'), SG_: t('Signal', 'シグナル'),
   EV_: t('Environment variable', '環境変数'), BU_SG_REL_: t('Node / Signal', 'ノード／シグナル'),
@@ -38,9 +25,14 @@ function labelChoices(labels: Labels): string[] | undefined {
   return entries.every(([raw], index) => raw === BigInt(index)) ? entries.map(([, label]) => label) : undefined;
 }
 
-export function attributeRow(definitions: readonly DbcAttributeDefinition[], original: DbcAttributeDefinition | undefined, changed: () => void, values?: AttributeValues): DefinitionRow {
+/**
+ * The fields of one attribute definition: cells are name, scope, type, MIN, MAX, default and choices.
+ * A new definition starts in the given scope and takes the default its namesakes already share.
+ */
+export function attributeRow(definitions: readonly DbcAttributeDefinition[], original: DbcAttributeDefinition | undefined, changed: () => void,
+  scopeOfNew: DbcAttributeObjectType = ''): DefinitionRow {
   const name = textCell(t('Attribute name','属性名'), original?.name ?? '', !!original); name.required = true;
-  const scope = choiceCell(t('Applies to','対象'), DBC_ATTRIBUTE_OBJECT_TYPES.map(key => [key,scopeNames[key]]), original?.objectType ?? '');
+  const scope = choiceCell(t('Applies to','対象'), DBC_ATTRIBUTE_OBJECT_TYPES.map(key => [key,scopeNames[key]]), original?.objectType ?? scopeOfNew);
   scope.disabled = !!original;
   const type = choiceCell(t('Type','型'), DBC_ATTRIBUTE_VALUE_TYPES.map(key => [key,key]), original?.valueType ?? 'INT');
   const minimum = numberCell(t('Minimum','最小値'), original?.minimum), maximum = numberCell(t('Maximum','最大値'), original?.maximum);
@@ -62,38 +54,6 @@ export function attributeRow(definitions: readonly DbcAttributeDefinition[], ori
   const none = el('span', '—');
   choicesCell.append(editor.host, choiceStatus, none);
   let value: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-  const valueCell = el('div'); valueCell.className = 'attribute-value';
-  // The value belongs to the page's network attributes, so its edits do not make the definition row unsaved.
-  valueCell.addEventListener('input', event => event.stopPropagation());
-  valueCell.addEventListener('change', event => event.stopPropagation());
-  /** The name the network value is kept under, so a new row's value follows its name while typed. */
-  let valueName = original?.name ?? '';
-  function refreshValue(): void {
-    if (!values) return;
-    if (valueCell.contains(document.activeElement)) return;
-    const def = definition();
-    if (def.objectType !== '' && isManagedAttribute(def.objectType, def.name)) {
-      // Kept in a dedicated field of each object (a Frame's cycle time, for example), not among its attributes.
-      valueCell.replaceChildren(el('span', t('Dedicated field', '専用の項目')));
-      valueCell.title = t('Set in a dedicated field of each object.', '各対象の専用の項目で設定します。');
-      return;
-    }
-    if (def.objectType !== '') {
-      const count = original && original.objectType === def.objectType ? values.count(definitionKey(original)) ?? 0 : 0;
-      valueCell.replaceChildren(el('span', count ? t(`${scopeNames[def.objectType]}: ${count}`, `${scopeNames[def.objectType]} ${count}件`) : '—'));
-      valueCell.title = count ? t('Set in the properties of each object.', '各対象のプロパティで設定します。') : '';
-      return;
-    }
-    valueCell.title = '';
-    if (!def.name) { valueCell.replaceChildren(el('span', '—')); return; }
-    if (valueName && valueName !== def.name && !original) { values.setNetwork(def.name, values.network(valueName), valueName); }
-    valueName = def.name;
-    const parsed = value.value === '' ? undefined : parseAttributeValue(def, value.value);
-    const withDefault = parsed && 'value' in parsed ? { ...def, default: parsed.value } : def;
-    const input = attributeInput(withDefault, values.network(def.name), next => values.setNetwork(def.name, next), true, true);
-    input.setAttribute('aria-label', t('Network value', 'ネットワークの値'));
-    valueCell.replaceChildren(input);
-  }
   /** An empty default means the definition has none. */
   function configure(text: string): void {
     minimum.disabled = maximum.disabled = type.value === 'STRING' || type.value === 'ENUM';
@@ -108,7 +68,6 @@ export function attributeRow(definitions: readonly DbcAttributeDefinition[], ori
     const isEnum = type.value === 'ENUM';
     editor.host.hidden = !isEnum; none.hidden = isEnum;
     if (!isEnum) choiceStatus.textContent = '';
-    refreshValue();
   }
   function updateChoices(next: string[]): void {
     const previous = value instanceof HTMLSelectElement ? value.selectedIndex - 1 : -1;
@@ -128,9 +87,6 @@ export function attributeRow(definitions: readonly DbcAttributeDefinition[], ori
   }
   name.oninput = identityChanged; scope.onchange = identityChanged;
   type.onchange = () => configure(value.value);
-  defaultCell.addEventListener('input', refreshValue);
-  defaultCell.addEventListener('change', refreshValue);
-  minimum.addEventListener('input', refreshValue); maximum.addEventListener('input', refreshValue);
   function definition(): DbcAttributeDefinition {
     const valueType = type.value as DbcAttributeValueType;
     return { name: name.value, objectType: scope.value as DbcAttributeObjectType, valueType,
@@ -157,7 +113,7 @@ export function attributeRow(definitions: readonly DbcAttributeDefinition[], ori
       case 'default': return [value];
     }
   }
-  const row = { cells: [name, scope, type, minimum, maximum, defaultCell, values ? valueCell : '', choicesCell],
+  const row = { cells: [name, scope, type, minimum, maximum, defaultCell, choicesCell],
     detail() {},
     valid: () => type.value !== 'ENUM' || (editor.valid() && labelChoices(editor.values()) !== undefined),
     problem(mark: boolean) {

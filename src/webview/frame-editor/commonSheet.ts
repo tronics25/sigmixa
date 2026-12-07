@@ -1,80 +1,99 @@
 import { frameTable, focusTableInput, type TableInput } from './frameTable';
 import { matchChoice } from '../../core/manual/tablePaste';
 import type { CommonRowEdit, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
-import { isManagedAttribute } from '../../core/dbc/attributeEditing';
+import { isManagedAttribute, withAttribute } from '../../core/dbc/attributeEditing';
+import type { DbcAttributeDefinition, DbcAttributeObjectType } from '../../core/dbc/database';
 import type { DefinitionIdentity } from '../../core/dbc/definitionIdentity';
 import { showActionMenu } from '../shared/contextMenu';
 import { t } from '../shared/i18n';
-import { panelGroup } from '../shared/definitionField';
-import { attributeRow, definitionKey, type AttributeValues } from './attributeDefinitionFields';
-import { nodeDetails, nodeUsage, type OpenUse } from './commonRecords';
+import { definitionKey } from './attributeDefinitionFields';
 import { textCell, type DefinitionRow } from './definitionRow';
 import { environmentRow } from './environmentFields';
-import { attributeFields, type NewAttribute } from './propertyFields';
+import { attributeInput } from './propertyFields';
 import { el } from './valueLabelGrid';
 
-/** The kinds of rows a sheet edits: nodes and environment variables have pages; attribute definitions are on the DBC page. */
-export type SheetKind = 'nodes' | 'environment' | 'attributes';
+/** The kinds of rows a sheet edits: the network (one row), nodes and environment variables. */
+export type SheetKind = 'network' | 'nodes' | 'environment';
 export const sheetTitles: Record<SheetKind,string> = {
-  nodes: 'NODES', environment: 'ENVIRONMENT VARIABLES', attributes: 'ATTRIBUTE DEFINITIONS',
+  network: 'NETWORK', nodes: 'NODES', environment: 'ENVIRONMENT VARIABLES',
 };
+/** The object type of each sheet's attributes, which follow its own columns, one column each. */
+export const sheetScopes: Record<SheetKind, DbcAttributeObjectType> = { network: '', nodes: 'BU_', environment: 'EV_' };
 const headings: Record<SheetKind, string[]> = {
-  nodes: ['NAME','COMMENT','TX FRAMES','RX SIGNALS'],
+  network: [],
+  nodes: ['NAME','COMMENT'],
   environment: ['NAME','TYPE','INITIAL','UNIT','MIN','MAX','ACCESS NODES'],
-  attributes: ['NAME','SCOPE','TYPE','MIN','MAX','DEFAULT','VALUE','CHOICES'],
 };
-const numericColumns: Record<SheetKind, number[]> = { nodes: [2,3], environment: [2,4,5], attributes: [3,4] };
+const numericColumns: Record<SheetKind, number[]> = { network: [], nodes: [], environment: [2,4,5] };
 function rowKey(edit: CommonRowEdit): string {
   return edit.type === 'saveDefinition' ? definitionKey(edit.value) : edit.type === 'saveTable' || edit.type === 'deleteTable' ? edit.name
     : edit.type === 'saveNetwork' ? '' : edit.value.name;
 }
-type Entry = { key: string; row: HTMLTableRowElement; model: DefinitionRow; detail?: HTMLElement; title?: HTMLElement; revision: number; dirty: boolean };
+/** The attributes shown as columns: those not kept in a dedicated field (the network's ProtocolType has none here). */
+export function columnDefinitions(page: LabelPage, scope: DbcAttributeObjectType): DbcAttributeDefinition[] {
+  return page.attributeDefinitions.filter(def => def.objectType === scope && (!isManagedAttribute(scope, def.name) || (scope === '' && def.name === 'ProtocolType')));
+}
+type Entry = { key: string; row: HTMLTableRowElement; model: DefinitionRow; change(): void; detail?: HTMLElement; title?: HTMLElement; revision: number; dirty: boolean };
 export interface SheetActions {
   changed(): void;
   onSelect(key: string): void;
   changeIdentity(message: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement): void;
-  /** Defines a new attribute for an object type, from "+ Add attribute" in a row's properties. */
-  defineAttribute(objectType: 'BU_' | 'EV_', attribute: NewAttribute): void;
-  openUse: OpenUse;
-  /** The VALUE column of attribute definitions. */
-  values?: AttributeValues;
+  /** Shows an attribute column's definition in the Properties panel. */
+  selectDefinition(definition: DbcAttributeDefinition): void;
+  /** "+ Attribute": a new definition for this sheet's object type, typed in the Properties panel. */
+  newDefinition(scope: DbcAttributeObjectType): void;
+  /** Rename of an attribute column: its name in the Properties panel. */
+  renameDefinition(definition: DbcAttributeDefinition): void;
+  /** The network row's overview fields, saved with its attributes. */
+  overview?(): Pick<LabelPage['network'], 'version' | 'comment'>;
 }
-/** detail receives the selected row's properties; attribute definitions have none. */
-export function commonSheet(section: SheetKind, page: LabelPage, selected: string, detail: HTMLElement | undefined, addLabel: string, actions: SheetActions) {
+/**
+ * One table of objects with their attributes as columns: a column's header shows its definition, "+ Attribute" adds one.
+ * detail receives the selected row's properties; the network and nodes have none.
+ */
+export function commonSheet(section: SheetKind, page: LabelPage, selected: string, detail: HTMLElement | undefined, addLabel: string | undefined, actions: SheetActions) {
   const { changed, onSelect, changeIdentity } = actions;
-  const sheet = frameTable(headings[section], numericColumns[section], {
-    addLabel, append: add, paste,
-    restore: input => { input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); },
-  }, section === 'attributes' ? 7 : undefined);
+  const scope = sheetScopes[section];
+  const definitions = columnDefinitions(page, scope);
+  const base = headings[section];
+  const labels = [...base, ...definitions.map(def => def.name), t('+ Attribute', '＋ 属性')];
+  const restore = (input: TableInput) => { input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); };
+  const sheet = frameTable(labels, numericColumns[section], addLabel ? { addLabel, append: add, paste, restore } : { paste, restore },
+    section === 'nodes' && !definitions.length ? 1 : undefined);
   const records = sheet.viewport; records.classList.add('common-records');
   const rows: Entry[] = [];
-  const usage = section === 'nodes' ? nodeUsage(page) : undefined;
   let active: Entry | undefined;
   let pasting = false;
   let pasted = false;
-  function build(index: number, change: () => void): DefinitionRow {
-    if (section === 'environment') return environmentRow(page, page.environmentVariables[index], change, attribute => actions.defineAttribute('EV_', attribute));
-    if (section === 'attributes') return attributeRow(page.attributeDefinitions, page.attributeDefinitions[index], change, actions.values);
+  function build(index: number): DefinitionRow {
+    if (section === 'environment') return environmentRow(page, page.environmentVariables[index]);
+    if (section === 'network') {
+      let before = page.network, attributes = before.attributes;
+      return { cells: [], attributes: { get: () => attributes, set: next => { attributes = next; } },
+        edit: () => ({ type: 'saveNetwork', before, value: { ...actions.overview?.(), attributes } }),
+        saved(next, edit) { if (edit.type === 'saveNetwork') before = next.network; },
+        detail() {} };
+    }
     let before: LabelPage['nodes'][number] | undefined = page.nodes[index];
     const name = textCell(t('Node name','ノード名'), before?.name ?? '', !!before);
     name.required = true;
     const comment = el('textarea'); comment.rows = 1; comment.value = before?.comment ?? ''; comment.setAttribute('aria-label',t('Comment','コメント'));
     let attributes = before?.attributes;
-    const refs = usage!(name.value);
-    return { cells: [name,comment,String(refs.sent.length),String(refs.received.length)],
+    return { cells: [name,comment], attributes: { get: () => attributes, set: next => { attributes = next; } },
       edit: () => ({ type: 'saveNode', before, value: { name: name.value, comment: comment.value || undefined, attributes } }),
       saved(next, edit) {
         if (edit.type === 'saveNode') { before = next.nodes.find(n => n.name === edit.value.name); name.readOnly = true; }
       },
-      detail(host) {
-        const attrs = el('div');
-        function update(): void {
-          const fields = attributeFields(page,'BU_',attributes,next => { attributes = next; update(); change(); }, next => { attributes = next; change(); },
-            undefined, { define: attribute => actions.defineAttribute('BU_', attribute) });
-          attrs.hidden = fields.hidden; attrs.replaceChildren(fields);
-        }
-        attrs.oninput = change; update(); host.append(nodeDetails(refs, actions.openUse),panelGroup(t('Attributes','属性'),attrs));
-      } };
+      detail() {} };
+  }
+  /** One cell per attribute column: the object's value, or its default as a placeholder. */
+  function attributeCells(model: DefinitionRow): HTMLElement[] {
+    const store = model.attributes!;
+    return definitions.map(def => {
+      const control = attributeInput(def, store.get()?.[def.name], next => store.set(withAttribute(store.get(), def.name, next)), true, true);
+      control.setAttribute('aria-label', def.name);
+      return control;
+    });
   }
   function select(entry: Entry): void {
     if (entry === active) return;
@@ -86,6 +105,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
       refreshTitle(entry);
       entry.detail.append(entry.title);
       entry.model.detail(entry.detail);
+      entry.detail.addEventListener('input', entry.change);
     }
     detail.replaceChildren(entry.detail);
   }
@@ -93,11 +113,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
     if (entry.title) entry.title.textContent = (entry.model.cells[0] as HTMLInputElement).value || t('New','新規');
   }
   function identity(entry: Entry): DefinitionIdentity | undefined {
-    const edit = entry.model.edit();
-    return !entry.key ? undefined
-      : edit.type === 'saveNode' ? { kind: 'node', name: entry.key }
-      : edit.type === 'saveDefinition' && !isManagedAttribute(edit.value.objectType, edit.value.name)
-        ? { kind: 'attribute', name: edit.value.name, scope: edit.value.objectType } : undefined;
+    return entry.key && section === 'nodes' ? { kind: 'node', name: entry.key } : undefined;
   }
   /** Rename (also F2) and delete work on saved rows from the row's context menu or the Delete key, as in the Signal table. */
   function identityMenu(entry: Entry, x: number, y: number): void {
@@ -155,11 +171,11 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
       entry.revision++; entry.dirty = true; pasted = false;
       // Once a problem is shown, its marks follow the corrections.
       if (entry.row.querySelector('[data-problem]')) entry.model.problem?.(true);
-      if (!pasting) { refresh(entry); if (section === 'attributes') sheet.fitColumns(); changed(); }
+      if (!pasting) { refresh(entry); changed(); }
     }
-    const model = build(index,change);
-    const row = sheet.appendRow(...model.cells);
-    const entry: Entry = { row, model, key, revision: 0, dirty: false };
+    const model = build(index);
+    const row = sheet.appendRow(...model.cells, ...attributeCells(model), '');
+    const entry: Entry = { row, model, key, change, revision: 0, dirty: false };
     rows.push(entry);
     row.oninput = change; row.onchange = change;
     if (section !== 'environment') {
@@ -184,8 +200,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
     return entry;
   }
   const keys = section === 'environment' ? page.environmentVariables.map(v => v.name)
-    : section === 'attributes' ? page.attributeDefinitions.map(definitionKey)
-    : page.nodes.map(v => v.name);
+    : section === 'network' ? [''] : page.nodes.map(v => v.name);
   keys.forEach((key,i) => append(i,key));
   const cellInput = (row: HTMLTableRowElement, column: number) => row.cells[column]?.querySelector<TableInput>('input,select,textarea');
   function add(column: number): void {
@@ -202,7 +217,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
       if (!entry) break;
       for (const [offset, text] of cells.entries()) {
         const control = cellInput(entry.row,column + offset);
-        if (control && (('readOnly' in control && control.readOnly) || (section === 'attributes' && column + offset === 1 && control.disabled)) &&
+        if (control && 'readOnly' in control && control.readOnly &&
           control.value !== text && !(control instanceof HTMLSelectElement && control.selectedOptions[0]?.text === text)) {
           sheet.status.textContent = t('The pasted identifier does not match the existing row.', '貼り付ける識別子が既存の行と一致しません。'); return;
         }
@@ -211,23 +226,13 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
     pasting = true;
     for (const [i, cells] of block.entries()) {
       const entry = rows[start+i] ?? append(-1,'');
-      const targets = cells.slice(0,headings[section].length-column).map((text, offset) => ({index: column + offset, text}));
-      // An ENUM default can refer to a choice introduced by the same pasted row.
-      // The network VALUE follows the DEFAULT and CHOICES it is checked against.
-      const order = (index: number) => ['DEFAULT','VALUE'].indexOf(headings[section][index]) + 1;
-      if (section === 'attributes') targets.sort((a,b) => order(a.index) - order(b.index));
+      const targets = cells.slice(0,labels.length-1-column).map((text, offset) => ({index: column + offset, text}));
       for (const {index, text} of targets) {
-        if (section === 'attributes' && headings[section][index] === 'CHOICES') { entry.model.pasteChoices?.(text); continue; }
         const control = cellInput(entry.row,index);
         if (!control || control.disabled || ('readOnly' in control && control.readOnly)) continue;
         if (control instanceof HTMLSelectElement) {
           const options = Array.from(control.options).filter(option => !option.dataset.invalid);
           const choice = matchChoice(text,options.map(o => ({value:o.value,label:o.text})));
-          if (section === 'attributes' && headings[section][index] === 'DEFAULT' && text === '' && !options.some(o => o.value === '')) {
-            control.selectedIndex = -1;
-            control.dispatchEvent(new Event('input',{bubbles:true}));
-            continue;
-          }
           if (choice === undefined && !options.some(o => o.value === text)) {
             // Keep the rejected value visible and block the whole save until the user corrects it.
             const invalid = new Option(text,text); invalid.dataset.invalid = 'true'; control.add(invalid);
@@ -263,15 +268,10 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
   function prepare() {
     const batch = rows.filter(entry => entry.dirty).map(entry => ({entry, revision:entry.revision, edit:entry.model.edit()}));
     return { edits: batch.map(item => item.edit), saved(next: LabelPage) {
-      const affected = new Set(batch.map(item => item.entry));
       for (const {entry, revision, edit} of batch) {
         entry.model.saved(next, edit);
         entry.key = rowKey(edit);
         if (entry.revision === revision) entry.dirty = false;
-      }
-      const families = batch.filter(item => item.edit.type === 'saveDefinition');
-      if (families.length) for (const entry of rows) {
-        if (!affected.has(entry)) for (const item of families) entry.model.sharedDefault?.(next, item.edit);
       }
       if (active) onSelect(active.key);
     } };
@@ -279,20 +279,65 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
   /** Marks every unsaved row that cannot be saved yet and returns the first reason. */
   function problem(): string | undefined {
     let first: string | undefined;
-    for (const entry of rows) if (entry.dirty) first ??= entry.model.problem?.(true);
+    for (const entry of rows) if (entry.dirty) {
+      first ??= entry.model.problem?.(true) ?? [entry.row, entry.detail].map(root => root?.querySelector<TableInput>(':invalid')?.validationMessage).find(Boolean);
+    }
     return first;
   }
   function editingNewKey(): boolean {
     // A row still being typed in is saved once it is complete, or reported when it is left incomplete.
     const focused = document.activeElement;
     if (active?.dirty && focused && (active.row.contains(focused) || active.detail?.contains(focused)) && active.model.problem?.(false) !== undefined) return true;
-    if (!active?.dirty || active.key || pasted || section === 'environment') return false;
+    if (!active?.dirty || active.key || pasted || section !== 'nodes') return false;
     const cell = document.activeElement?.closest('td');
-    return cell?.parentElement === active.row && (cell.cellIndex === 0 || (section === 'attributes' && cell.cellIndex === 1));
+    return cell?.parentElement === active.row && cell.cellIndex === 0;
   }
-  return { records, valid, problem, prepare, editingNewKey, addRow: () => add(0), focusSelected() {
-    if (active) focusTableInput(cellInput(active.row,0)!);
-  }, selectedKey() {
+  // Attribute column headers: choosing one shows its definition; its menu renames or deletes it.
+  const header = sheet.table.tHead!.rows[0];
+  const columnHeads = definitions.map((def, i) => {
+    const cell = header.cells[base.length + i];
+    cell.tabIndex = 0; cell.classList.add('attribute-column'); cell.dataset.definition = definitionKey(def);
+    cell.title = t('Show the definition', '定義を表示');
+    const target: DefinitionIdentity = { kind: 'attribute', name: def.name, scope };
+    const menu = (x: number, y: number) => showActionMenu([
+      { label: t('Rename', '名前を変更'), icon: 'edit', run: () => actions.renameDefinition(def) },
+      null,
+      { label: t('Delete', '削除'), icon: 'trash', run: () => changeIdentity({ type: 'changeIdentity', target, action: 'delete' }, cell) },
+    ], def.name, x, y, cell, { scroller: records });
+    cell.onclick = () => actions.selectDefinition(def);
+    cell.oncontextmenu = event => { event.preventDefault(); actions.selectDefinition(def); menu(event.clientX, event.clientY); };
+    cell.onkeydown = event => {
+      if (event.isComposing) return;
+      const r = cell.getBoundingClientRect();
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); actions.selectDefinition(def); }
+      else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); menu(r.left, r.bottom); }
+      else if (event.key === 'F2') { event.preventDefault(); actions.renameDefinition(def); }
+      else if (event.key === 'Delete') { event.preventDefault(); changeIdentity({ type: 'changeIdentity', target, action: 'delete' }, cell); }
+    };
+    return cell;
+  });
+  const addCell = header.cells[header.cells.length - 1];
+  const addColumn = el('button', labels[labels.length - 1]); addColumn.type = 'button'; addColumn.className = 'add-column';
+  addColumn.onclick = () => actions.newDefinition(scope);
+  addCell.replaceChildren(addColumn);
+  /** Marks the column whose definition the Properties panel shows. */
+  function highlight(key: string | undefined): void {
+    for (const cell of columnHeads) {
+      const on = cell.dataset.definition === key;
+      cell.classList.toggle('selected-column', on);
+      if (on) cell.setAttribute('aria-current', 'true'); else cell.removeAttribute('aria-current');
+    }
+  }
+  return { records, valid, problem, prepare, editingNewKey, highlight, addRow: () => add(0), focusSelected() {
+    const first = active && (cellInput(active.row,0) ?? active.row.querySelector<TableInput>('input,select,textarea'));
+    if (first) focusTableInput(first);
+  },
+  /** The overview of the network row changed: it is saved with that row. */
+  touch(): void { const entry = rows[0]; if (!entry) return; entry.revision++; entry.dirty = true; changed(); },
+  /** Shows the selected row's properties again after a definition was shown in their place. */
+  showActiveDetail(): void { if (active?.detail && detail && detail.firstChild !== active.detail) detail.replaceChildren(active.detail); },
+  focusHeader(key: string): void { columnHeads.find(cell => cell.dataset.definition === key)?.focus(); },
+  selectedKey() {
     if (!active) return '';
     const edit: CommonRowEdit = active.model.edit();
     return rowKey(edit);

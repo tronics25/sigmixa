@@ -8,16 +8,9 @@ import type { ManualSignalDefinition } from '../../core/manual/manualDefinition'
 export type Labels = Readonly<Record<string, string>>;
 export type LabelEdit = { readonly source: 'individual'; readonly values: Labels } | { readonly source: 'table'; readonly name: string };
 export type LabelTarget = Pick<ManualSignalDefinition, 'id' | 'name' | 'signedness' | 'lengthBits' | 'valueLabels' | 'labelSource'>;
-/** 'network' is the page for the whole DBC: its overview, network attributes and every attribute definition. */
-export type CommonSection = 'tables' | 'network' | 'nodes' | 'environment' | 'independent';
+/** 'network' is the page for the whole DBC: its overview, the network's attributes and its nodes with theirs. */
+export type CommonSection = 'tables' | 'network' | 'environment' | 'independent';
 export interface CommonListState { query?: string; tableQuery?: string; section?: CommonSection; key?: string }
-export interface CommonFrame {
-  readonly id: string;
-  readonly name: string;
-  readonly canId: string;
-  readonly senders: readonly string[];
-  readonly signals: readonly { readonly id: string; readonly name: string; readonly receivers: readonly string[] }[];
-}
 export interface ValueTableUse {
   readonly table: string;
   readonly label: string;
@@ -26,8 +19,7 @@ export interface ValueTableUse {
   readonly groupId?: string;
 }
 export type LabelPage = { readonly type: 'common'; readonly tableUses?: readonly ValueTableUse[];
-  /** How many objects have each attribute set, by JSON [objectType, name]. */
-  readonly attributeCounts?: Readonly<Record<string, number>>; readonly listState?: CommonListState; readonly workspaceName?: string; readonly frames: readonly CommonFrame[]; readonly tables: readonly DbcValueTable[];
+  readonly listState?: CommonListState; readonly workspaceName?: string; readonly tables: readonly DbcValueTable[];
   readonly environmentVariables: readonly DbcEnvironmentVariable[]; readonly independentSignals: readonly ManualSignalDefinition[];
   readonly network: NetworkFields; readonly nodes: readonly DbcNode[]; readonly attributeDefinitions: readonly DbcAttributeDefinition[] };
 export type CommonSaveResult = { readonly type: 'commonSaved'; readonly name: string; readonly ok: boolean; readonly error?: string; readonly page: LabelPage };

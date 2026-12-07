@@ -3,22 +3,26 @@ import { definitionPageTitle } from '../shared/breadcrumb';
 import { setGlyph } from '../shared/glyph';
 import { t } from '../shared/i18n';
 import { definitionKey, scopeNames } from './attributeDefinitionFields';
+import type { DbcAttributeObjectType } from '../../core/dbc/database';
 import { button, el } from './valueLabelGrid';
 
 export const categories: Record<CommonSection, string> = {
-  network: t('Whole DBC', 'DBC 全体'), nodes: t('Nodes', 'ノード'), tables: t('Value tables', '値テーブル'),
+  network: t('Whole DBC', 'DBC 全体'), tables: t('Value tables', '値テーブル'),
   environment: t('Environment variables', '環境変数'), independent: t('Independent Signals', '独立シグナル'),
 };
-const icons: Record<CommonSection, string> = { network: 'globe', nodes: 'circuit-board', tables: 'symbol-enum',
+const icons: Record<CommonSection, string> = { network: 'globe', tables: 'symbol-enum',
   environment: 'symbol-variable', independent: 'pulse' };
 /** Rarely used in log analysis: listed only when the DBC has some, or while one is being added. */
 const optional: readonly CommonSection[] = ['environment', 'independent'];
 type Entry = { name: string; key: string };
 function entries(page: LabelPage): Record<CommonSection, Entry[]> {
   const named = (item: {name: string}) => ({ name: item.name, key: item.name });
+  // An attribute is found as its column: the key names it after DEFINITION_SELECTION ('@').
+  const columns = (...scopes: DbcAttributeObjectType[]) => page.attributeDefinitions.filter(item => scopes.includes(item.objectType))
+    .map(item => ({ key: '@' + definitionKey(item), name: item.name + ' · ' + t(`${scopeNames[item.objectType]} attribute`, `${scopeNames[item.objectType]}の属性`) }));
   return {
-    network: page.attributeDefinitions.map(item => ({ key: definitionKey(item), name: item.name + ' · ' + scopeNames[item.objectType] })),
-    nodes: page.nodes.map(named), tables: page.tables.map(named), environment: page.environmentVariables.map(named),
+    network: [...page.nodes.map(named), ...columns('', 'BU_')],
+    tables: page.tables.map(named), environment: [...page.environmentVariables.map(named), ...columns('EV_')],
     independent: page.independentSignals.map(item => ({ key: item.id, name: item.name })),
   };
 }
@@ -105,19 +109,34 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-properties .section-heading{margin:var(--sm-space-lg) 0 var(--sm-space-sm)}
 .definition-link{display:inline;padding:0;margin:0;border:0;background:none;font:inherit;color:var(--vscode-textLink-foreground);cursor:pointer;text-align:start}
 .definition-link:hover{text-decoration:underline;color:var(--vscode-textLink-activeForeground);background:none}
-.common-main[data-section=network]{overflow:auto}
 /* Names, comments and choices in the UI font; only number columns (table-number) keep the editor's monospace font. */
 .common-main .definition-subtable td.table-name :is(input,textarea,select,button){font-family:var(--vscode-font-family)}
 .common-records td textarea.value-text{width:100%;min-width:16em}
-.common-main[data-section=network] .common-sheet-column{flex:0 0 auto;padding:0}
-.common-main[data-section=network] .common-records{overflow:visible auto;flex:none}
-.common-main[data-section=network]>.common-sheet-column>fieldset{padding:0;margin:0}
+/* The DBC page holds two tables: its column scrolls as a whole, each table only sideways. */
+.common-main[data-section=network] .common-sheet-column{overflow:auto}
+.common-main[data-section=network] .common-records{overflow:auto hidden;flex:none}
 .network-overview{max-width:60em}
 .network-overview h3{margin:0 0 var(--sm-space-sm);font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold)}
 .network-identity{display:grid;grid-template-columns:minmax(5em,12em) minmax(0,1fr);gap:var(--sm-space-md)}
 .network-identity textarea{resize:vertical}
 .network-overview label{margin:0 0 var(--sm-space-sm)}
 .common-records td .attribute-value{white-space:nowrap}
+.common-records th.attribute-column{cursor:pointer;white-space:nowrap}
+.common-records th.attribute-column:hover{background:var(--vscode-list-hoverBackground)}
+.common-records th.selected-column{background:var(--vscode-list-activeSelectionBackground,var(--table-selected,#cce4f7));color:var(--vscode-list-activeSelectionForeground,inherit)}
+.common-records th.attribute-column:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}
+.common-records th .add-column{border:0;background:transparent;color:var(--vscode-textLink-foreground);font:inherit;font-weight:var(--sm-weight-semibold);padding:0;cursor:pointer;white-space:nowrap}
+.common-records th .add-column:hover{color:var(--vscode-textLink-activeForeground);text-decoration:underline;background:transparent}
+.network-overview-box{flex:none;margin-bottom:var(--sm-space-md)}
+.definition-form{display:flex;flex-direction:column;gap:var(--sm-space-sm);padding-top:var(--sm-space-md)}
+.definition-form h2{margin:0;overflow-wrap:anywhere}
+.definition-form .definition-scope{margin:0 0 var(--sm-space-sm);color:var(--vscode-descriptionForeground)}
+.definition-form [hidden]{display:none}
+.definition-form .field>span{display:block;margin-bottom:var(--sm-space-2xs)}
+.definition-form :is(input,select,textarea){width:100%}
+.definition-form [data-problem],.definition-form :has(>[data-problem]){outline:1px solid var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground,#e51400));background:var(--vscode-inputValidation-errorBackground,rgba(229,20,0,.1))}
+.definition-form .definition-status{margin:0;color:var(--vscode-errorForeground,#e51400);white-space:normal}
+.definition-form .definition-status:empty{display:none}
 .common-records td:has([data-problem]){background:var(--vscode-inputValidation-errorBackground,rgba(229,20,0,.1));box-shadow:inset 0 0 0 1px var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground,#e51400))}
 .common-records td .attribute-value :is(input,select){min-width:8em}
 .common-main>#app{flex:1;min-height:0;overflow:clip}
@@ -129,10 +148,10 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .value-tables{flex:1;min-height:0;min-width:0;overflow:auto}
 .value-table-index td{vertical-align:top}
 .value-table-index td:nth-child(2){min-width:0}
-:is(.value-table-index,.common-records) .value-preview{display:block;text-align:start;width:100%;height:var(--sm-control-height-compact);padding:0 var(--sm-space-xs);border:0;background:transparent;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:text}
-:is(.value-table-index,.common-records) .value-pair{margin-inline-end:var(--sm-space-md)}
-:is(.value-table-index,.common-records) .value-preview small,.value-table-index small,.value-ref-count:disabled{color:var(--vscode-descriptionForeground)}
-:is(.value-table-index,.common-records) td textarea.value-text:not([hidden]){white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(9 * var(--sm-control-height-compact));scrollbar-width:thin}
+:is(.value-table-index,.common-records,.definition-form) .value-preview{display:block;text-align:start;width:100%;height:var(--sm-control-height-compact);padding:0 var(--sm-space-xs);border:0;background:transparent;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:text}
+:is(.value-table-index,.common-records,.definition-form) .value-pair{margin-inline-end:var(--sm-space-md)}
+:is(.value-table-index,.common-records,.definition-form) .value-preview small,.value-table-index small,.value-ref-count:disabled{color:var(--vscode-descriptionForeground)}
+.definition-form textarea.value-text:not([hidden]),:is(.value-table-index,.common-records) td textarea.value-text:not([hidden]){white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(9 * var(--sm-control-height-compact));scrollbar-width:thin}
 .value-table-index .name-match,.value-table-index mark{background:var(--vscode-editor-findMatchHighlightBackground,var(--table-selected));color:inherit}
 .value-table-index .value-ref-count{border:0;background:transparent;color:inherit;font:inherit;padding:0 var(--sm-space-xs)}
 .value-table-index .actions button{opacity:0}.value-table-index tr:is(:hover,:focus-within) .actions button{opacity:1}

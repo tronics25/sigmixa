@@ -5,31 +5,10 @@ import type { FrameDefinitionEditor } from './frameDefinitionEditor';
 import { networkFields } from '../../core/dbc/commonMetadata';
 import { applyDefinitionIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import * as vscode from 'vscode';
-import type { DbcAttributeObjectType, DbcAttributes, DbcNodeAttributes } from '../../core/dbc/database';
-import type { ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
 import type { AttributeDefined, LabelMessage, LabelPage, CommonSaveResult, CommonListState, ValueTableUse } from './labelProtocol';
-
-/** How many objects have each attribute set, by JSON [objectType, name]: shown beside definitions whose values are set elsewhere. */
-function attributeCounts(project: ProjectStore['current']): Record<string, number> {
-  const counts: Record<string, number> = {};
-  const add = (type: DbcAttributeObjectType, attributes: DbcAttributes | undefined) => {
-    for (const name of Object.keys(attributes ?? {})) { const key = JSON.stringify([type, name]); counts[key] = (counts[key] ?? 0) + 1; }
-  };
-  const relations = (type: DbcAttributeObjectType, values: DbcNodeAttributes | undefined) => { for (const item of Object.values(values ?? {})) add(type, item); };
-  const db = project.database;
-  add('', db?.attributes);
-  for (const node of db?.nodes ?? []) add('BU_', node.attributes);
-  for (const variable of db?.environmentVariables ?? []) { add('EV_', variable.attributes); relations('BU_EV_REL_', variable.nodeAttributes); }
-  const signals = (items: readonly ManualSignalDefinition[]) => { for (const signal of items) { add('SG_', signal.attributes); relations('BU_SG_REL_', signal.nodeAttributes); } };
-  signals(db?.independentSignals ?? []);
-  for (const frame of [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)]) {
-    add('BO_', frame.attributes); relations('BU_BO_REL_', frame.nodeAttributes); signals(frame.signals);
-  }
-  return counts;
-}
 
 export class CommonDefinitionsEditor implements vscode.Disposable {
   private common?: vscode.WebviewPanel;
@@ -50,12 +29,6 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
 
   private get page(): LabelPage {
     const db = this.store.current.database;
-    const frames = this.store.current.frames.map(frame => {
-      const senders = new Set(frame.extraTransmitters);
-      if (frame.transmitter) senders.add(frame.transmitter);
-      return { id: frame.id, name: frame.name, canId: formatCanId(frame.canId, frame.extended), senders: [...senders],
-        signals: frame.signals.filter(signal => signal.receivers?.length).map(signal => ({ id: signal.id, name: signal.name, receivers: signal.receivers! })) };
-    });
     const tableUses: ValueTableUse[] = [];
     for (const level of [{id:undefined,name:'',frames:this.store.current.frames}, ...(this.store.current.analysisGroups ?? [])]) {
       for (const frame of level.frames) for (const signal of frame.signals) {
@@ -66,7 +39,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     for (const signal of db?.independentSignals ?? []) {
       if (signal.labelSource) tableUses.push({table:signal.labelSource.table,signalId:signal.id,label:signal.name});
     }
-    return { type: 'common', tableUses, attributeCounts: attributeCounts(this.store.current), frames, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], independentSignals: db?.independentSignals ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], network: networkFields(db), attributeDefinitions: db?.attributeDefinitions ?? [] };
+    return { type: 'common', tableUses, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], independentSignals: db?.independentSignals ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], network: networkFields(db), attributeDefinitions: db?.attributeDefinitions ?? [] };
   }
 
   open(): void {
