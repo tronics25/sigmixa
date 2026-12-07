@@ -37,6 +37,8 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
   }, { remaining: labels.indexOf('COMMENT') });
   const records = sheet.viewport; records.classList.add('common-records');
   sheet.table.setAttribute('aria-label', t('Nodes', 'ノード'));
+  sheet.table.classList.add('node-table');
+  if (j1939) sheet.table.dataset.sourceAddress = '';
   interface Entry {
     readonly row: HTMLTableRowElement; readonly name: HTMLInputElement;
     saved(): boolean; dirty(): boolean; blank(): boolean; edit(): CommonRowEdit; setsAddress(): boolean;

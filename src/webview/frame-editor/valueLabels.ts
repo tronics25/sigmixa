@@ -51,7 +51,7 @@ function card(title: string, ...content: HTMLElement[]): HTMLElement {
 function render(retainScroll = false): void {
   const scrollTop = retainScroll ? scroller?.scrollTop ?? 0 : 0;
   const shell = definitionShell(page, listState, 'network', () => {}, () => leave(() => api.postMessage({ type: 'openWorkspace' })));
-  shell.main.classList.add('definition-page');
+  shell.host.classList.add('common-page'); shell.main.classList.add('definition-page');
   app.replaceChildren(shell.host);
   scroller = shell.main;
   const status = el('div'); status.setAttribute('role', 'status');
@@ -82,7 +82,9 @@ function render(retainScroll = false): void {
     if (use.frameId) leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId!, signalId: use.signalId, groupId: use.groupId }));
     else leave(() => api.postMessage({ type: 'openSection', section: 'independent', listState: { section: 'independent', key: use.signalId } }));
   });
-  shell.main.append(card('NETWORK', network.host), card('NODES', nodes.records), card('VALUE TABLES', tables.records), feedback);
+  const container = el('div'); container.className = 'common-container';
+  container.append(card('NETWORK', network.host), card('NODES', nodes.records), card('VALUE TABLES', tables.records), feedback);
+  shell.main.append(container);
   shell.main.scrollTop = scrollTop;
 
   const valid = () => nodes.valid() && tables.valid();

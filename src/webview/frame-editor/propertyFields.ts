@@ -36,11 +36,16 @@ export function nodeField(caption: string, names: readonly string[], available: 
   return group;
 }
 
-/** HEX attributes are shown and typed as 0x…; parseAttributeValue reads both forms. */
+/**
+ * HEX attributes are shown and typed as 0x…, padded to the digits of their maximum (0x03 for a byte);
+ * parseAttributeValue reads both forms.
+ */
 export function attributeText(definition: DbcAttributeDefinition | undefined, value: DbcAttributeValue | undefined): string {
   if (value === undefined) return '';
-  return definition?.valueType === 'HEX' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-    ? '0x' + value.toString(16).toUpperCase() : String(value);
+  if (definition?.valueType !== 'HEX' || typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return String(value);
+  const maximum = definition.maximum;
+  const digits = typeof maximum === 'number' && Number.isSafeInteger(maximum) && maximum > 0 ? maximum.toString(16).length : 0;
+  return '0x' + value.toString(16).toUpperCase().padStart(digits, '0');
 }
 
 export function attributeInput(definition: DbcAttributeDefinition | undefined, value: DbcAttributeValue | undefined, update: (next: DbcAttributeValue | undefined) => void, optional = false, live = false): HTMLInputElement | HTMLSelectElement {
