@@ -19,7 +19,7 @@ import { CommonDefinitionsEditor } from '../frame-editor/commonDefinitionsEditor
 import { FrameDefinitionEditor, type NewFramePrefill } from '../frame-editor/frameDefinitionEditor';
 import { PluginManager } from '../plugins/pluginManager';
 import { PluginEditor } from '../plugin-editor/pluginEditor';
-import { decodeDbcText, exportDbc, importDbc } from '../../core/dbc/dbc';
+import { decodeDbcText, encodeDbcText, exportDbc, importDbc } from '../../core/dbc/dbc';
 import { hasCommonDbcDefinitions, mergeDbcDatabase } from '../../core/dbc/database';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { ClipDefinition } from '../../core/project/schema';
@@ -445,11 +445,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const result = exportDbc(candidates, projectStore.current.database, { selection: Boolean(selectedId) });
       writeDbcDiagnostics(dbcOutput, result.diagnostics);
       if (!commonOnly && result.frameCount === 0) { void vscode.window.showErrorMessage(t('No valid CAN Frame definitions could be exported. See “SigMixa DBC” output for details.', "有効なフレーム定義をエクスポートできませんでした。詳細は「SigMixa DBC」出力を確認してください。")); dbcOutput.show(true); return; }
+      // Written in the encoding chosen in Common Definitions (the one the DBC was read in, unless changed).
+      const encoding = projectStore.current.database?.sourceEncoding ?? 'utf-8';
+      const encoded = encodeDbcText(result.text, encoding);
+      if ('unsupported' in encoded) {
+        const name = { 'utf-8': 'UTF-8', shift_jis: 'Shift_JIS', 'windows-1252': 'Windows-1252' }[encoding];
+        void vscode.window.showErrorMessage(t(`“${encoded.unsupported}” cannot be written in ${name}. Change the encoding in Common Definitions.`, `「${encoded.unsupported}」は ${name} で書き出せません。共通定義で文字コードを変更してください。`));
+        return;
+      }
       const root = vscode.workspace.workspaceFolders?.[0]?.uri;
       const target = await vscode.window.showSaveDialog({ title: selectedId ? t('Export CAN Frame as DBC', "フレームをDBCとしてエクスポート") : t('Export CAN Frames as DBC', "フレームをDBCとしてエクスポート"), defaultUri: root ? vscode.Uri.joinPath(root, selectedId ? `${dbcFileName(candidates[0].name)}.dbc` : 'sigmixa-frames.dbc') : undefined, filters: { 'CAN database': ['dbc'] } });
       if (!target) return;
       try {
-        await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(result.text));
+        await vscode.workspace.fs.writeFile(target, encoded.bytes);
         const warnings = result.diagnostics.filter((item) => item.severity !== 'info').length;
         const exportedCount = result.frameCount;
         if (commonOnly) void vscode.window.showInformationMessage(t(`Exported common definitions to ${target.path.split('/').pop()}.`, `${target.path.split('/').pop()}に共通定義を書き出しました。`));

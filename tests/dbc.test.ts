@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { dbcStartToManual, decodeDbcBytes, exportDbc, importDbc, manualStartToDbc } from '../src/core/dbc/dbc';
+import { dbcStartToManual, decodeDbcBytes, decodeDbcText, encodeDbcText, exportDbc, importDbc, manualStartToDbc } from '../src/core/dbc/dbc';
 import { decodeManualFrame } from '../src/core/manual/manualDecoder';
 import { parseProjectJson, serializeProject, migrateProject, CURRENT_PROJECT_SCHEMA_VERSION } from '../src/core/project/schema';
 
@@ -221,4 +221,18 @@ test('a Shift_JIS DBC whose only Japanese is a single kanji unit is read as Shif
   assert.equal(importDbc(decodeDbcBytes(bytes)).frames[0].signals[0].unit, '秒');
   // Windows-1252 letters and symbols still read as Windows-1252.
   assert.equal(decodeDbcBytes(Buffer.from('"°C" "Länge" "Größe"', 'latin1')), '"°C" "Länge" "Größe"');
+});
+
+test('DBC text is exported in the chosen encoding and read back the same', () => {
+  const text = 'CM_ BU_ ECM "エンジン制御 ①";\r\nCM_ BU_ TCM "Länge °C";\r\n';
+  const sjis = encodeDbcText(text.replace('Länge °C', '変速機'), 'shift_jis');
+  assert.ok('bytes' in sjis);
+  assert.deepEqual(decodeDbcText(sjis.bytes), { text: text.replace('Länge °C', '変速機'), encoding: 'shift_jis' });
+  assert.deepEqual([...(encodeDbcText('ｱ', 'shift_jis') as { bytes: Uint8Array }).bytes], [0xb1]);
+  const latin = encodeDbcText('CM_ "Länge °C";', 'windows-1252');
+  assert.ok('bytes' in latin);
+  assert.deepEqual(decodeDbcText(latin.bytes), { text: 'CM_ "Länge °C";', encoding: 'windows-1252' });
+  assert.deepEqual(encodeDbcText('CM_ "Länge";', 'shift_jis'), { unsupported: 'ä' });
+  assert.deepEqual(encodeDbcText('温度', 'windows-1252'), { unsupported: '温' });
+  assert.deepEqual([...(encodeDbcText('é', 'utf-8') as { bytes: Uint8Array }).bytes], [0xc3, 0xa9]);
 });

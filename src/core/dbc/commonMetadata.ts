@@ -1,14 +1,15 @@
 import { parseAttributeValue } from './attributeEditing';
-import { compactDbcDatabase, type DbcAttributes, type DbcDatabase, type DbcNode } from './database';
+import { compactDbcDatabase, DBC_SOURCE_ENCODINGS, type DbcAttributes, type DbcDatabase, type DbcNode } from './database';
 import { NO_NODE } from './dbcText';
 
-export type NetworkFields = Pick<DbcDatabase, 'version' | 'comment' | 'attributes'>;
+/** The network as Common Definitions edits it; sourceEncoding is also the encoding a DBC is exported in. */
+export type NetworkFields = Pick<DbcDatabase, 'version' | 'comment' | 'attributes' | 'sourceEncoding'>;
 export type CommonMetadataEdit =
   | { readonly type: 'saveNetwork'; readonly before: NetworkFields; readonly value: NetworkFields }
   | { readonly type: 'saveNode'; readonly before?: DbcNode; readonly value: DbcNode };
 
 export function networkFields(database: DbcDatabase = {}): NetworkFields {
-  return { version: database.version, comment: database.comment, attributes: database.attributes };
+  return { version: database.version, comment: database.comment, attributes: database.attributes, sourceEncoding: database.sourceEncoding };
 }
 
 export function applyCommonMetadata(database: DbcDatabase = {}, edit: CommonMetadataEdit):
@@ -26,9 +27,10 @@ export function applyCommonMetadata(database: DbcDatabase = {}, edit: CommonMeta
     }
   }
   if (edit.type === 'saveNetwork') {
-    const { version, comment } = edit.value;
+    const { version, comment, sourceEncoding } = edit.value;
     if (version && /[\r\n]/.test(version)) return { error: 'version' };
-    return { database: compactDbcDatabase({ ...database, version, comment, attributes }) };
+    if (sourceEncoding !== undefined && !DBC_SOURCE_ENCODINGS.includes(sourceEncoding)) return { error: 'attribute' };
+    return { database: compactDbcDatabase({ ...database, version, comment, attributes, sourceEncoding }) };
   }
   const { name, comment } = edit.value;
   if (!node && (!name.trim() || name.trim() !== name || /[\r\n]/.test(name) || name === NO_NODE)) return { error: 'nodeName' };

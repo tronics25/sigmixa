@@ -56,6 +56,44 @@ export function decodeDbcText(bytes: Uint8Array): { readonly text: string; reado
   return japanese !== undefined && (readsAsJapanese(japanese) || hasCommonKanji(bytes)) ? { text: japanese, encoding: 'shift_jis' } : { text: new TextDecoder('windows-1252').decode(bytes), encoding: 'windows-1252' };
 }
 
+const encoderTables = new Map<DbcSourceEncoding, ReadonlyMap<string, readonly number[]>>();
+/** The bytes of each character in an encoding, found by decoding every byte sequence it has. */
+function encoderTable(encoding: Exclude<DbcSourceEncoding, 'utf-8'>): ReadonlyMap<string, readonly number[]> {
+  let table = encoderTables.get(encoding);
+  if (table) return table;
+  const result = new Map<string, number[]>();
+  const decoder = new TextDecoder(encoding, { fatal: true });
+  const add = (bytes: number[]) => {
+    let text: string;
+    try { text = decoder.decode(new Uint8Array(bytes)); } catch { return; }
+    // A character with two codes keeps the first, as encoders do (NEC rows 0xED-0xEE come after the IBM ones they repeat).
+    if (text.length && text !== '\ufffd' && !result.has(text)) result.set(text, bytes);
+  };
+  for (let byte = 0; byte < 0x80; byte++) result.set(String.fromCharCode(byte), [byte]);
+  if (encoding === 'windows-1252') for (let byte = 0x80; byte < 0x100; byte++) add([byte]);
+  else {
+    for (let byte = 0xa1; byte <= 0xdf; byte++) add([byte]);
+    const leads = [...range(0x81, 0x9f), ...range(0xe0, 0xec), ...range(0xef, 0xfc), 0xed, 0xee];
+    for (const lead of leads) for (const trail of [...range(0x40, 0x7e), ...range(0x80, 0xfc)]) add([lead, trail]);
+  }
+  table = result; encoderTables.set(encoding, table);
+  return table;
+}
+function range(from: number, to: number): number[] { return Array.from({ length: to - from + 1 }, (_, index) => from + index); }
+
+/** The DBC text in the chosen encoding, or the first character it cannot write. */
+export function encodeDbcText(text: string, encoding: DbcSourceEncoding = 'utf-8'): { readonly bytes: Uint8Array } | { readonly unsupported: string } {
+  if (encoding === 'utf-8') return { bytes: new TextEncoder().encode(text) };
+  const table = encoderTable(encoding);
+  const bytes: number[] = [];
+  for (const character of text) {
+    const code = table.get(character);
+    if (!code) return { unsupported: character };
+    bytes.push(...code);
+  }
+  return { bytes: Uint8Array.from(bytes) };
+}
+
 /**
  * A common (JIS level 1) kanji, such as a unit written as "秒" alone: its lead byte 0x88-0x9F is, in Windows-1252, a
  * rarely used punctuation mark (the "•" of "•b"), while Windows-1252 letters such as "ä" fall on other lead bytes.

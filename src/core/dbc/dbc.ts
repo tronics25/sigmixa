@@ -5,4 +5,4 @@
 export { importDbc, type DbcImportOptions, type DbcImportResult } from './dbcParse';
 export { exportDbc, type DbcExportOptions, type DbcExportResult } from './dbcWrite';
 export { readDbcStatements, type DbcStatement } from './dbcStatements';
-export { dbcStartToManual, decodeDbcBytes, decodeDbcText, manualStartToDbc, sendModeOfDbc } from './dbcText';
+export { dbcStartToManual, decodeDbcBytes, decodeDbcText, encodeDbcText, manualStartToDbc, sendModeOfDbc } from './dbcText';

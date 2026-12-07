@@ -70,7 +70,7 @@ export function commonSheet(section: SheetKind, page: LabelPage, selected: strin
     if (section === 'network') {
       let before = page.network, attributes = before.attributes;
       return { cells: [], attributes: { get: () => attributes, set: next => { attributes = next; } },
-        edit: () => ({ type: 'saveNetwork', before, value: { ...actions.overview?.(), attributes } }),
+        edit: () => ({ type: 'saveNetwork', before, value: { ...before, ...actions.overview?.(), attributes } }),
         saved(next, edit) { if (edit.type === 'saveNetwork') before = next.network; },
         detail() {} };
     }
