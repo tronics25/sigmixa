@@ -16,10 +16,14 @@ export function definitionShell(page: LabelPage, _state: CommonListState, sectio
     ...(next.workspaceName ? [{ label: next.workspaceName, open: openWorkspace }] : []),
     ...(section === 'independent' ? [{ label: title, open: () => open('network') }, { label: t('Independent Signals', '独立シグナル') }] : [{ label: title }]),
   ];
-  head.append(definitionPageTitle(crumbs(page)));
+  // The title row: breadcrumbs, then tags the page puts beside them.
+  const row = el('div'); row.className = 'common-title-row';
+  const tags = el('span'); tags.className = 'common-tags';
+  row.append(definitionPageTitle(crumbs(page)), tags);
+  head.append(row);
   const main = el('section'); main.className = 'common-main';
   host.append(head, main);
-  return { host, main, update(next: LabelPage): void { head.replaceChildren(definitionPageTitle(crumbs(next))); }, lock(value: boolean) {
+  return { host, main, tags, update(next: LabelPage): void { row.firstElementChild!.replaceWith(definitionPageTitle(crumbs(next))); }, lock(value: boolean) {
     head.querySelectorAll('button').forEach(control => { control.disabled = value; });
   } };
 }
@@ -37,7 +41,12 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 /* Common Definitions: one centered column of cards. Columns have fixed widths, so typing never moves them. */
 .common-page{--common-border:var(--vscode-panel-border,rgba(128,128,128,.35));--common-card:var(--vscode-sideBar-background,var(--vscode-editor-background))}
 .common-page>header{padding:18px 22px 0}
-.common-page>header>h1{max-width:1040px;margin:0 auto;padding-bottom:10px;border-bottom:1px solid var(--common-border)}
+.common-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.common-title-row>h1{margin:0}
+.common-tags{display:inline-flex;flex-wrap:wrap;gap:6px}
+.common-tags:empty{display:none}
+.common-tag{display:inline-flex;align-items:center;padding:1px 8px;border-radius:var(--sm-radius-legacy-9);background:var(--vscode-badge-background,rgba(128,128,128,.2));color:var(--vscode-badge-foreground,inherit);font-size:var(--sm-font-caption);white-space:nowrap}
+.common-page>header>.common-title-row{max-width:1040px;margin:0 auto;padding-bottom:10px;border-bottom:1px solid var(--common-border)}
 .common-page>.common-main{padding:16px 22px 40px}
 .common-container{width:100%;max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
 .common-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;background:var(--common-card);border:1px solid var(--common-border);border-radius:var(--sm-radius-card)}
@@ -72,7 +81,7 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .value-table-index .value-preview{display:flex!important;flex-wrap:wrap;gap:4px;align-items:center;width:100%;min-height:24px;height:auto!important;padding:2px 6px!important;border:1px solid transparent!important;border-radius:3px;background:transparent;white-space:normal!important;cursor:text}
 .value-table-index .value-preview:hover{border-color:var(--common-border)!important;background:var(--vscode-input-background)}
 .value-table-index .value-pair{font-size:var(--sm-font-caption);padding:1px 6px;border-radius:3px;background:var(--common-card);border:1px solid var(--common-border);white-space:nowrap;margin:0!important}
-.value-table-index .value-pair>small{color:var(--vscode-textLink-foreground)!important;font-weight:var(--sm-weight-semibold);font-size:inherit}
+.common-card .value-table-index .value-pair>small{color:var(--vscode-textLink-foreground,#3794ff)!important;font-weight:var(--sm-weight-semibold);font-size:inherit}
 .value-table-index .value-pair>small::after{content:":"}
 :is(.value-table-index,.common-records) [role=status]{white-space:normal;color:var(--vscode-errorForeground)}
 .value-table-index [hidden]{display:none!important}

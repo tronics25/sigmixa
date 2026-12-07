@@ -40,7 +40,8 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
   sheet.table.classList.add('node-table');
   if (j1939) sheet.table.dataset.sourceAddress = '';
   interface Entry {
-    readonly row: HTMLTableRowElement; readonly name: HTMLInputElement;
+    readonly row: HTMLTableRowElement; readonly name: HTMLInputElement; readonly sa: HTMLInputElement | HTMLSelectElement;
+    address(): unknown;
     saved(): boolean; dirty(): boolean; blank(): boolean; edit(): CommonRowEdit; setsAddress(): boolean;
     prepare(): { edit: CommonRowEdit; saved(next: LabelPage): void };
     problem(): string | undefined;
@@ -86,7 +87,8 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     });
     name.addEventListener('blur', commitName);
     const entry: Entry = {
-      row, name,
+      row, name, sa,
+      address: () => attributes?.[SOURCE_ADDRESS],
       saved: () => !!before,
       dirty: () => revision !== savedRevision,
       blank: () => !before && !name.value && !comment.value && !attributes,
@@ -126,8 +128,23 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     if (index < 0) return;
     entries.splice(index, 1); entry.row.remove(); sheet.fitColumns();
   }
+  /** A new node starts named ECU_<n> and, on J1939, with the first free source address from 0x31. */
   function add(): void {
     const entry = entries.find(item => item.blank()) ?? append();
+    if (entry.blank()) {
+      const names = new Set([...page.nodes.map(node => node.name), ...entries.map(item => item.name.value.trim())]);
+      let n = 1; while (names.has('ECU_' + n)) n++;
+      entry.name.value = 'ECU_' + n;
+      entry.name.dispatchEvent(new Event('input', { bubbles: true }));
+      if (j1939) {
+        const used = new Set(entries.map(item => item.address()));
+        let value = 0x31; while (used.has(value) && value < 0xFD) value++;
+        if (!used.has(value)) {
+          entry.sa.value = '0x' + value.toString(16).toUpperCase();
+          entry.sa.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
+    }
     focusTableInput(entry.name);
     entry.row.scrollIntoView({ block: 'nearest' });
   }

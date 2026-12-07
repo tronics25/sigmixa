@@ -82,6 +82,9 @@ function render(retainScroll = false): void {
     if (use.frameId) leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId!, signalId: use.signalId, groupId: use.groupId }));
     else leave(() => api.postMessage({ type: 'openSection', section: 'independent', listState: { section: 'independent', key: use.signalId } }));
   });
+  const tags = () => shell.tags.replaceChildren(...[...network.summary(), page.nodes.length + ' Nodes', page.tables.length + ' Value Tables']
+    .map(text => { const tag = el('span', text); tag.className = 'common-tag'; return tag; }));
+  tags(); network.host.addEventListener('change', tags);
   const container = el('div'); container.className = 'common-container';
   container.append(card('NETWORK', network.host), card('NODES', nodes.records), card('VALUE TABLES', tables.records), feedback);
   shell.main.append(container);
@@ -103,7 +106,7 @@ function render(retainScroll = false): void {
     if (!edits.length) { dirty = false; return; }
     pending = { revision, rejected: () => parts.forEach(part => part.rejected?.()), saved(next) {
       parts.forEach(part => part.saved(next));
-      shell.update(next);
+      shell.update(next); tags();
       if (isJ1939(next.network.attributes?.ProtocolType) !== shownJ1939) rerender = true;
     } };
     api.postMessage({ type: 'saveCommonRows', edits, selected: '' });

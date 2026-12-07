@@ -54,7 +54,7 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     function showEntries(): void {
       const cell = entriesRow!.cells[0];
       cell.replaceChildren();
-      grid(cell, values.values(), next => { values.replace(next); change(); });
+      grid(cell, values.values(), next => { values.replace(next); change(); }, undefined, undefined, false, 'NewState');
     }
     function setOpen(open: boolean): void {
       const key = before?.name ?? name.value;
@@ -155,10 +155,16 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     sheet.fitColumns();
   }
   function append(before?:Table) { const entry = create(before); entries.push(entry); return entry; }
+  /** A new table starts as SW<n> with 0:OFF and 1:ON, its name selected for typing. */
   function addRow(column = 0) {
     let next = entries.find(e=>e.blank());
     if (!next) next = append();
-    if (column === 1) next.values.edit(); else next.name.focus();
+    if (next.blank()) {
+      const names = new Set([...page.tables.map(table => table.name), ...entries.map(e => e.name.value)]);
+      let n = 1; while (names.has('SW' + n)) n++;
+      next.name.value = 'SW' + n; next.values.replace({'0':'OFF','1':'ON'}); next.change();
+    }
+    if (column === 1) next.values.edit(); else { next.name.focus(); next.name.select(); }
     next.row.scrollIntoView({block:'nearest'});
   }
   function paste(start: number, column: number, cells: readonly (readonly string[])[]): void {

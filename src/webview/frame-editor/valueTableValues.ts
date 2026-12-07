@@ -66,20 +66,12 @@ export function valueTableValues(initial: Labels, changed: () => void) {
     }
     input.focus(); grow();
   }
-  let returningToPreview = false;
-  preview.onfocus = () => {
-    if (returningToPreview) return;
-    edit(); input.select();
-  };
+  // Focus alone (selecting the row, moving through the table) keeps the chips; a click, Enter or F2 opens the text.
   function finish(cancel: boolean, focus: boolean) {
     if (input.hidden || (!cancel && !valid)) return;
     if (cancel && input.value !== original) { input.value = original; check(); changed(); }
     input.hidden = true; preview.hidden = false; display(query);
-    if (focus) {
-      returningToPreview = true;
-      preview.focus();
-      returningToPreview = false;
-    }
+    if (focus) preview.focus();
   }
   input.oninput = event => {
     const typed = event as InputEvent;
@@ -99,8 +91,9 @@ export function valueTableValues(initial: Labels, changed: () => void) {
     if (isTableComposition(event)) return;
     if (event.key === 'Escape') {
       event.preventDefault(); finish(true,true);
-    } else if (event.key === 'Enter' && !valid) {
-      event.preventDefault();
+    } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      // Enter shows the chips again; an invalid list stays open until it is fixed. Shift+Enter starts a new line.
+      event.preventDefault(); finish(false,true);
     }
   };
   input.onblur = () => finish(false,false);

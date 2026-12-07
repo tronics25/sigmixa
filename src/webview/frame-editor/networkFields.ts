@@ -45,6 +45,8 @@ export function networkFields(page: LabelPage, changed: () => void) {
     host,
     /** The protocol chosen, which decides whether nodes show their source address. */
     protocol: () => protocol.value,
+    /** What the page title shows as tags: protocol, bus type and encoding as chosen. */
+    summary: () => [protocol, bus, encoding].map(select => select.selectedOptions[0]?.text ?? select.value),
     dirty: () => revision !== savedRevision,
     prepare() {
       let attributes = before.attributes;
