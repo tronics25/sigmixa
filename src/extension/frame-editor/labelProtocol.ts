@@ -8,9 +8,9 @@ import type { ManualSignalDefinition } from '../../core/manual/manualDefinition'
 export type Labels = Readonly<Record<string, string>>;
 export type LabelEdit = { readonly source: 'individual'; readonly values: Labels } | { readonly source: 'table'; readonly name: string };
 export type LabelTarget = Pick<ManualSignalDefinition, 'id' | 'name' | 'signedness' | 'lengthBits' | 'valueLabels' | 'labelSource'>;
-/** 'network' is the page for the whole DBC: its overview, the network's attributes and its nodes with theirs. */
-export type CommonSection = 'tables' | 'network' | 'environment' | 'independent';
-export interface CommonListState { query?: string; tableQuery?: string; section?: CommonSection; key?: string }
+/** Common Definitions is one page ('network'); independent Signals open below it. */
+export type CommonSection = 'network' | 'independent';
+export interface CommonListState { section?: CommonSection; key?: string }
 export interface ValueTableUse {
   readonly table: string;
   readonly label: string;

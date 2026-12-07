@@ -1,0 +1,160 @@
+import { sameDefault } from '../../core/dbc/attributeDefinitionEdit';
+import { withAttribute } from '../../core/dbc/attributeEditing';
+import type { DbcAttributeDefinition, DbcAttributes, DbcNode } from '../../core/dbc/database';
+import type { CommonRowEdit, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import { t } from '../shared/i18n';
+import { textCell } from './definitionRow';
+import { deleteRowButton, focusTableInput, frameTable } from './frameTable';
+import { attributeInput } from './propertyFields';
+import { el } from './valueLabelGrid';
+
+/** The node attribute J1939 DBCs keep a node's source address in (Vector's J1939 template). */
+export const SOURCE_ADDRESS = 'NmStationAddress';
+/** How the source address is defined when a DBC has no definition yet: a byte, 0xFE (no address) by default. */
+function sourceAddressDefinition(page: LabelPage): DbcAttributeDefinition {
+  const shared = page.attributeDefinitions.find(def => sameDefault(def, { name: SOURCE_ADDRESS, objectType: 'BU_' }))?.default;
+  return { name: SOURCE_ADDRESS, objectType: 'BU_', valueType: 'HEX', minimum: 0, maximum: 255, default: shared ?? 254 };
+}
+
+export interface NodeTableActions {
+  changed(): void;
+  changeIdentity(message: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement): void;
+}
+
+/**
+ * The nodes: name, the source address when the network is J1939, and comment. A saved node's name renames it
+ * (with its references) once Enter is pressed or the cell is left; the trash button deletes it after the extension asks.
+ */
+export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableActions) {
+  const defined = page.attributeDefinitions.find(def => def.objectType === 'BU_' && def.name === SOURCE_ADDRESS);
+  const address = defined ?? sourceAddressDefinition(page);
+  /** The page as last saved: the source address may have been defined since it was drawn. */
+  let latest = page;
+  const labels = j1939 ? ['NAME', 'SA', 'COMMENT', ''] : ['NAME', 'COMMENT', ''];
+  const sheet = frameTable(labels, j1939 ? [1] : [], {
+    addLabel: t('+ Add node', '＋ ノードを追加'), append: () => add(),
+    paste, restore: input => input.dispatchEvent(new Event('input', { bubbles: true })),
+  }, { remaining: labels.indexOf('COMMENT') });
+  const records = sheet.viewport; records.classList.add('common-records');
+  sheet.table.setAttribute('aria-label', t('Nodes', 'ノード'));
+  interface Entry {
+    readonly row: HTMLTableRowElement; readonly name: HTMLInputElement;
+    saved(): boolean; dirty(): boolean; blank(): boolean; edit(): CommonRowEdit; setsAddress(): boolean;
+    prepare(): { edit: CommonRowEdit; saved(next: LabelPage): void };
+    problem(): string | undefined;
+  }
+  const entries: Entry[] = [];
+
+  function append(initial?: DbcNode): Entry {
+    let before = initial;
+    let attributes: DbcAttributes | undefined = before?.attributes;
+    let revision = 0, savedRevision = 0;
+    const name = textCell(t('Node name', 'ノード名'), before?.name ?? '');
+    name.required = true; name.spellcheck = false;
+    const sa = attributeInput(address, attributes?.[SOURCE_ADDRESS], next => { attributes = withAttribute(attributes, SOURCE_ADDRESS, next); }, true, true);
+    sa.setAttribute('aria-label', t('Source address', 'ソースアドレス'));
+    const comment = el('textarea'); comment.rows = 1; comment.value = before?.comment ?? '';
+    comment.setAttribute('aria-label', t('Comment', 'コメント'));
+    const remove = deleteRowButton(t('Delete node', 'ノードを削除'), () => {
+      if (before) actions.changeIdentity({ type: 'changeIdentity', target: { kind: 'node', name: before.name }, action: 'delete' }, remove);
+      else { detach(entry); }
+    });
+    remove.tabIndex = -1;
+    const row = sheet.appendRow(name, ...(j1939 ? [sa] : []), comment, remove);
+    const change = () => { revision++; actions.changed(); };
+    row.addEventListener('input', change);
+    // A saved node's name is renamed as a whole, with its references: typing it is no edit of the row.
+    const stop = (event: Event) => { if (before) event.stopPropagation(); };
+    name.addEventListener('input', stop); name.addEventListener('change', stop, true);
+    // The name sent for a rename: leaving the cell as the page is drawn again must not send it twice.
+    let sent: string | undefined;
+    name.addEventListener('input', () => { sent = undefined; });
+    const commitName = () => {
+      if (!before) return;
+      const replacement = name.value.trim();
+      if (!replacement || replacement === before.name) { name.value = before.name; return; }
+      if (replacement === sent) return;
+      sent = replacement;
+      actions.changeIdentity({ type: 'changeIdentity', target: { kind: 'node', name: before.name }, action: 'rename', replacement }, name);
+    };
+    name.addEventListener('keydown', event => {
+      if (event.isComposing || !before) return;
+      if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commitName(); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); name.value = before.name; }
+    });
+    name.addEventListener('blur', commitName);
+    const entry: Entry = {
+      row, name,
+      saved: () => !!before,
+      dirty: () => revision !== savedRevision,
+      blank: () => !before && !name.value && !comment.value && !attributes,
+      /** The node's edit, and whether it sets a source address that has no definition yet. */
+      edit(): CommonRowEdit {
+        return { type: 'saveNode', before, value: { name: before?.name ?? name.value.trim(), comment: comment.value || undefined, attributes } };
+      },
+      setsAddress: () => attributes?.[SOURCE_ADDRESS] !== undefined,
+      prepare() {
+        const sent = revision, edit = entry.edit();
+        return { edit, saved(next: LabelPage) {
+          if (edit.type !== 'saveNode') return;
+          before = next.nodes.find(node => node.name === edit.value.name);
+          attributes = before?.attributes;
+          savedRevision = sent;
+        } };
+      },
+      problem(): string | undefined {
+        if (before || entry.blank()) return undefined;
+        const typed = name.value.trim();
+        if (!typed) return t('Enter a node name.', 'ノード名を入力してください。');
+        if (page.nodes.some(node => node.name === typed) || entries.some(other => other !== entry && other.name.value.trim() === typed))
+          return t('This node already exists.', '同じ名前のノードがあります。');
+        return undefined;
+      },
+    };
+    row.addEventListener('focusout', event => {
+      if (!row.contains(event.relatedTarget as Node | null)) queueMicrotask(() => {
+        if (entry.blank() && !row.contains(document.activeElement)) detach(entry);
+      });
+    });
+    entries.push(entry);
+    return entry;
+  }
+  function detach(entry: Entry): void {
+    const index = entries.indexOf(entry);
+    if (index < 0) return;
+    entries.splice(index, 1); entry.row.remove(); sheet.fitColumns();
+  }
+  function add(): void {
+    const entry = entries.find(item => item.blank()) ?? append();
+    focusTableInput(entry.name);
+    entry.row.scrollIntoView({ block: 'nearest' });
+  }
+  function paste(start: number, column: number, cells: readonly (readonly string[])[]): void {
+    for (const [i, values] of cells.entries()) {
+      const entry = entries[start + i] ?? append();
+      values.forEach((text, offset) => {
+        const control = entry.row.cells[column + offset]?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input,textarea');
+        // A saved node is renamed only by typing its name, never by a paste.
+        if (!control || (column + offset === 0 && entry.saved())) return;
+        control.value = text; control.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+  }
+  page.nodes.forEach(node => append(node));
+  const pending = () => entries.filter(entry => entry.dirty() && !entry.blank());
+  return {
+    records,
+    problem: () => pending().map(entry => entry.problem()).find(Boolean),
+    valid: () => pending().every(entry => entry.problem() === undefined) && !records.querySelector(':invalid'),
+    /** A new node still being typed is saved once it is complete. */
+    editing: () => entries.some(entry => entry.dirty() && entry.row.contains(document.activeElement) && entry.problem() !== undefined),
+    prepare() {
+      const batch = pending().map(entry => ({ entry, ...entry.prepare() }));
+      // The first source address entered defines the attribute, before the nodes that set it.
+      const missing = !latest.attributeDefinitions.some(def => def.objectType === 'BU_' && def.name === SOURCE_ADDRESS);
+      const definition: CommonRowEdit[] = missing && batch.some(item => item.entry.setsAddress())
+        ? [{ type: 'saveDefinition', create: true, before: latest.attributeDefinitions.filter(def => sameDefault(def, address)), value: address }] : [];
+      return { edits: [...definition, ...batch.map(item => item.edit)], saved(next: LabelPage) { latest = next; batch.forEach(item => item.saved(next)); } };
+    },
+  };
+}

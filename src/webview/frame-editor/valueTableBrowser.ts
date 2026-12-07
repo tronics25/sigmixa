@@ -1,29 +1,31 @@
 import { isTableComposition } from './definitionTableInteraction';
 import { frameTable, deleteRowButton } from './frameTable';
-import { formatValueLabels, parseValueLabelText } from '../../core/manual/valueLabelText';
+import { parseValueLabelText } from '../../core/manual/valueLabelText';
 import type { CommonRowEdit, LabelPage, ValueTableUse } from '../../extension/frame-editor/labelProtocol';
 import { showActionMenu } from '../shared/contextMenu';
+import { iconButton } from '../shared/iconButton';
 import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
-import { button, el } from './valueLabelGrid';
+import { button, el, grid } from './valueLabelGrid';
 import { valueTableValues } from './valueTableValues';
 
 type Table = LabelPage['tables'][number];
-export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLElement, state: {tableQuery?: string},
-  changed: () => void, onSelect: (key: string) => void, openUse: (use: ValueTableUse) => void) {
-  const filter = textCell(t('Filter value tables','値テーブルを絞り込み'),state.tableQuery ?? '');
-  filter.type = 'search'; filter.placeholder = t('Name, RAW or label','名前・RAW・ラベル');
-  const sheet = frameTable(['NAME','VALUES','LABELS','SIGNALS',''],[2,3], {
+/** Tables whose RAW/LABEL rows are open below them, by name: they stay open while the page is drawn again. */
+const expanded = new Set<string>();
+
+/**
+ * The shared value tables: one row each with its name, its values on one line ("0:OFF, 1:ON" while edited)
+ * and how many Signals use it. The row's toggle opens its RAW/LABEL rows below it.
+ */
+export function valueTableBrowser(page: LabelPage, changed: () => void, openUse: (use: ValueTableUse) => void) {
+  const sheet = frameTable(['NAME','VALUES','SIGNALS','',''],[2], {
     addLabel: t('+ Add value table','＋ 値テーブルを追加'), append: addRow, paste,
     restore: input => input.dispatchEvent(new Event('input',{bubbles:true})),
   },{remaining:1});
   const records = sheet.viewport; records.classList.add('value-tables');
   sheet.table.classList.add('value-table-index'); sheet.table.setAttribute('aria-label',t('Value tables','値テーブル'));
-  const empty = el('div'); empty.className = 'value-table-empty muted';
-  records.append(empty);
-  heading.append(filter);
   const entries: ReturnType<typeof create>[] = [];
-  let active: ReturnType<typeof create> | undefined;
+  const byRow = new Map<HTMLTableRowElement, ReturnType<typeof create>>();
   let uses = indexUses(page.tableUses ?? []);
   function indexUses(all: readonly ValueTableUse[]) {
     const result = new Map<string,ValueTableUse[]>();
@@ -33,43 +35,47 @@ export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLEle
     }
     return result;
   }
-  sheet.onSelectionChanged(row => {
-    active = row ? entries[row.sectionRowIndex] : undefined;
-    onSelect(active?.name.value ?? '');
-  });
-  function emptyState() {
-    const none = entries.length > 0 && entries.every(entry=>entry.row.hidden);
-    empty.textContent = none ? t('No matching value tables','一致する値テーブルはありません') : '';
-    empty.hidden = !none;
-  }
   function create(before?: Table) {
     const name = textCell(t('Table name','テーブル名'),before?.name ?? '');
     name.pattern = '[A-Za-z_][A-Za-z0-9_]*'; name.required = true; name.spellcheck = false;
     name.placeholder = t('e.g. GearPosition','例: GearPosition');
     const nameBox = el('div'), status = el('div'); status.setAttribute('role','status'); nameBox.append(name,status);
     let revision = 0, savedRevision = 0, deleting = false, saving = false;
-    const values = valueTableValues(before?.values ?? {},change);
-    const count = el('span'), signals = button('',openSignals);
+    const values = valueTableValues(before?.values ?? {},() => { change(); if (entriesRow) showEntries(); });
+    const signals = button('',openSignals);
     signals.className = 'value-ref-count'; signals.setAttribute('aria-haspopup','menu');
+    const toggle = iconButton(button('', () => setOpen(!entriesRow)), 'chevron-right', t('Show RAW and labels','RAW とラベルを表示'));
+    toggle.classList.add('value-expand');
     const remove = deleteRowButton('',requestDelete);
-    signals.tabIndex = -1; remove.tabIndex = -1;
-    const row = sheet.appendRow(nameBox,values.host,count,signals,remove);
+    signals.tabIndex = -1; toggle.tabIndex = -1; remove.tabIndex = -1;
+    const row = sheet.appendRow(nameBox,values.host,signals,toggle,remove);
+    let entriesRow: HTMLTableRowElement | undefined;
+    /** The RAW/LABEL rows below the table's row; editing them edits the line above. */
+    function showEntries(): void {
+      const cell = entriesRow!.cells[0];
+      cell.replaceChildren();
+      grid(cell, values.values(), next => { values.replace(next); change(); });
+    }
+    function setOpen(open: boolean): void {
+      const key = before?.name ?? name.value;
+      if (open) {
+        expanded.add(key);
+        entriesRow = document.createElement('tr'); entriesRow.className = 'value-entries-row';
+        const cell = entriesRow.insertCell(); cell.colSpan = 5; cell.className = 'value-entries';
+        row.after(entriesRow); showEntries();
+      } else { expanded.delete(key); entriesRow?.remove(); entriesRow = undefined; }
+      iconButton(toggle, open ? 'chevron-down' : 'chevron-right', open ? t('Hide RAW and labels','RAW とラベルを閉じる') : t('Show RAW and labels','RAW とラベルを表示'));
+      toggle.setAttribute('aria-expanded', String(open));
+    }
     function change() {
-      sheet.status.textContent = ''; revision++; updateCounts(); if (active === entry) onSelect(name.value); changed();
+      sheet.status.textContent = ''; revision++; updateCounts(); changed();
     }
     function updateCounts() {
-      count.textContent = String(Object.keys(values.values()).length);
       const refs = uses.get(before?.name ?? '') ?? [];
       signals.textContent = String(refs.length); signals.disabled = !refs.length;
       signals.setAttribute('aria-label', t('Used by Signals','使用しているシグナル') + ' (' + refs.length + ')');
       remove.title = t('Delete value table '+name.value,'値テーブル「'+name.value+'」を削除');
       remove.setAttribute('aria-label',remove.title);
-    }
-    function applyFilter() {
-      const term = filter.value.trim().toLowerCase();
-      const hit = values.display(term), byName = name.value.toLowerCase().includes(term);
-      name.classList.toggle('name-match',!!term && byName);
-      row.hidden = !!before && !dirty() && !byName && !hit;
     }
     function validName() {
       const duplicate = entries.some(other=>other.name !== name && other.name.value === name.value);
@@ -98,6 +104,7 @@ export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLEle
       return {edit,saved(next:LabelPage) {
         unlock();
         if (edit.type === 'deleteTable') {detach(entry); return;}
+        if (before && before.name !== edit.name && expanded.delete(before.name)) expanded.add(edit.name);
         before = next.tables.find(table=>table.name === edit.name); savedRevision = sent; updateCounts();
       },rejected(){deleting=false;unlock();}};
     }
@@ -105,10 +112,7 @@ export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLEle
       showActionMenu([
         {label:t('Rename','名前を変更'),icon:'edit',run:()=>{name.focus(); name.select();}},
         {label:t('Edit values','値を編集'),icon:'edit',run:values.edit},
-        {label:t('Copy values','値をコピー'),icon:'copy',run:async()=>{
-          try { await navigator.clipboard.writeText(formatValueLabels(values.values())); }
-          catch { values.edit(); values.input.select(); document.execCommand('copy'); }
-        }}, null, {label:t('Delete','削除'),icon:'trash',run:requestDelete},
+        null, {label:t('Delete','削除'),icon:'trash',run:requestDelete},
         ...(signals.disabled ? [] : [{label:t('Used by Signals','使用しているシグナル'),icon:'references',run:openSignals}]),
       ],name.value,x,y,values.preview,{scroller:records});
     }
@@ -127,7 +131,8 @@ export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLEle
       }
     };
     name.oninput = () => {validName(); change();};
-    const entry = {row,name,values,change,applyFilter,updateCounts,dirty,prepare,deleting:()=>deleting,
+    const entry = {row,name,values,change,updateCounts,dirty,prepare,deleting:()=>deleting,
+      remove:()=>{ row.remove(); entriesRow?.remove(); },
       blank:()=>!before && !dirty() && !saving && !name.value,
       editing:()=>document.activeElement===name || document.activeElement===values.input,
       valid:()=>validName() && values.valid()};
@@ -136,31 +141,30 @@ export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLEle
         if (entry.blank() && !row.contains(document.activeElement)) detach(entry);
       });
     });
-    updateCounts(); return entry;
+    byRow.set(row, entry);
+    updateCounts();
+    if (before && expanded.has(before.name)) setOpen(true);
+    return entry;
   }
   function detach(entry: ReturnType<typeof create>) {
     const index = entries.indexOf(entry);
     if (index < 0) return;
     const focus = entry.row.contains(document.activeElement);
-    entries.splice(index,1); entry.row.remove();
-    if (active === entry) {
-      const next = entries.slice(index).find(e=>!e.row.hidden) ?? entries.find(e=>!e.row.hidden);
-      sheet.selectRow(next?.row); emptyState(); if (focus) (next?.values.preview ?? sheet.addButton)?.focus();
-    }
-    emptyState(); sheet.fitColumns();
+    entries.splice(index,1); entry.remove(); byRow.delete(entry.row);
+    if (focus) (entries[index]?.values.preview ?? entries[index - 1]?.values.preview ?? sheet.addButton)?.focus();
+    sheet.fitColumns();
   }
   function append(before?:Table) { const entry = create(before); entries.push(entry); return entry; }
   function addRow(column = 0) {
-    filter.value=''; state.tableQuery=''; entries.forEach(e=>e.applyFilter());
     let next = entries.find(e=>e.blank());
     if (!next) next = append();
-    emptyState(); if (column === 1) next.values.edit(); else next.name.focus();
+    if (column === 1) next.values.edit(); else next.name.focus();
     next.row.scrollIntoView({block:'nearest'});
   }
   function paste(start: number, column: number, cells: readonly (readonly string[])[]): void {
-    const entry = entries[start];
+    const entry = byRow.get(sheet.body.rows[start]);
     if (!entry || column > 1) return;
-    const visible = entries.slice(start).filter(item => !item.row.hidden);
+    const following = entries.slice(entries.indexOf(entry));
     const edits = [];
     const names = new Set(entries.map(item => item.name.value));
     for (const [i, row] of cells.entries()) {
@@ -178,7 +182,7 @@ export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLEle
         sheet.status.textContent = t('Use a unique DBC name in row ', '一意のDBC名を指定してください。行 ') + (i + 1);
         return;
       }
-      if (column === 1 && !visible[i]) {
+      if (column === 1 && !following[i]) {
         sheet.status.textContent = t('Each value list needs a named table.', '各値リストに対応するテーブル名が必要です。');
         return;
       }
@@ -186,27 +190,15 @@ export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLEle
       edits.push({name, values: parsed?.values});
     }
     for (const [i, edit] of edits.entries()) {
-      const target = column === 1 ? visible[i] : i === 0 ? entry : append();
+      const target = column === 1 ? following[i] : i === 0 ? entry : append();
       if (edit.name !== undefined) target.name.value = edit.name;
       if (edit.values !== undefined) target.values.replace(edit.values);
       target.change();
     }
     sheet.fitColumns();
   }
-  const applySearch = () => {
-    state.tableQuery=filter.value; entries.forEach(e=>e.applyFilter());
-    sheet.selectRow(active && !active.row.hidden ? active.row : entries.find(e=>!e.row.hidden)?.row); emptyState();
-  };
-  filter.oninput = event => { if (!(event instanceof InputEvent && event.isComposing)) applySearch(); };
-  filter.addEventListener('compositionend', applySearch);
-  filter.onkeydown = event => {
-    if (isTableComposition(event)) return;
-    if (event.key==='ArrowDown') {event.preventDefault(); active?.values.preview.focus();}
-    if (event.key==='Escape') {filter.value=''; filter.dispatchEvent(new Event('input'));}
-  };
-  page.tables.forEach(append); entries.forEach(e=>e.applyFilter()); emptyState();
-  sheet.selectRow((entries.find(e=>e.name.value===key && !e.row.hidden) ?? entries.find(e=>!e.row.hidden))?.row);
-  return {records,addRow,focusSelected(){active?.values.preview.focus();},selectedKey:()=>active?.name.value ?? '',
+  page.tables.forEach(append);
+  return {records,
     editingNewKey:()=>!entries.some(e=>e.deleting()) && entries.some(e=>e.editing() && e.dirty()),
     valid:()=>entries.some(e=>e.deleting()) || entries.every(e=>!e.dirty() || e.valid()),
     prepare(){
@@ -218,3 +210,4 @@ export function valueTableBrowser(page: LabelPage, key: string, heading: HTMLEle
       },rejected(){batch.forEach(b=>b.rejected());}};
     }};
 }
+
