@@ -1,3 +1,4 @@
+import type { ClipboardRequest, ClipboardText } from './definitionClipboard';
 import type { DbcAttributeObjectType, DbcDatabase, DbcValueTable } from '../../core/dbc/database';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/manual/manualDefinition';
@@ -9,6 +10,7 @@ export type PropertyCatalog = Pick<DbcDatabase, 'attributeDefinitions' | 'nodes'
 
 export type FrameEditorToExtension =
   | { readonly type: 'ready' }
+  | ClipboardRequest
   | { readonly type: 'save'; readonly revision: number; readonly identityRevision: number; readonly frame: ManualFrameDefinition }
   | { readonly type: 'saveViewState'; readonly widths: Readonly<Record<string, number>> }
   /** A breadcrumb step: opens the Frame definitions page of that level ('' = the workspace). */
@@ -17,6 +19,7 @@ export type FrameEditorToExtension =
   | SaveAttributeDefinitionRequest;
 
 export type FrameEditorToWebview =
+  | ClipboardText
   | { readonly type: 'init'; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>> }
   | { readonly type: 'valueTables'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
   | { readonly type: 'sortSignals'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }

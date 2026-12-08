@@ -4,6 +4,8 @@ export interface ViewContextAction {
   readonly icon: string;
   readonly enabled?: boolean;
   readonly checked?: boolean;
+  /** Shown in red with this explanation: the action goes past a limit (a Frame without free bits) and still runs. */
+  readonly warning?: string;
   readonly run: () => void;
 }
 

@@ -10,10 +10,12 @@ import { nodeTable } from './nodeTable';
 import { valueTableBrowser } from './valueTableBrowser';
 import { button, el } from './valueLabelGrid';
 import { bindDefinitionHistory } from './definitionTableInteraction';
+import { connectRowClipboard } from './definitionRowMenu';
 import { TypingSteps } from '../../core/manual/editHistory';
 
 declare function acquireVsCodeApi(): { postMessage(message: LabelMessage): void };
 const api = acquireVsCodeApi();
+connectRowClipboard(message => api.postMessage(message));
 const app = document.querySelector<HTMLElement>('#app')!;
 
 document.head.insertAdjacentHTML('beforeend', `<style>${DESIGN_TOKENS}${FRAME_TABLE_STYLES}${BREADCRUMB_STYLES}*{box-sizing:border-box}body{padding:0}main{min-width:0}fieldset{border:0;padding:0;margin:0;min-width:0}${COMMON_LAYOUT_STYLES}</style>`);
@@ -143,7 +145,8 @@ function stepHistory(redo: boolean): void {
 }
 bindDefinitionHistory(stepHistory);
 
-window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveResult>) => {
+window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveResult | { type: 'clipboardText' }>) => {
+  if (event.data.type === 'clipboardText') return;
   received(event.data);
   if (queuedStep !== undefined && !pending) { const redo = queuedStep; queuedStep = undefined; stepHistory(redo); }
 });

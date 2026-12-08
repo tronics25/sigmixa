@@ -18,6 +18,7 @@ import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { appendOrStop, bindDefinitionHistory, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
 import { EditHistory, TypingSteps } from '../../core/manual/editHistory';
+import { bindDefinitionRowMenu, connectRowClipboard, type DefinitionRowActions } from './definitionRowMenu';
 import { el, renderSignalLabels } from './valueLabelGrid';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { diagnosticText } from '../../shared/diagnosticText';
@@ -45,7 +46,7 @@ import type { FrameEditorToExtension, FrameEditorToWebview } from '../../extensi
 import { formatCanId, parseCanId } from '../../core/frame/canId';
 import { autoFitColumns as measureColumnWidths, type SizingColumn } from '../shared/columnSizing';
 import { t } from '../shared/i18n';
-import { nextLookupPoint, pasteLookupPoints } from '../../core/manual/tablePaste';
+import { lookupPointBetween, nextLookupPoint, pasteLookupPoints } from '../../core/manual/tablePaste';
 import { definitionControlKey, definitionSignalColor, signalBitEndpoints } from './definitionInteraction';
 import { createCurvePreview, filterStepPreview, lookupPreviewPoints } from './definitionPreview';
 import { dependencyDiagram } from './dependencyDiagram';
@@ -54,6 +55,7 @@ import { dataIdModes, E2E_PROFILES, formatDataIdList, hasCrc, parseDataId, parse
 
 declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension | LabelMessage): void; getState(): unknown; setState(value: unknown): void };
 const vscode = acquireVsCodeApi();
+connectRowClipboard(message => vscode.postMessage(message));
 const app = document.getElementById('app')!;
 const independent = document.body.dataset.section === 'independent';
 let lastPage: LabelPage | undefined;
@@ -462,6 +464,49 @@ async function pasteCells(row: HTMLElement, column: number, cells: readonly (rea
     enterField(rowFields(tableRows(table)[first])[column]);
   }
   showPasteNote(table, pasteNotice(refused, rowsLeft));
+}
+// ---- The rows' right-click menu, shared with every definition table ----
+bindDefinitionRowMenu(content, target => {
+  if (target.closest('.definition-subtable')) return undefined;
+  return target.closest<HTMLElement>(ROW_SELECTOR) ?? undefined;
+}, {
+  rows: () => Array.from(content.querySelectorAll<HTMLElement>(ROW_SELECTOR)),
+  actions: row => signalRowActions(row),
+  values: row => Array.from(row.querySelectorAll<HTMLElement>(':scope > .cell:not(:last-child)')).map(signalCellValue),
+  paste: (row, cells) => void pasteCells(row, 0, cells),
+  note: text => { const row = content.querySelector<HTMLElement>(ROW_SELECTOR); if (row) showPasteNote(tableOf(row), text); },
+});
+/** Insert, duplicate and delete of a Signal or Derived Signal row; inserting past the Frame's free bits is red and still adds. */
+function signalRowActions(row: HTMLElement): DefinitionRowActions {
+  const value = frame; const id = row.dataset.signalId;
+  if (!value || !id) return {};
+  const remove = (() => { const button = row.querySelector<HTMLButtonElement>(':scope > .cell:last-child button'); return button ? { run: () => button.click() } : undefined; })();
+  if (tableOf(row) === 'signal') {
+    const index = value.signals.findIndex(item => item.id === id); if (index < 0) return {};
+    const place = (signal: ManualSignalDefinition, at: number) => {
+      if (!frame) return; addedSignalId = signal.id;
+      updateFrame({ signals: [...frame.signals.slice(0, at), signal, ...frame.signals.slice(at)] }); render();
+    };
+    const insert = (at: number) => ({ run: () => { if (frame) place(newSignalAt(frame, at, uuid()).signal, at); },
+      warning: newSignalAt(value, at, 'probe').fits ? undefined : frameFullMessage() });
+    return { insertAbove: insert(index), insertBelow: insert(index + 1), remove,
+      duplicate: { run: () => { if (frame) place(duplicateSignalAt(frame, index, uuid()).signal, index + 1); },
+        warning: duplicateSignalAt(value, index, 'probe').fits ? undefined : frameFullMessage() } };
+  }
+  const derived = value.derivedSignals ?? [];
+  const index = derived.findIndex(item => item.id === id); if (index < 0) return {};
+  const place = (signal: ManualDerivedSignalDefinition, at: number) => {
+    if (!frame) return; addedSignalId = signal.id;
+    const list = frame.derivedSignals ?? [];
+    updateFrame({ derivedSignals: [...list.slice(0, at), signal, ...list.slice(at)] }); render();
+  };
+  const copy = () => {
+    const original = derived[index]; const names = new Set(derived.map(item => item.name.trim()));
+    let n = 2; while (names.has(`${original.name.trim()}_${n}`)) n++;
+    return { ...structuredClone(original), id: uuid(), name: `${original.name.trim()}_${n}` };
+  };
+  return { insertAbove: { run: () => place(createManualDerivedSignal(uuid()), index) }, insertBelow: { run: () => place(createManualDerivedSignal(uuid()), index + 1) },
+    duplicate: { run: () => place(copy(), index + 1) }, remove };
 }
 content.addEventListener('paste', event => {
   const control = event.target;
@@ -908,13 +953,30 @@ function addRow(add: HTMLButtonElement): HTMLElement { const row = document.crea
  */
 function newSignalAt(value: ManualFrameDefinition, index: number, id: string): { signal: ManualSignalDefinition; fits: boolean } {
   if (independent) return { signal: createManualSignal(id), fits: true };
-  const layoutErrors = (signals: readonly ManualSignalDefinition[]) => validateFrameDefinition({ ...value, signals: [...signals] }).diagnostics.filter((item) => item.code === 'SIGNAL_OVERLAP' || item.code === 'SIGNAL_OUTSIDE_FRAME').length;
+  const layoutErrors = (signals: readonly ManualSignalDefinition[]) => signalLayoutErrors(value, signals);
   const base = createManualSignal(id, value.signals[index - 1], value.frameLength); const before = layoutErrors(value.signals);
   for (let lengthBits = base.lengthBits; lengthBits >= 1; lengthBits--) {
     const signal = { ...base, lengthBits };
     if (layoutErrors([...value.signals.slice(0, index), signal, ...value.signals.slice(index)]) <= before) return { signal, fits: true };
   }
   return { signal: base, fits: false };
+}
+const signalLayoutErrors = (value: ManualFrameDefinition, signals: readonly ManualSignalDefinition[]) => validateFrameDefinition({ ...value, signals: [...signals] }).diagnostics.filter((item) => item.code === 'SIGNAL_OVERLAP' || item.code === 'SIGNAL_OUTSIDE_FRAME').length;
+/**
+ * The copy of the Signal at `index` that duplicating it puts below it: everything but its name (made free) and its
+ * position, which starts right after it. There is one Multiplexer, so that role is not copied. `fits` as for a new Signal.
+ */
+function duplicateSignalAt(value: ManualFrameDefinition, index: number, id: string): { signal: ManualSignalDefinition; fits: boolean } {
+  const original = value.signals[index];
+  const names = new Set(value.signals.map(item => item.name.trim()));
+  let n = 2; while (names.has(`${original.name.trim()}_${n}`)) n++;
+  const after = createManualSignal(id, original, value.frameLength);
+  const { multiplexing, ...copied } = structuredClone(original);
+  const signal: ManualSignalDefinition = { ...copied, ...(multiplexing?.type === 'multiplexer' ? {} : { multiplexing }), id, name: `${original.name.trim()}_${n}`,
+    ...(independent ? {} : { byteOffset: after.byteOffset, bitOffset: after.bitOffset }) };
+  if (independent) return { signal, fits: true };
+  const signals = [...value.signals.slice(0, index + 1), signal, ...value.signals.slice(index + 1)];
+  return { signal, fits: signalLayoutErrors(value, signals) <= signalLayoutErrors(value, value.signals) };
 }
 function frameFullMessage(): string { return t('No free bits here: the new Signal would overlap another Signal or exceed the Frame length. It can still be added; review the bit layout.', 'ここには空きビットがありません。追加したシグナルは他のシグナルと重なるか、フレーム長を超えます。追加はできますが、ビット配置を見直してください。'); }
 
@@ -923,14 +985,15 @@ function columnGroupClass(index: number): string | undefined {
   return index >= 2 && index <= 6 ? 'column-position' : index === 7 || index === 8 ? 'column-conversion' : index === 9 || index === 10 ? 'column-range' : undefined;
 }
 
+function signalCellValue(cell: HTMLElement): string {
+  const summary = cell.querySelector('summary');
+  if (summary) return summary.textContent ?? '';
+  const field = cell.querySelector<HTMLInputElement | HTMLSelectElement>('input,select');
+  if (field) return fieldValue(field);
+  return cell.innerText;
+}
 function bindSignalTableCopy(wrap: HTMLElement, rowSelector: string): void {
-  bindDefinitionTableCopy(wrap, rowSelector, '.cell:not(:last-child)', cell => {
-    const summary = cell.querySelector('summary');
-    if (summary) return summary.textContent ?? '';
-    const field = cell.querySelector<HTMLInputElement | HTMLSelectElement>('input,select');
-    if (field) return fieldValue(field);
-    return cell.innerText;
-  });
+  bindDefinitionTableCopy(wrap, rowSelector, '.cell:not(:last-child)', signalCellValue);
 }
 
 function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
@@ -1065,6 +1128,7 @@ function signalNameSelect(names: readonly string[], value: string, change: (valu
 }
 
 let lookupPasteNote: { readonly signalId: string; readonly text: string } | undefined;
+let addedLookupPoint: { readonly signalId: string; readonly index: number } | undefined;
 function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly string[]): HTMLElement {
   const wrap = document.createElement('div'); wrap.className = 'definition-stack'; if (signal.operation.type !== 'lookup') return wrap; const operation = signal.operation;
   const controls = document.createElement('div'); controls.className = 'definition-controls';
@@ -1072,9 +1136,18 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     signalNameSelect(available, operation.input, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, input: next } : current.operation }))),
     selectInput([['clamp',t('Clamp outside range','範囲外を端値に固定')],['error',t('Error outside range','範囲外をエラー')]], operation.outOfRange, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, outOfRange: next as 'clamp' | 'error' } : current.operation })))
   );
-  const { table, viewport, appendRow, showPasteNote } = frameTable(['INPUT', 'OUTPUT', ''], [0, 1], {
+  const { table, viewport, appendRow, showPasteNote, markNew } = frameTable(['INPUT', 'OUTPUT', ''], [0, 1], {
     addLabel: t('+ Add Point', '+ 点を追加'), append: addPoint, paste,
     restore: input => input.dispatchEvent(new Event('change',{bubbles:true})),
+    // A point inserted between two lies halfway along the line between them, so the curve keeps its shape.
+    rows: row => {
+      const index = row.sectionRowIndex, points = operation.points;
+      const insert = (at: number, output?: number) => ({ run: () => {
+        const point = lookupPointBetween(points[at - 1], points[at]);
+        insertLookupPoint(at, output === undefined ? point : { ...point, output });
+      } });
+      return { insertAbove: insert(index), insertBelow: insert(index + 1), duplicate: insert(index + 1, points[index]?.output) };
+    },
   }); table.classList.add('lookup-table');
   // What the last paste into this table could not place, shown once after the table is drawn again.
   if (lookupPasteNote?.signalId === signal.id) { showPasteNote(lookupPasteNote.text); lookupPasteNote = undefined; }
@@ -1095,12 +1168,24 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
       deleteRowButton(t(`Delete lookup point ${index + 1}`, `補間点 ${index + 1} を削除`), () => { updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, points: current.operation.points.filter((_, pointIndex) => pointIndex !== index) } : current.operation })); render(); })
     );
   });
+  function insertLookupPoint(at: number, point: { input: number; output: number }): void {
+    if (document.activeElement instanceof HTMLInputElement && table.contains(document.activeElement)) document.activeElement.blur();
+    updateDerivedSignal(signal.id, current => current.operation.type !== 'lookup' ? current
+      : { ...current, operation: { ...current.operation, points: [...current.operation.points.slice(0, at), point, ...current.operation.points.slice(at)] } });
+    addedLookupPoint = { signalId: signal.id, index: at };
+    render();
+    requestAnimationFrame(() => {
+      const target = content.querySelector<HTMLElement>(`.derived-row[data-signal-id="${CSS.escape(signal.id)}"] .lookup-table tbody tr:nth-child(${at + 1})`);
+      const input = target?.querySelector('input'); input?.focus(); input?.select();
+    });
+  }
   function addPoint(column: number): void {
     // Commit a number still being typed before computing the new last point.
     if (document.activeElement instanceof HTMLInputElement && table.contains(document.activeElement)) document.activeElement.blur();
     updateDerivedSignal(signal.id, current => {
       if (current.operation.type !== 'lookup') return current;
       const points = current.operation.points;
+      addedLookupPoint = { signalId: signal.id, index: points.length };
       return { ...current, operation: { ...current.operation, points: [...points, nextLookupPoint(points.at(-1))] } };
     });
     render();
@@ -1121,6 +1206,8 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
       const input = target?.children[column]?.querySelector('input'); input?.focus(); input?.select();
     });
   }
+  // The point just added or inserted is tinted once the table is drawn again, as a new Signal's row is.
+  if (addedLookupPoint?.signalId === signal.id) { const added = table.tBodies[0]?.rows[addedLookupPoint.index]; if (added) markNew(added); addedLookupPoint = undefined; }
   const visual = document.createElement('div'); visual.className = 'definition-columns definition-visual'; visual.append(viewport, preview.element);
   wrap.append(controls, visual); return wrap;
 }

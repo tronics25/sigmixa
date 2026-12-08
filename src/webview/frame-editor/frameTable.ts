@@ -2,6 +2,7 @@ import { editableTable, focusTableInput, DEFINITION_CONTROL_STYLES, type TableIn
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { DEFINITION_NAME_MIN_WIDTH, appendOrStop, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
 import { pasteBlock } from '../../core/manual/tablePaste';
+import { bindDefinitionRowMenu, type DefinitionRowActions } from './definitionRowMenu';
 
 export { addRowButton, deleteRowButton, focusTableInput } from '../shared/editableTable';
 export type { TableInput } from '../shared/editableTable';
@@ -25,6 +26,7 @@ export const FRAME_TABLE_STYLES = DEFINITION_CONTROL_STYLES + `
 .frame-editable-table tbody>tr:focus-within::after{content:none}
 .frame-editable-table tbody>tr>td{position:relative}
 .frame-editable-table tbody>tr:focus-within>td::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:var(--table-active-wash);box-shadow:inset 0 1px var(--table-active-edge),inset 0 -1px var(--table-active-edge)}
+.frame-editable-table tbody>tr.is-new>td{background:color-mix(in srgb,var(--vscode-charts-green) 14%,transparent)}
 .definition-table-scroll>.paste-note{margin:var(--sm-space-sm) 0 0;color:var(--vscode-errorForeground)}
 .definition-table-scroll>.paste-note[hidden]{display:none}
 :is(.frame-editable-table td,.signal-row>.cell,.derived-row>.cell).copy-selected{background:var(--table-selected);outline:1px solid var(--table-active-edge);outline-offset:-1px}
@@ -37,7 +39,9 @@ type Paste = (row: number, column: number, cells: readonly (readonly string[])[]
  * true means it was put in, undefined leaves the cell to be typed into as usual.
  */
 type Editing = { paste?: Paste; set?(control: TableInput | HTMLButtonElement | undefined, text: string, row: HTMLTableRowElement, column: number): boolean | undefined;
-  restore(input: TableInput): void } & (
+  restore(input: TableInput): void;
+  /** The row menu's insert, duplicate and table commands; delete is the row's delete button unless given. */
+  rows?(row: HTMLTableRowElement): DefinitionRowActions } & (
   { addLabel: string; append(column: number): void } | { addLabel?: never; append?: never }
 );
 
@@ -46,8 +50,8 @@ type Editing = { paste?: Paste; set?(control: TableInput | HTMLButtonElement | u
  * Enter/Shift+Enter and ↑/↓ move within a column, Tab/Shift+Tab along the row (row buttons included) and on to the next
  * row, Esc puts back a changed value, ⌘D/Ctrl+D copies the cell above. Enter past the last row adds a row through the add
  * button, which focuses itself instead when the table is full (class is-full, drawn red) and still adds when pressed;
- * the added row's first cell is entered. (Only tables that insert rows between rows tint a new row, so it is not lost:
- * the Signals list. These tables add at the end only.)
+ * the added row's first cell is entered. A row added, inserted or duplicated is tinted, so it is not lost among the others,
+ * as in the Signals list. Every row has the shared right-click menu (definitionRowMenu).
  */
 export function frameTable(labels: readonly string[], numeric: readonly number[], editing: Editing | 'readonly',
   fill?: number | {remaining: number}) {
@@ -56,14 +60,23 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
   table.classList.add('frame-editable-table');
   const name = labels.indexOf('NAME');
   if (name >= 0) table.querySelector('colgroup')!.children[name].classList.add('definition-name-column');
-  bindDefinitionTableCopy(body, 'tr', 'td:not(.actions):not(.add-row-cell)', cell => {
+  const copyValue = (cell: HTMLElement) => {
     const control = cell.querySelector<TableInput | HTMLButtonElement>('input:not([type=checkbox],[hidden]), select:not([hidden]), textarea:not([hidden]), button[data-cell-preview]:not([hidden])');
     if (control instanceof HTMLSelectElement) return control.selectedOptions[0]?.text ?? '';
     if (control) return control.value;
     return cell.querySelector<HTMLElement>('[data-copy-value]')?.dataset.copyValue ?? cell.innerText;
-  });
+  };
+  bindDefinitionTableCopy(body, 'tr', 'td:not(.actions):not(.add-row-cell)', copyValue);
+  /** The row a command added, tinted until another is added (or the table is drawn again). */
+  const markNew = (row: HTMLTableRowElement) => { body.querySelectorAll('tr.is-new').forEach(item => item.classList.remove('is-new')); row.classList.add('is-new'); };
+  const adding = (command: () => void) => () => {
+    const before = new Set(Array.from(body.rows)); command();
+    const added = Array.from(body.rows).find(row => !before.has(row));
+    if (added) markNew(added);
+  };
   const addButton = editing !== 'readonly' && editing.append
-    ? appendAddRow(editing.addLabel, () => editing.append(0)) : undefined;
+    ? appendAddRow(editing.addLabel, adding(() => editing.append(0))) : undefined;
+  let pasteRows: Paste | undefined;
   /** A table that pastes itself shows what it could not place in the same line under the table. */
   let showPasteNote: (text: string) => void = () => {};
   if (editing !== 'readonly') {
@@ -125,6 +138,7 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
     sheet.viewport.append(pasteNote);
     showPasteNote = text => { pasteNote.textContent = text; pasteNote.hidden = !text; };
     const valueCells = (row: HTMLTableRowElement | undefined) => !row ? [] : Array.from(row.cells).filter(cell => controls(cell).some(isValue));
+    pasteRows = pasteInto;
     /** Cells from a spreadsheet (or ⌘D) from the cell at row, column across and down, as the Signals take them. */
     function pasteInto(start: number, column: number, cells: readonly (readonly string[])[]): void {
       if (editing === 'readonly') return;
@@ -156,5 +170,24 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
       if (target) focusTableInput(target);
     }
   }
-  return {...sheet, addButton, showPasteNote: (text: string) => showPasteNote(text)};
+  const valueCellsOf = (row: HTMLTableRowElement) => Array.from(row.cells).filter(cell => !cell.classList.contains('actions'));
+  bindDefinitionRowMenu(body, target => { const row = target.closest('tr'); return row?.parentElement === body ? row : undefined; }, {
+    rows: () => Array.from(body.rows),
+    actions(row) {
+      if (editing === 'readonly') return {};
+      const own = editing.rows?.(row as HTMLTableRowElement) ?? {};
+      const wrap = (command: DefinitionRowActions['insertAbove']) => command && { ...command, run: adding(() => command.run()) };
+      const button = row.querySelector<HTMLButtonElement>('td.actions button.danger');
+      return { ...own, insertAbove: wrap(own.insertAbove), insertBelow: wrap(own.insertBelow), duplicate: wrap(own.duplicate),
+        remove: own.remove ?? (button && !button.disabled ? { run: () => button.click() } : undefined) };
+    },
+    values: row => valueCellsOf(row as HTMLTableRowElement).map(copyValue),
+    paste: pasteRows && ((row, cells) => {
+      const first = valueCellsOf(row as HTMLTableRowElement).find(cell => cell.querySelector('input,select,textarea,button[data-cell-preview]'));
+      if (first) pasteRows!((row as HTMLTableRowElement).sectionRowIndex, first.cellIndex, cells);
+    }),
+    note: text => showPasteNote(text),
+    scroller: sheet.viewport,
+  });
+  return {...sheet, addButton, markNew, showPasteNote: (text: string) => showPasteNote(text)};
 }

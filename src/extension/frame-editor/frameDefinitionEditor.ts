@@ -13,6 +13,7 @@ import type { ProjectStore } from '../storage/projectStore';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
 import { defineAttribute, saveAttributeDefinition } from './defineAttribute';
 import type { FrameEditorToExtension, FrameEditorToWebview } from './frameDefinitionProtocol';
+import { answerClipboard } from './definitionClipboard';
 
 
 export interface NewFramePrefill {
@@ -118,6 +119,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const focus = this.pendingFocus.get(panel);
         if (focus) { void this.send(panel,{type:'focusSignal',id:focus}); this.pendingFocus.delete(panel); }
       }
+      else if (message.type === 'clipboard') void answerClipboard(panel.webview, message);
       else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);

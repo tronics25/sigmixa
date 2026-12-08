@@ -25,6 +25,7 @@ export function showActionMenu(actions: readonly (ViewContextAction | null)[], l
     button.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
     if (item.checked !== undefined) button.setAttribute('aria-checked', String(item.checked));
     button.disabled = item.enabled === false;
+    if (item.warning) { button.classList.add('is-full'); button.title = item.warning; }
     const icon = document.createElement('span'); setGlyph(icon, item.checked ? 'check' : item.icon); icon.setAttribute('aria-hidden', 'true');
     const text = document.createElement('span'); text.textContent = item.label; button.append(icon, text);
     button.addEventListener('click', (event) => { event.stopPropagation(); close(); item.run(); });

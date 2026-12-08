@@ -1,4 +1,3 @@
-import { isTableComposition } from './definitionTableInteraction';
 import { frameTable, deleteRowButton } from './frameTable';
 import { parseValueLabelText } from '../../core/manual/valueLabelText';
 import type { CommonRowEdit, LabelPage, ValueTableUse } from '../../extension/frame-editor/labelProtocol';
@@ -17,8 +16,13 @@ type Table = LabelPage['tables'][number];
  */
 export function valueTableBrowser(page: LabelPage, changed: () => void, openUse: (use: ValueTableUse) => void) {
   const sheet = frameTable(['NAME','VALUES','SIGNALS',''],[2], {
-    addLabel: t('+ Add value table','＋ 値テーブルを追加'), append: addRow, set,
+    addLabel: t('+ Add value table','＋ 値テーブルを追加'), append: () => addRow(), set,
     restore: input => input.dispatchEvent(new Event('input',{bubbles:true})),
+    rows: row => {
+      const entry = byRow.get(row);
+      return !entry ? {} : { insertAbove: { run: () => addRow(row, false) }, insertBelow: { run: () => addRow(row, true) },
+        duplicate: { run: () => addRow(row, true, entry) }, extras: [entry.usesAction()] };
+    },
   },{remaining:1});
   const records = sheet.viewport; records.classList.add('value-tables');
   sheet.table.classList.add('value-table-index'); sheet.table.setAttribute('aria-label',t('Value tables','値テーブル'));
@@ -86,27 +90,11 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
         before = next.tables.find(table=>table.name === edit.name); savedRevision = sent; updateCounts();
       },rejected(){deleting=false;unlock();}};
     }
-    function menu(x:number,y:number) {
-      showActionMenu([
-        {label:t('Rename','名前を変更'),icon:'edit',run:()=>{name.focus(); name.select();}},
-        {label:t('Edit values','値を編集'),icon:'edit',run:values.edit},
-        null, {label:t('Delete','削除'),icon:'trash',run:requestDelete},
-        ...(signals.disabled ? [] : [{label:t('Used by Signals','使用しているシグナル'),icon:'references',run:openSignals}]),
-      ],name.value,x,y,values.preview,{scroller:records});
-    }
-    row.oncontextmenu = event => {
-      if ((event.target as Element).closest('input,textarea')) return;
-      event.preventDefault(); sheet.selectRow(row); menu(event.clientX,event.clientY);
-    };
-    row.onkeydown = event => {
-      if (isTableComposition(event)) return;
-      if (event.target === values.input) return;
-      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-        event.preventDefault(); const r = row.getBoundingClientRect(); menu(r.left,r.bottom); return;
-      }
-    };
     name.oninput = () => {validName(); change();};
     const entry = {row,name,values,change,updateCounts,dirty,prepare,deleting:()=>deleting,
+      saved:()=>!!before,
+      /** The row menu's own command: the Signals that use this table, greyed while none does. */
+      usesAction:()=>({label:t('Used by Signals','使用しているシグナル'),icon:'references',enabled:!signals.disabled,run:openSignals}),
       remove:()=>{ row.remove(); },
       blank:()=>!before && !dirty() && !saving && !name.value,
       editing:()=>document.activeElement===name || document.activeElement===values.input,
@@ -129,14 +117,19 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     sheet.fitColumns();
   }
   function append(before?:Table) { const entry = create(before); entries.push(entry); return entry; }
-  /** A new table starts as SW<n> with 0:OFF and 1:ON, its name selected for typing, as a new Signal's is. */
-  function addRow() {
-    let next = entries.find(e=>e.blank());
+  /**
+   * A new table starts as SW<n> with 0:OFF and 1:ON, its name selected for typing, as a new Signal's is. It is added after
+   * the last row, or inserted above or below a row; a duplicate copies the row's values under a free name.
+   */
+  function addRow(at?: HTMLTableRowElement, below = false, source?: ReturnType<typeof create>) {
+    let next = at ? undefined : entries.find(e=>e.blank());
     if (!next) next = append();
+    if (at) sheet.body.insertBefore(next.row, below ? at.nextSibling : at);
     if (next.blank()) {
       const names = new Set([...page.tables.map(table => table.name), ...entries.map(e => e.name.value)]);
-      let n = 1; while (names.has('SW' + n)) n++;
-      next.name.value = 'SW' + n; next.values.replace({'0':'OFF','1':'ON'}); next.change();
+      const base = source ? source.name.value + '_' : 'SW';
+      let n = source ? 2 : 1; while (names.has(base + n)) n++;
+      next.name.value = base + n; next.values.replace(source ? source.values.values() : {'0':'OFF','1':'ON'}); next.change();
     }
     next.name.focus(); next.name.select();
     next.row.scrollIntoView({block:'nearest'});
@@ -160,7 +153,18 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     valid:()=>entries.some(e=>e.deleting()) || entries.every(e=>!e.dirty() || e.valid()),
     prepare(){
       const deletions=entries.filter(e=>e.deleting());
-      const batch=(deletions.length?deletions:entries.filter(e=>e.dirty())).map(e=>e.prepare());
+      // In the order shown: a table inserted between others is saved there (at: the saved tables above it).
+      const shown=Array.from(sheet.body.rows), order=(e:ReturnType<typeof create>)=>shown.indexOf(e.row);
+      const chosen=(deletions.length?deletions:entries.filter(e=>e.dirty())).sort((a,b)=>order(a)-order(b));
+      const batch=chosen.map(e=>{
+        const prepared=e.prepare();
+        if(prepared.edit.type==='saveTable'&&prepared.edit.create){
+          const above=shown.slice(0,order(e));
+          const at=entries.filter(other=>above.includes(other.row)&&(other.saved()||chosen.includes(other))).length;
+          return {...prepared,edit:{...prepared.edit,at}};
+        }
+        return prepared;
+      });
       return {edits:batch.map(b=>b.edit),saved(next:LabelPage){
         uses=indexUses(next.tableUses ?? []); batch.forEach(b=>b.saved(next)); entries.forEach(e=>e.updateCounts());
         if(deletions.length && entries.some(e=>e.dirty()))changed();

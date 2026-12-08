@@ -5,6 +5,7 @@ import type { FrameDefinitionEditor } from './frameDefinitionEditor';
 import { networkFields } from '../../core/dbc/commonMetadata';
 import { applyDefinitionIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import { EditHistory } from '../../core/manual/editHistory';
+import { answerClipboard } from './definitionClipboard';
 import type { SigMixaProject } from '../../core/project/schema';
 import * as vscode from 'vscode';
 import type { ProjectStore } from '../storage/projectStore';
@@ -101,6 +102,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       }
       if (message.type === 'copyIndependent') { await this.copyIndependent(message.id); return; }
       if (message.type === 'changeIdentity') { await this.changeIdentity(panel, message); return; }
+      if (message.type === 'clipboard') { await answerClipboard(panel.webview, message); return; }
       if (message.type === 'stepHistory') { await this.stepHistory(panel, message.redo); return; }
       if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') {
         let error: string | undefined;

@@ -79,3 +79,27 @@ export function pasteBlock<Row>(target: PasteTarget<Row>, start: number, column:
   }
   return { refused, rowsLeft: 0 };
 }
+
+/**
+ * The RAW for a value label inserted between two rows: the first free one after `above` and before `below` (either may be
+ * missing at the ends of the table), one the Signal can carry. Undefined when there is none, as between 1 and 2.
+ */
+export function rawBetween(above: bigint | undefined, below: bigint | undefined, used: ReadonlySet<bigint>, fits: (raw: bigint) => boolean): bigint | undefined {
+  if (above === undefined && below === undefined) return undefined;
+  if (above !== undefined && below !== undefined && above >= below) return undefined;
+  const step = above === undefined ? -1n : 1n;
+  let raw = above === undefined ? below! - 1n : above + 1n;
+  for (let tries = 0; tries < 4096; tries++, raw += step) {
+    if (below !== undefined && above !== undefined && raw >= below) return undefined;
+    if (!fits(raw)) return undefined;
+    if (!used.has(raw)) return raw;
+  }
+  return undefined;
+}
+
+/** The point inserted between two lookup points: halfway along the line between them, or one step past the end. */
+export function lookupPointBetween(above: ManualLookupPoint | undefined, below: ManualLookupPoint | undefined): ManualLookupPoint {
+  if (above && below) return { input: (above.input + below.input) / 2, output: (above.output + below.output) / 2 };
+  if (above) return nextLookupPoint(above);
+  return below ? { input: below.input - 1, output: below.output } : nextLookupPoint();
+}

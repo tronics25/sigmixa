@@ -6,7 +6,8 @@ import { NO_NODE } from './dbcText';
 export type NetworkFields = Pick<DbcDatabase, 'version' | 'comment' | 'attributes' | 'sourceEncoding'>;
 export type CommonMetadataEdit =
   | { readonly type: 'saveNetwork'; readonly before: NetworkFields; readonly value: NetworkFields }
-  | { readonly type: 'saveNode'; readonly before?: DbcNode; readonly value: DbcNode };
+  /** at: where a new node was inserted among the nodes, when not after the last one. */
+  | { readonly type: 'saveNode'; readonly before?: DbcNode; readonly value: DbcNode; readonly at?: number };
 
 export function networkFields(database: DbcDatabase = {}): NetworkFields {
   return { version: database.version, comment: database.comment, attributes: database.attributes, sourceEncoding: database.sourceEncoding };
@@ -36,5 +37,10 @@ export function applyCommonMetadata(database: DbcDatabase = {}, edit: CommonMeta
   if (!node && (!name.trim() || name.trim() !== name || /[\r\n]/.test(name) || name === NO_NODE)) return { error: 'nodeName' };
   const next: DbcNode = { name, comment, attributes: edit.value.attributes };
   const nodes = database.nodes ?? [];
-  return { database: { ...database, nodes: node ? nodes.map(item => item === node ? next : item) : [...nodes, next] } };
+  return { database: { ...database, nodes: node ? nodes.map(item => item === node ? next : item) : insertAt(nodes, next, edit.at) } };
+}
+/** A new row goes where it was inserted in its table (at), or else after the last one. */
+export function insertAt<T>(items: readonly T[], item: T, at?: number): T[] {
+  const index = at === undefined ? items.length : Math.max(0, Math.min(items.length, Math.trunc(at)));
+  return [...items.slice(0, index), item, ...items.slice(index)];
 }

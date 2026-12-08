@@ -3,7 +3,7 @@ import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/m
 import { applyIndependentList, applyStandaloneEdit } from '../../core/dbc/standaloneEditing';
 import type { SigMixaProject } from '../../core/project/schema';
 import { sameDefault, applyAttributeDefinition, DEFINITION_PROBLEM_TEXT } from '../../core/dbc/attributeDefinitionEdit';
-import { applyCommonMetadata } from '../../core/dbc/commonMetadata';
+import { applyCommonMetadata, insertAt } from '../../core/dbc/commonMetadata';
 import { parseValueLabelRaw, supportsLabelRaw } from '../../core/manual/manualDefinition';
 import { t } from '../i18n';
 import type { LabelMessage, CommonRowEdit } from './labelProtocol';
@@ -25,7 +25,7 @@ export function applyCommonRows(project: SigMixaProject, edits: readonly CommonR
   return next;
 }
 
-type SaveEdit = Exclude<LabelMessage, {type: 'ready' | 'openWorkspace' | 'openSection' | 'openTableUse' | 'copyIndependent' | 'saveCommonRows' | 'stepHistory' | 'changeIdentity' | 'defineAttribute' | 'saveAttributeDefinition'}>;
+type SaveEdit = Exclude<LabelMessage, {type: 'ready' | 'openWorkspace' | 'openSection' | 'openTableUse' | 'copyIndependent' | 'saveCommonRows' | 'stepHistory' | 'clipboard' | 'changeIdentity' | 'defineAttribute' | 'saveAttributeDefinition'}>;
 export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Extract<CommonRowEdit,{type:'deleteTable'}>): SigMixaProject {
   if (message.type === 'deleteTable') {
     const tables = project.database?.valueTables ?? [];
@@ -94,5 +94,5 @@ export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Ext
       analysisGroups:project.analysisGroups?.map(group => ({...group,frames:group.frames.map(frame)})),
       database:{...project.database, independentSignals:project.database?.independentSignals?.map(update)}};
   }
-  return { ...project, database: { ...project.database, valueTables: previous ? tables.map(table => table === previous ? next : table) : [...tables, next] } };
+  return { ...project, database: { ...project.database, valueTables: previous ? tables.map(table => table === previous ? next : table) : insertAt(tables, next, message.at) } };
 }

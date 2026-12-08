@@ -39,6 +39,10 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     // A saved node is renamed only by typing its name, never by a paste.
     set: (_control, _text, row, column) => column === 0 && entries.find(entry => entry.row === row)?.saved() ? false : undefined,
     restore: input => input.dispatchEvent(new Event('input', { bubbles: true })),
+    rows: row => {
+      const entry = entries.find(item => item.row === row);
+      return !entry ? {} : { insertAbove: { run: () => add(row, false) }, insertBelow: { run: () => add(row, true) }, duplicate: { run: () => add(row, true, entry) } };
+    },
   }, { remaining: labels.indexOf('COMMENT') });
   const records = sheet.viewport; records.classList.add('common-records');
   sheet.table.setAttribute('aria-label', t('Nodes', 'ノード'));
@@ -46,8 +50,11 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
   if (j1939) sheet.table.dataset.sourceAddress = '';
   emptyNote(sheet.table, sheet.body, labels.length, t('No nodes are defined.', 'ノードが定義されていません。'));
   interface Entry {
-    readonly row: HTMLTableRowElement; readonly name: HTMLInputElement; readonly sa: HTMLInputElement | HTMLSelectElement;
+    readonly row: HTMLTableRowElement; readonly name: HTMLInputElement; readonly sa: HTMLInputElement | HTMLSelectElement; readonly comment: HTMLTextAreaElement;
+    /** The node's attributes besides the source address, put on a duplicate. */
+    copyAttributes(source: Entry): void;
     address(): unknown;
+    attributes(): DbcAttributes | undefined;
     saved(): boolean; dirty(): boolean; blank(): boolean; edit(): CommonRowEdit; setsAddress(): boolean;
     prepare(): { edit: CommonRowEdit; saved(next: LabelPage): void };
     problem(): string | undefined;
@@ -96,7 +103,12 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     });
     name.addEventListener('blur', () => commitName());
     const entry: Entry = {
-      row, name, sa,
+      row, name, sa, comment,
+      copyAttributes(source) {
+        const { [SOURCE_ADDRESS]: _address, ...others } = source.attributes() ?? {};
+        attributes = Object.keys(others).length ? { ...attributes, ...others } : attributes;
+      },
+      attributes: () => attributes,
       address: () => attributes?.[SOURCE_ADDRESS],
       saved: () => !!before,
       dirty: () => revision !== savedRevision,
@@ -146,13 +158,19 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     if (index < 0) return;
     entries.splice(index, 1); entry.row.remove(); sheet.fitColumns();
   }
-  /** A new node starts named ECU_<n> and, on J1939, with the first free source address from 0x31. */
-  function add(): void {
-    const entry = entries.find(item => item.blank()) ?? append();
+  /**
+   * A new node starts named ECU_<n> and, on J1939, with the first free source address from 0x31. It is added after the
+   * last row, or inserted above or below a row; a duplicate copies the row's comment and attributes under a free name.
+   */
+  function add(at?: HTMLTableRowElement, below = false, source?: Entry): void {
+    const entry = (at ? undefined : entries.find(item => item.blank())) ?? append();
+    if (at) sheet.body.insertBefore(entry.row, below ? at.nextSibling : at);
     if (entry.blank()) {
       const names = new Set([...page.nodes.map(node => node.name), ...entries.map(item => item.name.value.trim())]);
-      let n = 1; while (names.has('ECU_' + n)) n++;
-      entry.name.value = 'ECU_' + n;
+      const base = source ? source.name.value.trim() + '_' : 'ECU_';
+      let n = source ? 2 : 1; while (names.has(base + n)) n++;
+      entry.name.value = base + n;
+      if (source) { entry.comment.value = source.comment.value; entry.copyAttributes(source); }
       entry.name.dispatchEvent(new Event('input', { bubbles: true }));
       if (j1939) {
         const used = new Set(entries.map(item => item.address()));
@@ -176,7 +194,16 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     /** A new node still being typed is saved once it is complete. */
     editing: () => entries.some(entry => entry.dirty() && entry.row.contains(document.activeElement) && entry.problem() !== undefined),
     prepare() {
-      const batch = pending().map(entry => ({ entry, ...entry.prepare() }));
+      // In the order shown: a node inserted between others is saved there (at: the saved nodes above it).
+      const shown = Array.from(sheet.body.rows);
+      const order = (entry: Entry) => shown.indexOf(entry.row);
+      const batch = pending().sort((a, b) => order(a) - order(b)).map(entry => ({ entry, ...entry.prepare() }));
+      for (const item of batch) {
+        if (item.edit.type !== 'saveNode' || item.edit.before) continue;
+        const above = shown.slice(0, order(item.entry));
+        const at = entries.filter(other => above.includes(other.row) && (other.saved() || batch.some(sent => sent.entry === other))).length;
+        item.edit = { ...item.edit, at };
+      }
       // The first source address entered defines the attribute, before the nodes that set it.
       const missing = !latest.attributeDefinitions.some(def => def.objectType === 'BU_' && def.name === SOURCE_ADDRESS);
       const definition: CommonRowEdit[] = missing && batch.some(item => item.entry.setsAddress())

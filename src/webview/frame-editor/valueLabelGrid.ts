@@ -3,6 +3,7 @@ import { parseValueLabelRaw, supportsLabelRaw } from '../../core/manual/manualDe
 import type { DbcValueTable } from '../../core/dbc/database';
 import type { Labels, LabelEdit, LabelTarget } from '../../extension/frame-editor/labelProtocol';
 import { field } from '../shared/definitionField';
+import { rawBetween } from '../../core/manual/tablePaste';
 import { t } from '../shared/i18n';
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
@@ -31,6 +32,24 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
       return Array.from(body.rows).some(other => other !== row && parseValueLabelRaw(content(other, 0).value.trim()) === raw) ? false : undefined;
     },
     restore: commit,
+    // A label inserted between rows takes a free RAW between theirs, so it stays where it was put; a duplicate copies the label.
+    rows: row => {
+      const at = (index: number) => body.rows[index] ? parseValueLabelRaw(content(body.rows[index], 0).value.trim()) : undefined;
+      const between = (below: boolean) => {
+        const index = row.sectionRowIndex, raw = at(index);
+        if (raw === undefined) return undefined;
+        const used = new Set(Array.from(body.rows, other => parseValueLabelRaw(content(other, 0).value.trim())).filter((value): value is bigint => value !== undefined));
+        return rawBetween(below ? raw : at(index - 1), below ? at(index + 1) : raw, used, value => !signal || supportsLabelRaw(signal, value));
+      };
+      const insert = (below: boolean, label = '') => {
+        const raw = between(below);
+        return raw === undefined ? undefined : { run: () => {
+          const added = addRow(String(raw), label); body.insertBefore(added, below ? row.nextSibling : row);
+          renumber(); commit(); focus(added, 0);
+        } };
+      };
+      return { insertAbove: insert(false), insertBelow: insert(true), duplicate: insert(true, content(row, 1).value) };
+    },
   } : 'readonly', 1);
   app.append(viewport);
   function content(row: HTMLTableRowElement, col: number): HTMLInputElement | HTMLTextAreaElement { return row.cells[col].firstElementChild as HTMLInputElement | HTMLTextAreaElement; }
@@ -50,6 +69,12 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
     status.textContent = error;
     if (error) onInvalid?.(); else onValid(result);
   }
+  function renumber(): void {
+    Array.from(body.rows).forEach((other, i) => {
+      content(other, 0).setAttribute('aria-label', 'RAW ' + (i + 1));
+      content(other, 1).setAttribute('aria-label', t('Label', 'ラベル') + ' ' + (i + 1));
+    });
+  }
   function addRow(raw: string, label: string): HTMLTableRowElement {
     if (!onValid) return appendRow(raw, label);
     const inputs = [raw, label].map((value, col) => {
@@ -62,11 +87,7 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
     });
     const del = deleteRowButton(t('Delete value label', '値ラベルを削除'), () => {
         const position = row.sectionRowIndex; row.remove();
-        Array.from(body.rows).forEach((other, i) => {
-          content(other, 0).setAttribute('aria-label', 'RAW ' + (i + 1));
-          content(other, 1).setAttribute('aria-label', t('Label', 'ラベル') + ' ' + (i + 1));
-        });
-        commit(); (body.rows[position] ?? body.rows[position - 1])?.querySelector('input')?.focus();
+        renumber(); commit(); (body.rows[position] ?? body.rows[position - 1])?.querySelector('input')?.focus();
         if (!body.rows.length) addButton?.focus();
     });
     const row = appendRow(...inputs, del);

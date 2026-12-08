@@ -1,3 +1,4 @@
+import type { ClipboardRequest } from './definitionClipboard';
 import type { StandaloneEdit } from '../../core/dbc/standaloneEditing';
 import type { AttributeDefinitionEdit } from '../../core/dbc/attributeDefinitionEdit';
 import type { CommonMetadataEdit, NetworkFields } from '../../core/dbc/commonMetadata';
@@ -36,13 +37,14 @@ export interface DefineAttributeRequest {
 export type AttributeDefined = { readonly type: 'attributeDefined'; readonly objectType: DbcAttributeObjectType; readonly name?: string; readonly error?: string; readonly page: LabelPage };
 export type CommonRowEdit = CommonMetadataEdit | Extract<StandaloneEdit, { type: 'saveEnvironment' }> | AttributeDefinitionEdit
   | { readonly type: 'deleteTable'; readonly name: string; readonly before: Labels }
-  | { readonly type: 'saveTable'; readonly originalName?: string; readonly name: string; readonly before?: Labels; readonly values: Labels; readonly create?: boolean };
+  /** at: where a new table was inserted among the tables, when not after the last one. */
+  | { readonly type: 'saveTable'; readonly originalName?: string; readonly name: string; readonly before?: Labels; readonly values: Labels; readonly create?: boolean; readonly at?: number };
 /** A saved attribute definition edited where an object sets its value (the attribute list of Frame and Signal properties). */
 export interface SaveAttributeDefinitionRequest {
   readonly type: 'saveAttributeDefinition';
   readonly edit: AttributeDefinitionEdit;
 }
-export type LabelMessage = { readonly type: 'ready' } | { readonly type: 'openWorkspace' } | CommonMetadataEdit | AttributeDefinitionEdit | StandaloneEdit
+export type LabelMessage = { readonly type: 'ready' } | ClipboardRequest | { readonly type: 'openWorkspace' } | CommonMetadataEdit | AttributeDefinitionEdit | StandaloneEdit
   /** A rename carries the name typed in the table; a delete is confirmed by the extension. */
   | { readonly type: 'changeIdentity'; readonly target: DefinitionIdentity; readonly action: 'rename' | 'delete'; readonly replacement?: string }
   | { readonly type: 'openSection'; readonly section: 'independent' | 'list'; readonly listState?: CommonListState }
