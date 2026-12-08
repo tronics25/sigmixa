@@ -1,3 +1,4 @@
+import { keepHeaderInView } from '../shared/stickyHeader';
 import { limitDefaultContextMenu } from '../shared/contextMenu';
 import { FRAME_TABLE_STYLES, definitionTableHeading, DEFINITION_NAME_MIN_WIDTH, frameTable, addRowButton, deleteRowButton } from './frameTable';
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
@@ -1036,7 +1037,7 @@ function bindSignalTableCopy(wrap: HTMLElement, rowSelector: string): void {
 function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
   const columns = signalColumns(); const wrap = document.createElement('div'); wrap.className = 'table-wrap table-scroll'; wrap.dataset.scrollKey = 'signal-table'; bindSignalTableCopy(wrap, '.signal-row'); const header = document.createElement('div'); header.className = 'signal-header'; header.style.gridTemplateColumns = template(columns);
   setTableMinimum(wrap, columns); wrap.style.setProperty('--definition-template', template(columns));
-  columns.forEach((column, index) => { const head = definitionHeader(wrap, column, columns, () => frame?.signals ?? [], '.signal-header,.signal-row'); const group = columnGroupClass(index); if (group) head.classList.add(group); header.appendChild(head); }); wrap.appendChild(header);
+  columns.forEach((column, index) => { const head = definitionHeader(wrap, column, columns, () => frame?.signals ?? [], '.signal-header,.signal-row'); const group = columnGroupClass(index); if (group) head.classList.add(group); header.appendChild(head); }); wrap.appendChild(header); keepHeaderInView(header, wrap);
   const validation = signalDiagnostics(value);
   for (const [signalIndex, signal] of value.signals.entries()) {
     const insertRow = document.createElement('div'); insertRow.className = 'signal-insert-row';
@@ -1104,7 +1105,7 @@ function updateLabelIndicator(indicator: HTMLElement, signal: ManualSignalDefini
 function buildDerivedTable(value: ManualFrameDefinition): HTMLElement {
   const derived = value.derivedSignals ?? []; const wrap = document.createElement('div'); wrap.className = 'table-wrap table-scroll'; wrap.dataset.scrollKey = 'derived-table'; bindSignalTableCopy(wrap, '.derived-row'); const header = document.createElement('div'); header.className = 'derived-header'; header.style.gridTemplateColumns = template(derivedColumnDefinitions);
   setTableMinimum(wrap, derivedColumnDefinitions);
-  for (const column of derivedColumnDefinitions) header.appendChild(definitionHeader(wrap, column, derivedColumnDefinitions, () => frame?.derivedSignals ?? [], '.derived-header,.derived-row')); wrap.appendChild(header);
+  for (const column of derivedColumnDefinitions) header.appendChild(definitionHeader(wrap, column, derivedColumnDefinitions, () => frame?.derivedSignals ?? [], '.derived-header,.derived-row')); wrap.appendChild(header); keepHeaderInView(header, wrap);
   const validation = validateFrameDefinition(value).diagnostics;
   derived.forEach((signal, index) => {
     const errors = validation.filter((item) => item.details?.signalId === signal.id); const row = document.createElement('div'); row.className = `derived-row${errors.length ? ' invalid-row' : ''}`; row.title = errors.map((item) => diagnosticText(item.message, document.documentElement.lang)).join('\n'); row.style.gridTemplateColumns = template(derivedColumnDefinitions);

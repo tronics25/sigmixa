@@ -1,3 +1,4 @@
+import { keepHeaderInView, STICKY_HEADER_STYLES } from '../shared/stickyHeader';
 import { editableTable, focusTableInput, DEFINITION_CONTROL_STYLES, type TableInput } from '../shared/editableTable';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { DEFINITION_NAME_MIN_WIDTH, appendOrStop, asOneStep, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
@@ -18,7 +19,7 @@ export function definitionTableHeading(title: string): HTMLElement {
   return header;
 }
 
-export const FRAME_TABLE_STYLES = DEFINITION_CONTROL_STYLES + `
+export const FRAME_TABLE_STYLES = DEFINITION_CONTROL_STYLES + STICKY_HEADER_STYLES + `
 .section-heading{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sm-space-md);min-height:var(--sm-control-height)}
 .section-heading>h2{margin:0 auto 0 0;font-size:var(--sm-font-section);font-weight:var(--sm-weight-semibold);line-height:20px}
 .definition-page .section-heading{margin:var(--sm-space-xl) 0 var(--sm-space-sm)}
@@ -62,6 +63,7 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
   const {appendAddRow, ...sheet} = editableTable(labels, numeric, fill);
   const {body, table} = sheet;
   table.classList.add('frame-editable-table');
+  keepHeaderInView(table.tHead!, sheet.viewport);
   const name = labels.indexOf('NAME');
   if (name >= 0) table.querySelector('colgroup')!.children[name].classList.add('definition-name-column');
   const copyValue = (cell: HTMLElement) => {

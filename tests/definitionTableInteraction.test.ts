@@ -75,3 +75,10 @@ test('a pasted row takes a free name, and the edits of one paste are one undo st
   assert.deepEqual(joined, [false, true, true]);
   assert.equal(joinsOneStep(), false);
 });
+
+test('a table heading moves down with the scroll, and stops one row above the table end', async () => {
+  const { headerShift } = await import('../src/webview/shared/stickyHeader');
+  assert.equal(headerShift(0, 40, 500, 30), 0);
+  assert.equal(headerShift(0, -100, 500, 30), 100);
+  assert.equal(headerShift(50, -300, 100, 30), 340);
+});
