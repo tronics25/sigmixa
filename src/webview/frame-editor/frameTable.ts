@@ -25,6 +25,8 @@ export const FRAME_TABLE_STYLES = DEFINITION_CONTROL_STYLES + `
 .frame-editable-table tbody>tr:focus-within::after{content:none}
 .frame-editable-table tbody>tr>td{position:relative}
 .frame-editable-table tbody>tr:focus-within>td::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:var(--table-active-wash);box-shadow:inset 0 1px var(--table-active-edge),inset 0 -1px var(--table-active-edge)}
+.definition-table-scroll>.paste-note{margin:var(--sm-space-sm) 0 0;color:var(--vscode-errorForeground)}
+.definition-table-scroll>.paste-note[hidden]{display:none}
 :is(.frame-editable-table td,.signal-row>.cell,.derived-row>.cell).copy-selected{background:var(--table-selected);outline:1px solid var(--table-active-edge);outline-offset:-1px}
 `;
 
@@ -62,6 +64,8 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
   });
   const addButton = editing !== 'readonly' && editing.append
     ? appendAddRow(editing.addLabel, () => editing.append(0)) : undefined;
+  /** A table that pastes itself shows what it could not place in the same line under the table. */
+  let showPasteNote: (text: string) => void = () => {};
   if (editing !== 'readonly') {
     const selector = ':is(input:not([type=checkbox]),select,textarea,button):not(:disabled,[hidden],[data-cell-editor])';
     // Row buttons (delete) take part in Tab as in the Signals list; buttons kept out of it have tabIndex -1.
@@ -114,48 +118,43 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
       event.preventDefault();
       pasteInto(input.closest('tr')!.sectionRowIndex, input.closest('td')!.cellIndex, cells);
     });
-    // The paste notice stays until the next edit, as the Signals' goes with the next redraw.
-    let pasting = false, noticeShown = false;
-    body.addEventListener('input', () => {
-      if (pasting || !noticeShown) return;
-      sheet.status.textContent = ''; noticeShown = false;
-    });
+    // What a paste could not place, in a line of its own under the table as under the Signals: it stays until the next
+    // paste or until the table is drawn again, and the table's own messages never overwrite it.
+    const pasteNote = document.createElement('p');
+    pasteNote.className = 'paste-note'; pasteNote.setAttribute('role', 'status'); pasteNote.hidden = true;
+    sheet.viewport.append(pasteNote);
+    showPasteNote = text => { pasteNote.textContent = text; pasteNote.hidden = !text; };
     const valueCells = (row: HTMLTableRowElement | undefined) => !row ? [] : Array.from(row.cells).filter(cell => controls(cell).some(isValue));
     /** Cells from a spreadsheet (or ⌘D) from the cell at row, column across and down, as the Signals take them. */
     function pasteInto(start: number, column: number, cells: readonly (readonly string[])[]): void {
       if (editing === 'readonly') return;
       if (editing.paste) { editing.paste(start, column, cells); return; }
-      pasting = true;
-      let result: { refused: number; rowsLeft: number };
-      try {
-        result = pasteBlock<HTMLTableRowElement>({
-          rows: () => Array.from(body.rows),
-          add: () => {
-            if (!addButton || addButton.disabled || isTableFull(addButton)) return undefined;
-            const count = body.rows.length; addButton.click();
-            return body.rows.length > count ? body.rows[body.rows.length - 1] : undefined;
-          },
-          set: (row, index, text) => {
-            // Columns count the cells that hold a value, as the Signals count fields: buttons and counts are passed over.
-            const cell = valueCells(row)[index];
-            if (!cell) return undefined;
-            const control = controls(cell).find(isValue);
-            const own = editing.set?.(control, text, row, cell.cellIndex);
-            if (own !== undefined) return own;
-            if (!control || control instanceof HTMLButtonElement) return false;
-            const before = control.value;
-            if (!setCellValue(control, text)) return false;
-            if (!control.checkValidity()) { setCellValue(control, before); return false; }
-            return true;
-          },
-        }, start, valueCells(body.rows[start]).indexOf(body.rows[start]?.cells[column]), cells);
-      } finally { pasting = false; }
-      const notice = pasteNotice(result.refused, result.rowsLeft);
-      if (notice || noticeShown) { sheet.status.textContent = notice; noticeShown = !!notice; }
+      const result = pasteBlock<HTMLTableRowElement>({
+        rows: () => Array.from(body.rows),
+        add: () => {
+          if (!addButton || addButton.disabled || isTableFull(addButton)) return undefined;
+          const count = body.rows.length; addButton.click();
+          return body.rows.length > count ? body.rows[body.rows.length - 1] : undefined;
+        },
+        set: (row, index, text) => {
+          // Columns count the cells that hold a value, as the Signals count fields: buttons and counts are passed over.
+          const cell = valueCells(row)[index];
+          if (!cell) return undefined;
+          const control = controls(cell).find(isValue);
+          const own = editing.set?.(control, text, row, cell.cellIndex);
+          if (own !== undefined) return own;
+          if (!control || control instanceof HTMLButtonElement) return false;
+          const before = control.value;
+          if (!setCellValue(control, text)) return false;
+          if (!control.checkValidity()) { setCellValue(control, before); return false; }
+          return true;
+        },
+      }, start, valueCells(body.rows[start]).indexOf(body.rows[start]?.cells[column]), cells);
+      showPasteNote(pasteNotice(result.refused, result.rowsLeft));
       const first = body.rows[start]?.cells[column];
       const target = first && controls(first).find(isValue);
       if (target) focusTableInput(target);
     }
   }
-  return {...sheet, addButton};
+  return {...sheet, addButton, showPasteNote: (text: string) => showPasteNote(text)};
 }

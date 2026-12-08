@@ -23,6 +23,13 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
   if (onValid) headings.push('');
   const { viewport, body, status, appendRow, addButton } = frameTable(headings, [0], onValid ? {
     addLabel: t('+ Add value label', '＋ 値ラベルを追加'), append: col => focus(add(), col),
+    // A pasted RAW must be an integer this Signal can carry and no other row has; it is refused (and counted) otherwise.
+    set: (_control, text, row, column) => {
+      if (column !== 0) return undefined;
+      const raw = parseValueLabelRaw(text.trim());
+      if (raw === undefined || (signal && !supportsLabelRaw(signal, raw))) return false;
+      return Array.from(body.rows).some(other => other !== row && parseValueLabelRaw(content(other, 0).value.trim()) === raw) ? false : undefined;
+    },
     restore: commit,
   } : 'readonly', 1);
   app.append(viewport);

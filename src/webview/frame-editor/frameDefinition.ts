@@ -1078,12 +1078,12 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     signalNameSelect(available, operation.input, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, input: next } : current.operation }))),
     selectInput([['clamp',t('Clamp outside range','範囲外を端値に固定')],['error',t('Error outside range','範囲外をエラー')]], operation.outOfRange, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'lookup' ? { ...current.operation, outOfRange: next as 'clamp' | 'error' } : current.operation })))
   );
-  const { table, viewport, status, appendRow } = frameTable(['INPUT', 'OUTPUT', ''], [0, 1], {
+  const { table, viewport, appendRow, showPasteNote } = frameTable(['INPUT', 'OUTPUT', ''], [0, 1], {
     addLabel: t('+ Add Point', '+ 点を追加'), append: addPoint, paste,
     restore: input => input.dispatchEvent(new Event('change',{bubbles:true})),
   }); table.classList.add('lookup-table');
   // What the last paste into this table could not place, shown once after the table is drawn again.
-  if (lookupPasteNote?.signalId === signal.id) { status.textContent = lookupPasteNote.text; lookupPasteNote = undefined; }
+  if (lookupPasteNote?.signalId === signal.id) { showPasteNote(lookupPasteNote.text); lookupPasteNote = undefined; }
   const pointInputs: Array<{ input: HTMLInputElement; output: HTMLInputElement }> = [];
   const preview = createCurvePreview({ title: t('Linear interpolation', '線形補間'), xLabel: t('INPUT', '入力'), yLabel: signal.unit ? `${t('OUTPUT', '出力')} (${signal.unit})` : t('OUTPUT', '出力'), lines: [{ points: lookupPreviewPoints(operation.points) }], clamp: operation.outOfRange === 'clamp', onSelect: (index) => pointInputs[index]?.output.focus({ preventScroll: true }) });
   previewDisposers.push(preview.dispose);
@@ -1121,6 +1121,11 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     lookupPasteNote = { signalId: signal.id, text: pasteNotice(refused, 0) };
     updateDerivedSignal(signal.id, item => item.operation.type === 'lookup' ? { ...item, operation: { ...item.operation, points } } : item);
     render();
+    // As after any paste, the first pasted cell is entered again once the table is drawn.
+    requestAnimationFrame(() => {
+      const target = content.querySelector<HTMLElement>(`.derived-row[data-signal-id="${CSS.escape(signal.id)}"] .lookup-table tbody tr:nth-child(${row + 1})`);
+      const input = target?.children[column]?.querySelector('input'); input?.focus(); input?.select();
+    });
   }
   const visual = document.createElement('div'); visual.className = 'definition-columns definition-visual'; visual.append(viewport, preview.element);
   wrap.append(controls, visual); return wrap;
