@@ -125,7 +125,7 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     if (index < 0) return;
     const focus = entry.row.contains(document.activeElement);
     entries.splice(index,1); entry.remove(); byRow.delete(entry.row);
-    if (focus) (entries[index]?.values.preview ?? entries[index - 1]?.values.preview ?? sheet.addButton)?.focus();
+    if (focus) (entries[index]?.name ?? entries[index - 1]?.name ?? sheet.addButton)?.focus();
     sheet.fitColumns();
   }
   function append(before?:Table) { const entry = create(before); entries.push(entry); return entry; }

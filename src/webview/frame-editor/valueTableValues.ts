@@ -59,19 +59,18 @@ export function valueTableValues(initial: Labels, changed: () => void) {
       status.textContent = t('Item '+result.item+' — ',result.item+'件目 — ') + reason[result.error];
     } else { status.textContent = ''; values = result.values; preview.value = formatValueLabels(values); }
   }
+  /** Entering the cell (a click, Tab, the arrows, Enter from the row above) turns it into its text, selected for typing. */
   function edit() {
     if (input.hidden) {
       original = formatValueLabels(values); input.value = original;
       input.hidden = false; preview.hidden = true;
     }
-    input.focus(); grow();
+    input.focus(); input.select(); grow();
   }
-  // Focus alone (selecting the row, moving through the table) keeps the chips; a click, Enter or F2 opens the text.
-  function finish(cancel: boolean, focus: boolean) {
-    if (input.hidden || (!cancel && !valid)) return;
-    if (cancel && input.value !== original) { input.value = original; check(); changed(); }
+  /** Leaving the cell shows the chips again; a list that does not read stays open until it is fixed. */
+  function finish() {
+    if (input.hidden || !valid) return;
     input.hidden = true; preview.hidden = false; display(query);
-    if (focus) preview.focus();
   }
   input.oninput = event => {
     const typed = event as InputEvent;
@@ -87,16 +86,11 @@ export function valueTableValues(initial: Labels, changed: () => void) {
     check(); grow(); changed();
   };
   input.addEventListener('compositionend', () => { check(); grow(); changed(); });
+  // Enter, Shift+Enter, Tab and Esc are the table's, as in any cell: a list that does not read keeps Enter here.
   input.onkeydown = event => {
-    if (isTableComposition(event)) return;
-    if (event.key === 'Escape') {
-      event.preventDefault(); finish(true,true);
-    } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
-      // Enter shows the chips again; an invalid list stays open until it is fixed. Shift+Enter starts a new line.
-      event.preventDefault(); finish(false,true);
-    }
+    if (!isTableComposition(event) && event.key === 'Enter' && !valid) event.preventDefault();
   };
-  input.onblur = () => finish(false,false);
+  input.onblur = () => finish();
   input.onpaste = event => {
     event.stopPropagation();
     const text = event.clipboardData?.getData('text/plain') ?? '';
@@ -112,7 +106,7 @@ export function valueTableValues(initial: Labels, changed: () => void) {
     input.setRangeText(left+rows.map(([raw,label])=>formatValueLabel(raw,label)).join(', ')+right,input.selectionStart,input.selectionEnd,'end');
     check(); grow(); changed();
   };
-  preview.onkeydown = event => { if (!isTableComposition(event) && event.key === 'F2') { event.preventDefault(); edit(); } };
+  preview.addEventListener('focus', edit);
   display('');
   function replace(next: Labels): void {
     values = next; original = formatValueLabels(next); preview.value = original;
