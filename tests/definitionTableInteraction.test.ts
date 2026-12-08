@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isTableComposition, isTableFull, readDefinitionTablePaste, restoresOnEscape } from '../src/webview/frame-editor/definitionTableInteraction';
+import { historyKey, isTableComposition, isTableFull, readDefinitionTablePaste, restoresOnEscape, textKeepsUndo } from '../src/webview/frame-editor/definitionTableInteraction';
 
 test('definition table shortcuts ignore composition and the IME process key', () => {
   assert.equal(isTableComposition({ isComposing: true, keyCode: 13 }), true);
@@ -40,4 +40,27 @@ test('the Signals list and every shared definition table add, paste and put back
     assert.doesNotMatch(source, /\bfunction paste\(/, `${file} pastes through frameTable`);
     assert.doesNotMatch(source, /remove\.tabIndex\s*=\s*-1/, `${file} keeps its delete button in Tab like the Signals`);
   }
+});
+
+test('undo keys are the Signals list\'s, and a text box keeps ⌘Z only for typing of its own', () => {
+  const key = (key: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {}) =>
+    historyKey({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods });
+  assert.equal(key('z', { metaKey: true }), 'undo');
+  assert.equal(key('Z', { metaKey: true, shiftKey: true }), 'redo');
+  assert.equal(key('y', { ctrlKey: true }), 'redo');
+  assert.equal(key('y', { metaKey: true }), undefined);
+  assert.equal(key('z', { metaKey: true, altKey: true }), undefined);
+  assert.equal(key('z'), undefined);
+  assert.equal(textKeepsUndo(true, 'ECU_1', 'ECU_12'), true);
+  assert.equal(textKeepsUndo(true, 'ECU_1', 'ECU_1'), false, 'typed back to what it was: the next ⌘Z undoes the table');
+  assert.equal(textKeepsUndo(false, 'ECU_1', 'pasted'), false, 'a paste or ⌘D is a step of the table');
+});
+
+test('every definition page undoes through the shared history', () => {
+  for (const file of ['src/webview/frame-editor/frameDefinition.ts', 'src/webview/frame-editor/valueLabels.ts']) {
+    const source = readFileSync(join(process.cwd(), file), 'utf8');
+    assert.match(source, /bindDefinitionHistory\(/, file);
+    assert.match(source, /TypingSteps/, file);
+  }
+  assert.match(readFileSync(join(process.cwd(), 'src/extension/frame-editor/commonDefinitionsEditor.ts'), 'utf8'), /new EditHistory</);
 });

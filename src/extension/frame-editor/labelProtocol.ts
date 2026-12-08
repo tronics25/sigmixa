@@ -22,7 +22,8 @@ export type LabelPage = { readonly type: 'common'; readonly tableUses?: readonly
   readonly listState?: CommonListState; readonly workspaceName?: string; readonly tables: readonly DbcValueTable[];
   readonly environmentVariables: readonly DbcEnvironmentVariable[]; readonly independentSignals: readonly ManualSignalDefinition[];
   readonly network: NetworkFields; readonly nodes: readonly DbcNode[]; readonly attributeDefinitions: readonly DbcAttributeDefinition[] };
-export type CommonSaveResult = { readonly type: 'commonSaved'; readonly name: string; readonly ok: boolean; readonly error?: string; readonly page: LabelPage };
+/** undone: an undo or redo changed the definitions (the page is drawn again). */
+export type CommonSaveResult = { readonly type: 'commonSaved'; readonly name: string; readonly ok: boolean; readonly error?: string; readonly page: LabelPage; readonly undone?: boolean };
 /** A new attribute defined from the row "+ Add attribute" opens. */
 export interface DefineAttributeRequest {
   readonly type: 'defineAttribute';
@@ -51,4 +52,7 @@ export type LabelMessage = { readonly type: 'ready' } | { readonly type: 'openWo
   | SaveAttributeDefinitionRequest
   | { readonly type: 'copyIndependent'; readonly id: string }
   | Extract<CommonRowEdit, { type: 'saveTable' }>
-  | { readonly type: 'saveCommonRows'; readonly edits: readonly CommonRowEdit[]; readonly selected: string };
+  /** join: the edits go on typing in the same text box, so they are one undo step with the save before. */
+  | { readonly type: 'saveCommonRows'; readonly edits: readonly CommonRowEdit[]; readonly selected: string; readonly join?: boolean }
+  /** ⌘Z / ⇧⌘Z on the page: the extension puts back the definitions before (or after) the last saved step. */
+  | { readonly type: 'stepHistory'; readonly redo: boolean };

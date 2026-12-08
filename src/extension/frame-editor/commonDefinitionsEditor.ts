@@ -4,13 +4,42 @@ import { formatCanId } from '../../core/frame/canId';
 import type { FrameDefinitionEditor } from './frameDefinitionEditor';
 import { networkFields } from '../../core/dbc/commonMetadata';
 import { applyDefinitionIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
+import { EditHistory } from '../../core/manual/editHistory';
+import type { SigMixaProject } from '../../core/project/schema';
 import * as vscode from 'vscode';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
 import type { AttributeDefined, LabelMessage, LabelPage, CommonSaveResult, CommonListState, ValueTableUse } from './labelProtocol';
 
+/**
+ * A saved step of Common Definitions: the project it left, and how it renamed what other editors refer to, so an undo
+ * renames it back in them too.
+ */
+interface CommonStep { readonly project: SigMixaProject; readonly rename?: DefinitionIdentityEdit; readonly tables?: readonly (readonly [string, string])[] }
+
+/** What an undo of this page puts back: the DBC database and the Frames (a rename reaches into them), not logs or views. */
+function definitions(project: SigMixaProject) {
+  return { database: project.database, frames: project.frames, groups: project.analysisGroups?.map(group => ({ id: group.id, frames: group.frames })) };
+}
+/** Text of a value with its keys in order: a project read again from its files may list them in another order. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item);
+}
+/** The same definitions: the same project, or one read again from its files (the store reads them after writing). */
+function sameProject(a: SigMixaProject | undefined, b: SigMixaProject | undefined): boolean {
+  return a === b || (!!a && !!b && canonical(definitions(a)) === canonical(definitions(b)));
+}
+/** The project with the definitions of `target` put back, the rest (logs, views, plugins) as it is now. */
+function withDefinitions(project: SigMixaProject, target: SigMixaProject): SigMixaProject {
+  return { ...project, database: target.database, frames: target.frames,
+    analysisGroups: project.analysisGroups?.map(group => ({ ...group, frames: target.analysisGroups?.find(item => item.id === group.id)?.frames ?? group.frames })) };
+}
+
 export class CommonDefinitionsEditor implements vscode.Disposable {
+  /** Undo and redo of this page, as the Frame editor keeps its own: each step is a saved state of the project. */
+  private readonly history = new EditHistory<CommonStep>();
   private common?: vscode.WebviewPanel;
   private readonly changes: vscode.Disposable;
   private pageSnapshot = '';
@@ -53,7 +82,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     panel.onDidDispose(() => { this.common = undefined; });
     panel.webview.onDidReceiveMessage(async (message: LabelMessage) => {
       if (message.type === 'ready') {
-        this.ready = true;
+        this.ready = true; this.history.reset({ project: this.store.current });
         const page = this.page;
         this.pageSnapshot = JSON.stringify(page);
         await panel.webview.postMessage({ ...page, listState });
@@ -72,6 +101,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       }
       if (message.type === 'copyIndependent') { await this.copyIndependent(message.id); return; }
       if (message.type === 'changeIdentity') { await this.changeIdentity(panel, message); return; }
+      if (message.type === 'stepHistory') { await this.stepHistory(panel, message.redo); return; }
       if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') {
         let error: string | undefined;
         try { if (message.type === 'defineAttribute') await defineAttribute(this.store, message); else await saveAttributeDefinition(this.store, message.edit); }
@@ -104,10 +134,15 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
             }
           }
         }
+        let base: SigMixaProject | undefined;
         await this.store.update(project => {
+          base = project;
           if (message.type !== 'saveCommonRows') return applyCommonEdit(project, message);
           return applyCommonRows(project,message.edits);
         });
+        const tables = message.type === 'saveCommonRows' ? message.edits.flatMap(edit =>
+          edit.type === 'saveTable' && edit.originalName && edit.originalName !== edit.name ? [[edit.originalName, edit.name] as const] : []) : [];
+        this.remember(base!, { tables: tables.length ? tables : undefined }, message.type === 'saveCommonRows' && !!message.join);
         if (message.type === 'saveCommonRows') for (const edit of message.edits) {
           if (edit.type === 'saveTable' && edit.originalName && edit.originalName !== edit.name)
             this.frames.tableRenamed(edit.originalName,edit.name);
@@ -151,11 +186,13 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         const { links, assignments } = before.references;
         const remove = t('Delete', '削除');
         const answer = await vscode.window.showWarningMessage(t(`Delete “${target.name}”?`, `「${target.name}」を削除しますか？`),
-          { modal: true, detail: t(`This removes ${links} node references and ${assignments} attribute assignments.`,
-            `ノード参照 ${links} 件と属性の割当 ${assignments} 件が解除されます。`) }, remove);
+          { modal: true, detail: links + assignments ? t(`This removes ${links} node references and ${assignments} attribute assignments. This cannot be undone.`,
+            `ノード参照 ${links} 件と属性の割当 ${assignments} 件が解除されます。この操作は元に戻せません。`) : undefined }, remove);
         if (answer !== remove) { await respond(false); return; }
       }
+      let base: SigMixaProject | undefined;
       await this.frames.changeIdentity(edit, project => {
+        base = project;
         const next = plan(project);
         if (JSON.stringify(next.definition) !== JSON.stringify(before.definition) ||
           (action === 'delete' && JSON.stringify(next.references) !== JSON.stringify(before.references))) {
@@ -163,10 +200,53 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         }
         return next.project;
       });
+      // A delete that unlinked references cannot be undone here: Frame editors already open keep the Frames without them.
+      if (action === 'delete' && before.references.links + before.references.assignments > 0) this.history.reset({ project: this.store.current });
+      else this.remember(base!, { rename: replacement === undefined ? undefined : edit });
       const key = replacement === undefined ? '' : target.kind === 'node' ? replacement : JSON.stringify([target.scope, replacement]);
       await respond(true, key);
     } catch (error) {
       await respond(false, '', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Records a step this page saved; base: the project it was applied to. Changes made elsewhere in between start over. */
+  private remember(base: SigMixaProject, step: Omit<CommonStep, 'project'>, join = false): void {
+    const known = sameProject(this.history.current?.project, base);
+    if (!known) this.history.reset({ project: base });
+    const current = this.history.current;
+    this.history.record({ project: this.store.current, ...step }, join && known && !step.rename && !step.tables && !current?.rename && !current?.tables);
+  }
+
+  /** ⌘Z / ⇧⌘Z: puts back the project before (after) the step, renaming back in the other editors what the step renamed. */
+  private async stepHistory(panel: vscode.WebviewPanel, redo: boolean): Promise<void> {
+    const respond = (ok: boolean, undone = false, error = '') =>
+      panel.webview.postMessage({ type: 'commonSaved', ok, name: '', error, page: this.page, undone } satisfies CommonSaveResult);
+    const from = this.history.current;
+    if (!from || !sameProject(from.project, this.store.current)) {
+      const lost = redo ? this.history.canRedo : this.history.canUndo;
+      this.history.reset({ project: this.store.current });
+      await respond(!lost, false, lost ? t('The definitions were changed elsewhere, so this cannot be undone here.', '他の画面で定義が変更されたため、ここでは元に戻せません。') : '');
+      return;
+    }
+    const target = this.history.step(redo);
+    if (!target) { await respond(true); return; }
+    const step = redo ? target : from;
+    const swap = (project: SigMixaProject) => {
+      if (!sameProject(project, from.project)) throw new Error(t('The definitions were changed elsewhere, so this cannot be undone here.', '他の画面で定義が変更されたため、ここでは元に戻せません。'));
+      return withDefinitions(project, target.project);
+    };
+    try {
+      const rename = step.rename;
+      if (rename?.replacement !== undefined) {
+        await this.frames.changeIdentity(redo ? rename : { target: { ...rename.target, name: rename.replacement }, replacement: rename.target.name }, swap);
+      } else await this.store.update(swap);
+      for (const [before, after] of step.tables ?? []) this.frames.tableRenamed(redo ? before : after, redo ? after : before);
+      this.history.replaceCurrent({ ...target, project: this.store.current });
+      await respond(true, true);
+    } catch (error) {
+      this.history.reset({ project: this.store.current });
+      await respond(false, false, error instanceof Error ? error.message : String(error));
     }
   }
 

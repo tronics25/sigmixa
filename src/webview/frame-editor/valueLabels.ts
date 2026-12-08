@@ -9,6 +9,8 @@ import { networkFields } from './networkFields';
 import { nodeTable } from './nodeTable';
 import { valueTableBrowser } from './valueTableBrowser';
 import { button, el } from './valueLabelGrid';
+import { bindDefinitionHistory } from './definitionTableInteraction';
+import { TypingSteps } from '../../core/manual/editHistory';
 
 declare function acquireVsCodeApi(): { postMessage(message: LabelMessage): void };
 const api = acquireVsCodeApi();
@@ -22,7 +24,12 @@ let dirty = false;
 let composing = false;
 let revision = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let pending: { revision: number; saved(page: LabelPage, name: string): void; rejected?(): void } | undefined;
+let pending: { revision: number; saved(page: LabelPage, name: string, undone?: boolean): void; rejected?(): void } | undefined;
+/** Undo: typing on in one text box is one step with the save before it; any other edit starts one. */
+const typingSteps = new TypingSteps();
+let startsStep = false;
+/** An undo or redo asked for while a save was on its way, done once it is answered. */
+let queuedStep: boolean | undefined;
 let save: (force: boolean) => void = () => {};
 let showProblem: (error?: string) => void = () => {};
 let destination: (() => void) | undefined;
@@ -64,6 +71,8 @@ function render(retainScroll = false): void {
     feedback.hidden = !error; status.textContent = error ?? ''; discard.hidden = !error || !dirty;
   };
   function changed(): void {
+    const source = document.activeElement;
+    if (!typingSteps.joins(source, source instanceof HTMLInputElement || source instanceof HTMLTextAreaElement, performance.now())) startsStep = true;
     dirty = true; revision++; destination = undefined; showProblem();
     if (!composing) schedule();
   }
@@ -109,21 +118,42 @@ function render(retainScroll = false): void {
       shell.update(next); tags();
       if (isJ1939(next.network.attributes?.ProtocolType) !== shownJ1939) rerender = true;
     } };
-    api.postMessage({ type: 'saveCommonRows', edits, selected: '' });
+    api.postMessage({ type: 'saveCommonRows', edits, selected: '', join: !startsStep });
+    startsStep = false;
   };
   shell.host.addEventListener('compositionstart', () => { composing = true; clearTimeout(timer); });
   shell.host.addEventListener('compositionend', () => { composing = false; if (dirty) schedule(); });
   shell.host.addEventListener('focusout', () => { if (dirty && !composing) schedule(); });
 }
 
+/**
+ * ⌘Z / ⇧⌘Z as in the Frame editor. Edits not saved yet are the last step: undo drops them. Saved steps are put back by
+ * the extension, which keeps them, and the page is drawn again.
+ */
+function stepHistory(redo: boolean): void {
+  if (!page || composing) return;
+  if (pending) { queuedStep = redo; return; }
+  if (dirty) {
+    if (redo) return;
+    clearTimeout(timer); destination = undefined; dirty = false; typingSteps.clear(); render(true); return;
+  }
+  typingSteps.clear();
+  pending = { revision, saved: (_page, _name, undone) => { if (undone) render(true); } };
+  api.postMessage({ type: 'stepHistory', redo });
+}
+bindDefinitionHistory(stepHistory);
+
 window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveResult>) => {
-  const next = event.data;
+  received(event.data);
+  if (queuedStep !== undefined && !pending) { const redo = queuedStep; queuedStep = undefined; stepHistory(redo); }
+});
+function received(next: LabelPage | CommonSaveResult): void {
   if (next.type === 'commonSaved') {
     const sent = pending;
     if (!sent) return;
     pending = undefined; page = next.page;
     if (next.ok) {
-      sent.saved(page, next.name);
+      sent.saved(page, next.name, next.undone);
       dirty = revision !== sent.revision;
     } else {
       sent.rejected?.();
@@ -141,7 +171,7 @@ window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveRe
   page = next;
   if (first) Object.assign(listState, next.listState);
   if (!dirty && !pending) render(!first);
-});
+}
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 window.addEventListener('beforeunload', () => save(true));
 api.postMessage({ type: 'ready' });

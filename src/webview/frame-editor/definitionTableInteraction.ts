@@ -133,3 +133,34 @@ export function navigateDefinitionTable(event: KeyboardEvent, row: HTMLElement, 
     if (target) { event.preventDefault(); table.move(control, target); return; }
   }
 }
+
+/** ⌘Z/Ctrl+Z undoes; ⇧⌘Z/Ctrl+Shift+Z and Ctrl+Y redo, as in the Signals list. */
+export function historyKey(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>): 'undo' | 'redo' | undefined {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return undefined;
+  const key = event.key.toLowerCase();
+  if (key === 'z') return event.shiftKey ? 'redo' : 'undo';
+  return key === 'y' && !event.shiftKey && !event.metaKey ? 'redo' : undefined;
+}
+/**
+ * A text box keeps ⌘Z for its own text (VS Code runs it) while it holds typing of its own: typed since it was entered and
+ * not yet back to the text it had then. Otherwise ⌘Z is the definition's: a paste, an added or deleted row, a choice.
+ */
+export function textKeepsUndo(typed: boolean, entered: string, current: string): boolean {
+  return typed && entered !== current;
+}
+/** Every definition page binds undo and redo this way; step(redo) does the page's step. */
+export function bindDefinitionHistory(step: (redo: boolean) => void): void {
+  let typed: EventTarget | null = null; let entered = '';
+  const isText = (target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement =>
+    (target instanceof HTMLInputElement && !['checkbox', 'radio', 'button'].includes(target.type)) || target instanceof HTMLTextAreaElement;
+  document.addEventListener('focusin', event => { typed = null; entered = isText(event.target) ? event.target.value : ''; });
+  // Only the person's own typing (a trusted input event) counts; a paste spread over cells or ⌘D is a definition step.
+  document.addEventListener('input', event => { if (event.isTrusted && event instanceof InputEvent) typed = event.target; }, true);
+  window.addEventListener('keydown', event => {
+    const key = historyKey(event); if (!key) return;
+    const target = event.target;
+    if (isText(target) && textKeepsUndo(typed === target, entered, target.value)) return;
+    event.preventDefault(); event.stopPropagation();
+    step(key === 'redo');
+  });
+}

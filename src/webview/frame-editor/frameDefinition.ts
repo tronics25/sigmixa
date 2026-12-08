@@ -16,7 +16,8 @@ import { attributeFields, commentField, nodeField, relationAttributeFields, with
 import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
-import { appendOrStop, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
+import { appendOrStop, bindDefinitionHistory, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
+import { EditHistory, TypingSteps } from '../../core/manual/editHistory';
 import { el, renderSignalLabels } from './valueLabelGrid';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { diagnosticText } from '../../shared/diagnosticText';
@@ -83,8 +84,7 @@ let editRevision = 0;
 let identityRevision = 0;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 // Undo history (⌘Z / ⇧⌘Z): each edit is saved at once, so undoing puts the earlier definition back and saves that.
-const undoStack: ManualFrameDefinition[] = []; const redoStack: ManualFrameDefinition[] = [];
-let historyBase: ManualFrameDefinition | undefined; let lastEdit: { source: Element | null; at: number } | undefined;
+const history = new EditHistory<ManualFrameDefinition>(); const typingSteps = new TypingSteps();
 let multiplexerPreview = 0;
 let activationPreviewText = '';
 let previewActivation: ((signal: ManualSignalDefinition) => boolean) | undefined;
@@ -538,24 +538,18 @@ function changed(record = true): void {
 }
 function remember(): void {
   // Typing in one field without a pause is one step, as in a text editor.
-  const source = document.activeElement; const now = performance.now();
+  const source = document.activeElement;
   const typing = source instanceof HTMLInputElement || source instanceof HTMLTextAreaElement;
-  if (historyBase && !(typing && lastEdit?.source === source && now - lastEdit.at < 1000)) { undoStack.push(historyBase); if (undoStack.length > 200) undoStack.shift(); }
-  redoStack.length = 0; historyBase = frame; lastEdit = { source, at: now };
+  if (frame) history.record(frame, typingSteps.joins(source, typing, performance.now()));
 }
-function resetHistory(): void { undoStack.length = 0; redoStack.length = 0; historyBase = frame; lastEdit = undefined; }
+function resetHistory(): void { history.reset(frame); typingSteps.clear(); }
 function stepHistory(redo: boolean): void {
-  const target = (redo ? redoStack : undoStack).pop(); if (!target || !frame) return;
-  (redo ? undoStack : redoStack).push(frame); frame = target; historyBase = frame; lastEdit = undefined;
+  if (!frame) return;
+  const target = history.step(redo); if (!target) return;
+  frame = target; typingSteps.clear();
   editingSignalId = undefined; changed(false); refreshDependencyDiagram(); render(); inspectSignal(inspectedSignalId);
 }
-window.addEventListener('keydown', (event) => {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-  const key = event.key.toLowerCase(); const redo = (key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey && !event.metaKey); if (key !== 'z' && !redo) return;
-  // Inside a text box, ⌘Z is the box's own text undo (VS Code runs it), as in any app; elsewhere it undoes edits of the definition.
-  const target = event.target; if ((target instanceof HTMLInputElement && !['checkbox', 'radio', 'button'].includes(target.type)) || target instanceof HTMLTextAreaElement) return;
-  event.preventDefault(); stepHistory(redo);
-});
+bindDefinitionHistory(stepHistory);
 function updateFrame(patch: Partial<ManualFrameDefinition>): void { if (frame) { frame = { ...frame, ...patch }; changed(); } }
 function updateSignal(id: string, transform: (signal: ManualSignalDefinition) => ManualSignalDefinition): void {
   if (frame) { frame = { ...frame, signals: frame.signals.map((signal) => signal.id === id ? transform(signal) : signal) }; changed(); }
@@ -1345,7 +1339,7 @@ function sortSignalsForPageEntry(): void {
   const signals = orderSignalsByDataPosition(frame.signals);
   if (signals.every((signal, index) => signal.id === frame?.signals[index]?.id)) { render(); return; }
   frame = { ...frame, signals };
-  changed(false); historyBase = frame;
+  changed(false); history.replaceCurrent(frame);
   render();
 }
 
@@ -1408,8 +1402,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     identityRevision = message.identityRevision;
     const rewrite = (value: ManualFrameDefinition) => updateFrameIdentity(value, message.edit);
     frame = rewrite(frame);
-    if (historyBase) historyBase = rewrite(historyBase);
-    for (const stack of [undoStack, redoStack]) stack.forEach((item, index) => { stack[index] = rewrite(item); });
+    history.map(rewrite);
     if (message.edit.target.kind === 'node' && relationSelection.node === message.edit.target.name) relationSelection.node = message.edit.replacement;
     renderedProperties = '';
     inspectSignal(inspectedSignalId);
@@ -1420,8 +1413,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
         ? {...next,valueLabels:valueTables.find(table => table.name === message.to)?.values} : next;
     })});
     frame = rename(frame);
-    if (historyBase) historyBase = rename(historyBase);
-    for (const stack of [undoStack,redoStack]) stack.forEach((item,index) => {stack[index]=rename(item);});
+    history.map(rename);
     renderedProperties = ''; inspectSignal(inspectedSignalId);
   } else if (message.type === 'valueTables') {
     propertyCatalog = message.catalog ?? {}; renderedProperties = ''; setValueTables(message.tables); inspectSignal(inspectedSignalId); render();
@@ -1431,7 +1423,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
   }
   else if (message.type === 'saveResult') { if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
-      frame = structuredClone(message.frame); historyBase = frame;
+      frame = structuredClone(message.frame); history.replaceCurrent(frame);
       inspectSignal(inspectedSignalId);
     } refreshValidation(); }
 });
