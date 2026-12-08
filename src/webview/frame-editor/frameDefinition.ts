@@ -1112,7 +1112,6 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     render();
     requestAnimationFrame(() => {
       const target = content.querySelector<HTMLElement>(`.derived-row[data-signal-id="${CSS.escape(signal.id)}"] .lookup-table tbody tr:last-child`);
-      target?.classList.add('is-new');
       const input = target?.children[column]?.querySelector('input'); input?.focus(); input?.select();
     });
   }

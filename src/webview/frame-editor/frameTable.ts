@@ -43,8 +43,9 @@ type Editing = { paste?: Paste; set?(control: TableInput | HTMLButtonElement | u
  * F01 owns the behaviour of DBC cells. The shared table owns rendering and the keyboard, as in the frame editor's Signals:
  * Enter/Shift+Enter and ↑/↓ move within a column, Tab/Shift+Tab along the row (row buttons included) and on to the next
  * row, Esc puts back a changed value, ⌘D/Ctrl+D copies the cell above. Enter past the last row adds a row through the add
- * button, which focuses itself instead when the table is full (class is-full) and still adds when pressed. A row added
- * there is marked new and its first cell is entered.
+ * button, which focuses itself instead when the table is full (class is-full, drawn red) and still adds when pressed;
+ * the added row's first cell is entered. (Only tables that insert rows between rows tint a new row, so it is not lost:
+ * the Signals list. These tables add at the end only.)
  */
 export function frameTable(labels: readonly string[], numeric: readonly number[], editing: Editing | 'readonly',
   fill?: number | {remaining: number}) {
@@ -60,11 +61,7 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
     return cell.querySelector<HTMLElement>('[data-copy-value]')?.dataset.copyValue ?? cell.innerText;
   });
   const addButton = editing !== 'readonly' && editing.append
-    ? appendAddRow(editing.addLabel, () => {
-      const before = new Set(Array.from(body.rows));
-      editing.append(0);
-      for (const row of Array.from(body.rows)) if (!before.has(row)) row.classList.add('is-new');
-    }) : undefined;
+    ? appendAddRow(editing.addLabel, () => editing.append(0)) : undefined;
   if (editing !== 'readonly') {
     const selector = ':is(input:not([type=checkbox]),select,textarea,button):not(:disabled,[hidden],[data-cell-editor])';
     // Row buttons (delete) take part in Tab as in the Signals list; buttons kept out of it have tabIndex -1.
