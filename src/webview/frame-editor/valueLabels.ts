@@ -1,3 +1,4 @@
+import { limitDefaultContextMenu } from '../shared/contextMenu';
 import { FRAME_TABLE_STYLES, definitionTableHeading } from './frameTable';
 import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
 import type { CommonListState, CommonRowEdit, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
@@ -16,6 +17,7 @@ import { TypingSteps } from '../../core/manual/editHistory';
 declare function acquireVsCodeApi(): { postMessage(message: LabelMessage): void };
 const api = acquireVsCodeApi();
 connectRowClipboard(message => api.postMessage(message));
+limitDefaultContextMenu();
 const app = document.querySelector<HTMLElement>('#app')!;
 
 document.head.insertAdjacentHTML('beforeend', `<style>${DESIGN_TOKENS}${FRAME_TABLE_STYLES}${BREADCRUMB_STYLES}*{box-sizing:border-box}body{padding:0}main{min-width:0}fieldset{border:0;padding:0;margin:0;min-width:0}${COMMON_LAYOUT_STYLES}</style>`);

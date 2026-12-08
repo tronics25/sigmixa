@@ -1,6 +1,7 @@
 import { showActionMenu } from '../shared/contextMenu';
 import type { ViewContextAction } from '../shared/viewContextAction';
 import { button } from './valueLabelGrid';
+import { t } from '../shared/i18n';
 
 /** One definition that refers to a row: shown in the list the count opens, and opened when chosen. */
 export interface Reference { readonly label: string; open(): void }
@@ -27,6 +28,16 @@ export function referenceCount(label: string, icon: string, scroller: HTMLElemen
       count.setAttribute('aria-label', label + ' (' + next.length + ')');
     },
     /** The row menu's command, greyed while nothing refers to the row. */
-    action: (): ViewContextAction => ({ label, icon: 'references', enabled: references.length > 0, run: show }),
+    action: (): ViewContextAction => ({ label, icon: 'references', enabled: references.length > 0, run: show,
+      submenu: () => referenceItems(references, icon, show) }),
   };
+}
+
+/** The most references the row menu lists itself; past them it ends with "Show All…", which opens the whole list. */
+export const SUBMENU_REFERENCES = 15;
+/** The row menu's submenu: each reference, opened when chosen, up to SUBMENU_REFERENCES of them. */
+export function referenceItems(references: readonly Reference[], icon: string, showAll: () => void): (ViewContextAction | null)[] {
+  const items: (ViewContextAction | null)[] = references.slice(0, SUBMENU_REFERENCES).map(reference => ({ label: reference.label, icon, run: reference.open }));
+  if (references.length > SUBMENU_REFERENCES) items.push(null, { label: t('Show All…', 'すべて表示…') + ' (' + references.length + ')', icon: 'list-flat', run: showAll });
+  return items;
 }

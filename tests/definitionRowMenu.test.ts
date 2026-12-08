@@ -76,3 +76,16 @@ test('NODES and VALUE TABLES count what refers to a row with the same component'
   const read = (file: string) => readFileSync(join(process.cwd(), 'src/webview/frame-editor', file), 'utf8');
   for (const file of ['nodeTable.ts', 'valueTableBrowser.ts']) assert.match(read(file), /referenceCount\(/, file);
 });
+
+test('the row menu lists up to 15 references in its submenu, then Show All', async () => {
+  const { referenceItems, SUBMENU_REFERENCES } = await import('../src/webview/frame-editor/referenceCount');
+  const opened: string[] = []; let all = 0;
+  const references = Array.from({ length: 17 }, (_, index) => ({ label: 'F' + index, open: () => opened.push('F' + index) }));
+  const items = referenceItems(references, 'symbol-structure', () => all++);
+  assert.equal(items.length, SUBMENU_REFERENCES + 2);
+  assert.equal(items[SUBMENU_REFERENCES], null);
+  items[1]!.run(); items.at(-1)!.run();
+  assert.deepEqual(opened, ['F1']); assert.equal(all, 1);
+  assert.match(items.at(-1)!.label, /\(17\)$/);
+  assert.equal(referenceItems(references.slice(0, 3), 'x', () => {}).length, 3);
+});

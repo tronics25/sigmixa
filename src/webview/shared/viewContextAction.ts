@@ -6,6 +6,8 @@ export interface ViewContextAction {
   readonly checked?: boolean;
   /** Shown in red with this explanation: the action goes past a limit (a Frame without free bits) and still runs. */
   readonly warning?: string;
+  /** Its items, shown in a menu beside it (run is then not called). */
+  readonly submenu?: () => readonly (ViewContextAction | null)[];
   readonly run: () => void;
 }
 

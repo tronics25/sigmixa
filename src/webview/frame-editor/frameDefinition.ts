@@ -1,3 +1,4 @@
+import { limitDefaultContextMenu } from '../shared/contextMenu';
 import { FRAME_TABLE_STYLES, definitionTableHeading, DEFINITION_NAME_MIN_WIDTH, frameTable, addRowButton, deleteRowButton } from './frameTable';
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
@@ -56,6 +57,7 @@ import { dataIdModes, E2E_PROFILES, formatDataIdList, hasCrc, parseDataId, parse
 declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension | LabelMessage): void; getState(): unknown; setState(value: unknown): void };
 const vscode = acquireVsCodeApi();
 connectRowClipboard(message => vscode.postMessage(message));
+limitDefaultContextMenu();
 const app = document.getElementById('app')!;
 const independent = document.body.dataset.section === 'independent';
 let lastPage: LabelPage | undefined;
