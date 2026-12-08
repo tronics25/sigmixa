@@ -5,6 +5,7 @@ import type { CommonRowEdit, LabelPage, ValueTableUse } from '../../extension/fr
 import { showActionMenu } from '../shared/contextMenu';
 import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
+import { emptyNote } from './commonList';
 import { button, el } from './valueLabelGrid';
 import { valueTableValues } from './valueTableValues';
 
@@ -21,6 +22,7 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
   },{remaining:1});
   const records = sheet.viewport; records.classList.add('value-tables');
   sheet.table.classList.add('value-table-index'); sheet.table.setAttribute('aria-label',t('Value tables','値テーブル'));
+  emptyNote(sheet.table, sheet.body, 4, t('No value tables are defined.', '値テーブルが定義されていません。'));
   const entries: ReturnType<typeof create>[] = [];
   const byRow = new Map<HTMLTableRowElement, ReturnType<typeof create>>();
   let uses = indexUses(page.tableUses ?? []);

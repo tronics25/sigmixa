@@ -6,6 +6,7 @@ import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
 import { deleteRowButton, focusTableInput, frameTable } from './frameTable';
 import { attributeInput } from './propertyFields';
+import { emptyNote } from './commonList';
 import { el } from './valueLabelGrid';
 
 /** The node attribute J1939 DBCs keep a node's source address in (Vector's J1939 template). */
@@ -39,6 +40,7 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
   sheet.table.setAttribute('aria-label', t('Nodes', 'ノード'));
   sheet.table.classList.add('node-table');
   if (j1939) sheet.table.dataset.sourceAddress = '';
+  emptyNote(sheet.table, sheet.body, labels.length, t('No nodes are defined.', 'ノードが定義されていません。'));
   interface Entry {
     readonly row: HTMLTableRowElement; readonly name: HTMLInputElement; readonly sa: HTMLInputElement | HTMLSelectElement;
     address(): unknown;

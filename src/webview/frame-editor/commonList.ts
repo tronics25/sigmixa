@@ -28,6 +28,19 @@ export function definitionShell(page: LabelPage, _state: CommonListState, sectio
   } };
 }
 
+/**
+ * The note a table shows while it has no rows, worded like the frame editor's: it sits where the rows would be,
+ * above the add button, and goes away with the first row.
+ */
+export function emptyNote(table: HTMLTableElement, body: HTMLTableSectionElement, columns: number, text: string): void {
+  const section = document.createElement('tbody'); section.className = 'common-empty';
+  const cell = section.insertRow().insertCell(); cell.colSpan = columns;
+  const note = el('p', text); note.className = 'muted'; cell.append(note);
+  body.after(section);
+  const update = () => { section.hidden = body.rows.length > 0; };
+  new MutationObserver(update).observe(body, { childList: true }); update();
+}
+
 export const COMMON_LAYOUT_STYLES = `
 body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-font-body)}
 .common-shell{container-type:inline-size;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);min-width:0}
@@ -81,6 +94,9 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .value-table-index .value-pair>small::after{content:":"}
 :is(.value-table-index,.common-records) [role=status]{white-space:normal;color:var(--vscode-errorForeground)}
 .value-table-index [hidden]{display:none!important}
+.common-card tbody.common-empty td{padding:0}
+.common-card tbody.common-empty p{margin:0;padding:8px;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}
+.common-card tbody.common-empty[hidden]{display:none}
 .common-feedback{position:sticky;bottom:0;padding:var(--sm-space-sm) 0;background:var(--vscode-editor-background);display:flex;align-items:center;gap:var(--sm-space-md);color:var(--vscode-errorForeground)}
 .common-feedback[hidden]{display:none}
 `;
