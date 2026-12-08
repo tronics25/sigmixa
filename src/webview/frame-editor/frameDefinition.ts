@@ -1,5 +1,5 @@
 import { FRAME_TABLE_STYLES, definitionTableHeading, DEFINITION_NAME_MIN_WIDTH, frameTable, addRowButton, deleteRowButton } from './frameTable';
-import { renameSignalTable } from '../../core/dbc/valueTableReferences';
+import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
 import { j1939Pgn, usesJ1939 } from '../../core/frame/j1939';
@@ -1501,6 +1501,11 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     })});
     frame = rename(frame);
     history.map(rename);
+    renderedProperties = ''; inspectSignal(inspectedSignalId);
+  } else if (message.type === 'tableDeleted' && frame) {
+    const unlink = (item: ManualFrameDefinition): ManualFrameDefinition => ({ ...item, signals: item.signals.map(signal => unlinkSignalTable(signal, message.name, message.values)) });
+    frame = unlink(frame);
+    history.map(unlink);
     renderedProperties = ''; inspectSignal(inspectedSignalId);
   } else if (message.type === 'valueTables') {
     propertyCatalog = message.catalog ?? {}; renderedProperties = ''; setValueTables(message.tables); inspectSignal(inspectedSignalId); render();

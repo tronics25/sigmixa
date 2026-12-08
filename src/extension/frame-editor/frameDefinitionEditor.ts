@@ -79,6 +79,10 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   tableRenamed(from: string, to: string): void {
     for (const panel of this.panels.values()) void this.send(panel,{type:'tableRenamed',from,to});
   }
+  /** A deleted value table's Signals keep its labels as their own, in open editors too. */
+  tableDeleted(name: string, values: Readonly<Record<string, string>>): void {
+    for (const panel of this.panels.values()) void this.send(panel,{type:'tableDeleted',name,values});
+  }
 
   changeIdentity(edit: DefinitionIdentityEdit, mutate: (project: SigMixaProject) => SigMixaProject): Promise<void> {
     this.identityWrite = this.identityWrite.catch(() => undefined).then(async () => {

@@ -19,7 +19,9 @@ export interface ValueTableUse {
   readonly frameId?: string;
   readonly groupId?: string;
 }
-export type LabelPage = { readonly type: 'common'; readonly tableUses?: readonly ValueTableUse[];
+/** A Frame that refers to a node: as its transmitter or a receiver of one of its Signals. */
+export interface NodeUse { readonly node: string; readonly label: string; readonly frameId: string; readonly groupId?: string }
+export type LabelPage = { readonly type: 'common'; readonly tableUses?: readonly ValueTableUse[]; readonly nodeUses?: readonly NodeUse[];
   readonly listState?: CommonListState; readonly workspaceName?: string; readonly tables: readonly DbcValueTable[];
   readonly environmentVariables: readonly DbcEnvironmentVariable[]; readonly independentSignals: readonly ManualSignalDefinition[];
   readonly network: NetworkFields; readonly nodes: readonly DbcNode[]; readonly attributeDefinitions: readonly DbcAttributeDefinition[] };
@@ -36,7 +38,8 @@ export interface DefineAttributeRequest {
 /** The answer to defineAttribute: the new attribute's name, or the reason it was refused. */
 export type AttributeDefined = { readonly type: 'attributeDefined'; readonly objectType: DbcAttributeObjectType; readonly name?: string; readonly error?: string; readonly page: LabelPage };
 export type CommonRowEdit = CommonMetadataEdit | Extract<StandaloneEdit, { type: 'saveEnvironment' }> | AttributeDefinitionEdit
-  | { readonly type: 'deleteTable'; readonly name: string; readonly before: Labels }
+  /** unlink: the Signals using the table keep its labels as their own (asked first by the extension). */
+  | { readonly type: 'deleteTable'; readonly name: string; readonly before: Labels; readonly unlink?: boolean }
   /** at: where a new table was inserted among the tables, when not after the last one. */
   | { readonly type: 'saveTable'; readonly originalName?: string; readonly name: string; readonly before?: Labels; readonly values: Labels; readonly create?: boolean; readonly at?: number };
 /** A saved attribute definition edited where an object sets its value (the attribute list of Frame and Signal properties). */

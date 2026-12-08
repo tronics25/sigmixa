@@ -77,7 +77,9 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-card .definition-subtable td textarea{resize:none}
 .node-table>colgroup>col:nth-child(1){width:180px!important}
 .node-table[data-source-address]>colgroup>col:nth-child(2){width:130px!important}
-.node-table>colgroup>col:nth-last-child(2){width:auto!important}
+.node-table>colgroup>col:nth-last-child(3){width:auto!important}
+.node-table>colgroup>col:nth-last-child(2){width:76px!important}
+.node-table>tbody>tr>td:nth-last-child(2),.node-table>thead>tr>th:nth-last-child(2){text-align:center}
 .node-table>colgroup>col:last-child{width:40px!important}
 .value-table-index>colgroup>col:nth-child(1){width:170px!important}
 .value-table-index>colgroup>col:nth-child(2){width:auto!important}

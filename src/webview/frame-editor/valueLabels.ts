@@ -88,7 +88,8 @@ function render(retainScroll = false): void {
   });
   const network = networkFields(page, changed);
   const shownJ1939 = isJ1939(page.network.attributes?.ProtocolType);
-  const nodes = nodeTable(page, shownJ1939, { changed, changeIdentity });
+  const nodes = nodeTable(page, shownJ1939, { changed, changeIdentity,
+    openFrame: use => leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId, groupId: use.groupId })) });
   const tables = valueTableBrowser(page, changed, use => {
     if (use.frameId) leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId!, signalId: use.signalId, groupId: use.groupId }));
     else leave(() => api.postMessage({ type: 'openSection', section: 'independent', listState: { section: 'independent', key: use.signalId } }));

@@ -1,4 +1,4 @@
-import { renameSignalTable } from '../../core/dbc/valueTableReferences';
+import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import { applyIndependentList, applyStandaloneEdit } from '../../core/dbc/standaloneEditing';
 import type { SigMixaProject } from '../../core/project/schema';
@@ -36,6 +36,12 @@ export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Ext
       .flatMap(frame => frame.signals.filter(signal => signal.labelSource?.table === message.name).map(signal => frame.name + ' / ' + signal.name));
     for (const signal of project.database?.independentSignals ?? []) {
       if (signal.labelSource?.table === message.name) users.push(signal.name);
+    }
+    if (users.length && message.unlink) {
+      const unlink = (signal: ManualSignalDefinition) => unlinkSignalTable(signal, message.name, current.values);
+      const frame = (item: ManualFrameDefinition) => ({ ...item, signals: item.signals.map(unlink) });
+      return { ...project, frames: project.frames.map(frame), analysisGroups: project.analysisGroups?.map(group => ({ ...group, frames: group.frames.map(frame) })),
+        database: { ...project.database, independentSignals: project.database?.independentSignals?.map(unlink), valueTables: tables.filter(table => table !== current) } };
     }
     if (users.length) throw new Error(t(
       message.name + ' is used by ' + users.join(', ') + '. Change the source before deleting.',

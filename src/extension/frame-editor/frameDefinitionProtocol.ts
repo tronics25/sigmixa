@@ -25,6 +25,7 @@ export type FrameEditorToWebview =
   | { readonly type: 'sortSignals'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
   | { readonly type: 'focusSignal'; readonly id: string }
   | { readonly type: 'tableRenamed'; readonly from: string; readonly to: string }
+  | { readonly type: 'tableDeleted'; readonly name: string; readonly values: Readonly<Record<string, string>> }
   | { readonly type: 'identityChanged'; readonly edit: DefinitionIdentityEdit; readonly identityRevision: number }
   | { readonly type: 'appendSignal'; readonly signal: ManualSignalDefinition }
   /** The answer to defineAttribute: the new attribute's name, or the reason it was refused. */

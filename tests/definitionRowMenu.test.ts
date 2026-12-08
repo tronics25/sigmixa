@@ -62,3 +62,17 @@ test('every definition table opens the shared row menu; none keeps a menu of its
   }
   for (const file of ['nodeTable.ts', 'valueTableBrowser.ts', 'valueLabelGrid.ts']) assert.match(read(file), /insertAbove/, `${file} inserts rows`);
 });
+
+test('deleting a value table in use leaves its Signals the labels they showed, without the link', async () => {
+  const { unlinkSignalTable } = await import('../src/core/dbc/valueTableReferences');
+  const signal = { id: 's', name: 'Mode', labelSource: { table: 'SW1' }, valueLabels: { 0: 'OFF' } } as never;
+  const unlinked = unlinkSignalTable(signal, 'SW1', { 0: 'OFF', 1: 'ON' }) as { labelSource?: unknown; valueLabels?: unknown };
+  assert.equal(unlinked.labelSource, undefined);
+  assert.deepEqual(unlinked.valueLabels, { 0: 'OFF', 1: 'ON' });
+  assert.equal(unlinkSignalTable(signal, 'Other', {}), signal);
+});
+
+test('NODES and VALUE TABLES count what refers to a row with the same component', () => {
+  const read = (file: string) => readFileSync(join(process.cwd(), 'src/webview/frame-editor', file), 'utf8');
+  for (const file of ['nodeTable.ts', 'valueTableBrowser.ts']) assert.match(read(file), /referenceCount\(/, file);
+});

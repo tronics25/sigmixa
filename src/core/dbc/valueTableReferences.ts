@@ -22,3 +22,13 @@ export function reconcileFrameTableReferences(candidate: ManualFrameDefinition, 
   });
   return { ...candidate, signals };
 }
+
+/**
+ * A Signal whose shared value table is deleted: the link is dropped and the labels it showed stay as its own, so it reads
+ * the same values as before.
+ */
+export function unlinkSignalTable(signal: ManualSignalDefinition, table: string, values: Readonly<Record<string, string>>): ManualSignalDefinition {
+  if (signal.labelSource?.table !== table) return signal;
+  const { labelSource: _source, ...rest } = signal;
+  return { ...rest, valueLabels: Object.keys(values).length ? { ...values } : undefined };
+}

@@ -1,7 +1,8 @@
 import { sameDefault } from '../../core/dbc/attributeDefinitionEdit';
 import { withAttribute } from '../../core/dbc/attributeEditing';
 import type { DbcAttributeDefinition, DbcAttributes, DbcNode } from '../../core/dbc/database';
-import type { CommonRowEdit, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import type { CommonRowEdit, LabelMessage, LabelPage, NodeUse } from '../../extension/frame-editor/labelProtocol';
+import { referenceCount } from './referenceCount';
 import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
 import { deleteRowButton, focusTableInput, frameTable } from './frameTable';
@@ -22,6 +23,8 @@ export interface NodeTableActions {
   changed(): void;
   /** then: run once the page shows the change (it is drawn again). */
   changeIdentity(message: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement, then?: () => void): void;
+  /** Opens a Frame that refers to a node. */
+  openFrame(use: NodeUse): void;
 }
 
 /**
@@ -33,15 +36,16 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
   const address = defined ?? sourceAddressDefinition(page);
   /** The page as last saved: the source address may have been defined since it was drawn. */
   let latest = page;
-  const labels = j1939 ? ['NAME', 'SA', 'COMMENT', ''] : ['NAME', 'COMMENT', ''];
-  const sheet = frameTable(labels, j1939 ? [1] : [], {
+  const labels = j1939 ? ['NAME', 'SA', 'COMMENT', 'FRAMES', ''] : ['NAME', 'COMMENT', 'FRAMES', ''];
+  const sheet = frameTable(labels, j1939 ? [1, 3] : [2], {
     addLabel: t('+ Add node', '＋ ノードを追加'), append: () => add(),
     // A saved node is renamed only by typing its name, never by a paste.
     set: (_control, _text, row, column) => column === 0 && entries.find(entry => entry.row === row)?.saved() ? false : undefined,
     restore: input => input.dispatchEvent(new Event('input', { bubbles: true })),
     rows: row => {
       const entry = entries.find(item => item.row === row);
-      return !entry ? {} : { insertAbove: { run: () => add(row, false) }, insertBelow: { run: () => add(row, true) }, duplicate: { run: () => add(row, true, entry) } };
+      return !entry ? {} : { insertAbove: { run: () => add(row, false) }, insertBelow: { run: () => add(row, true) }, duplicate: { run: () => add(row, true, entry) },
+        extras: [entry.frames.action()] };
     },
   }, { remaining: labels.indexOf('COMMENT') });
   const records = sheet.viewport; records.classList.add('common-records');
@@ -51,6 +55,9 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
   emptyNote(sheet.table, sheet.body, labels.length, t('No nodes are defined.', 'ノードが定義されていません。'));
   interface Entry {
     readonly row: HTMLTableRowElement; readonly name: HTMLInputElement; readonly sa: HTMLInputElement | HTMLSelectElement; readonly comment: HTMLTextAreaElement;
+    readonly frames: ReturnType<typeof referenceCount>;
+    /** Shows the Frames that refer to the node as saved. */
+    updateUses(): void;
     /** The node's attributes besides the source address, put on a duplicate. */
     copyAttributes(source: Entry): void;
     address(): unknown;
@@ -75,7 +82,8 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
       if (before) actions.changeIdentity({ type: 'changeIdentity', target: { kind: 'node', name: before.name }, action: 'delete' }, remove);
       else { detach(entry); }
     });
-    const row = sheet.appendRow(name, ...(j1939 ? [sa] : []), comment, remove);
+    const frames = referenceCount(t('Used by Frames', '使用しているフレーム'), 'symbol-structure', records);
+    const row = sheet.appendRow(name, ...(j1939 ? [sa] : []), comment, frames.button, remove);
     const change = () => { revision++; actions.changed(); };
     row.addEventListener('input', change);
     // A saved node's name is renamed as a whole, with its references: typing it is no edit of the row.
@@ -103,7 +111,8 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     });
     name.addEventListener('blur', () => commitName());
     const entry: Entry = {
-      row, name, sa, comment,
+      row, name, sa, comment, frames,
+      updateUses: () => frames.set((latest.nodeUses ?? []).filter(use => before && use.node === before.name).map(use => ({ label: use.label, open: () => actions.openFrame(use) }))),
       copyAttributes(source) {
         const { [SOURCE_ADDRESS]: _address, ...others } = source.attributes() ?? {};
         attributes = Object.keys(others).length ? { ...attributes, ...others } : attributes;
@@ -141,6 +150,7 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
         if (entry.blank() && !row.contains(document.activeElement)) detach(entry);
       });
     });
+    entry.updateUses();
     entries.push(entry);
     return entry;
   }
@@ -208,7 +218,7 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
       const missing = !latest.attributeDefinitions.some(def => def.objectType === 'BU_' && def.name === SOURCE_ADDRESS);
       const definition: CommonRowEdit[] = missing && batch.some(item => item.entry.setsAddress())
         ? [{ type: 'saveDefinition', create: true, before: latest.attributeDefinitions.filter(def => sameDefault(def, address)), value: address }] : [];
-      return { edits: [...definition, ...batch.map(item => item.edit)], saved(next: LabelPage) { latest = next; batch.forEach(item => item.saved(next)); } };
+      return { edits: [...definition, ...batch.map(item => item.edit)], saved(next: LabelPage) { latest = next; batch.forEach(item => item.saved(next)); entries.forEach(entry => entry.updateUses()); } };
     },
   };
 }

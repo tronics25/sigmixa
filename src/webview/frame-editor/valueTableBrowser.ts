@@ -1,7 +1,7 @@
 import { frameTable, deleteRowButton } from './frameTable';
 import { parseValueLabelText } from '../../core/manual/valueLabelText';
 import type { CommonRowEdit, LabelPage, ValueTableUse } from '../../extension/frame-editor/labelProtocol';
-import { showActionMenu } from '../shared/contextMenu';
+import { referenceCount } from './referenceCount';
 import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
 import { emptyNote } from './commonList';
@@ -45,18 +45,14 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     const nameBox = el('div'), status = el('div'); status.setAttribute('role','status'); nameBox.append(name,status);
     let revision = 0, savedRevision = 0, deleting = false, saving = false;
     const values = valueTableValues(before?.values ?? {},change);
-    const signals = button('',openSignals);
-    signals.className = 'value-ref-count'; signals.setAttribute('aria-haspopup','menu');
+    const signals = referenceCount(t('Used by Signals','使用しているシグナル'),'symbol-field',records);
     const remove = deleteRowButton('',requestDelete);
-    signals.tabIndex = -1;
-    const row = sheet.appendRow(nameBox,values.host,signals,remove);
+    const row = sheet.appendRow(nameBox,values.host,signals.button,remove);
     function change() {
       sheet.status.textContent = ''; revision++; updateCounts(); changed();
     }
     function updateCounts() {
-      const refs = uses.get(before?.name ?? '') ?? [];
-      signals.textContent = String(refs.length); signals.disabled = !refs.length;
-      signals.setAttribute('aria-label', t('Used by Signals','使用しているシグナル') + ' (' + refs.length + ')');
+      signals.set((uses.get(before?.name ?? '') ?? []).map(ref => ({label:ref.label,open:()=>openUse(ref)})));
       remove.title = t('Delete value table '+name.value,'値テーブル「'+name.value+'」を削除');
       remove.setAttribute('aria-label',remove.title);
     }
@@ -66,11 +62,6 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
         ? (duplicate ? t('This name already exists.','同じ名前の値テーブルがあります。') : '')
         : t('Use a DBC identifier.','英字か _ で始まる英数字と _ を入力してください。');
       status.textContent = error; name.setAttribute('aria-invalid',String(!!error)); return !error;
-    }
-    function openSignals() {
-      const refs = uses.get(before?.name ?? '') ?? [], rect = signals.getBoundingClientRect();
-      if (refs.length) showActionMenu(refs.map(ref=>({label:ref.label,icon:'symbol-field',run:()=>openUse(ref)})),
-        signals.getAttribute('aria-label')!,rect.left,rect.bottom,signals,{trigger:signals,scroller:records});
     }
     function requestDelete() {
       if (saving) return;
@@ -94,7 +85,7 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     const entry = {row,name,values,change,updateCounts,dirty,prepare,deleting:()=>deleting,
       saved:()=>!!before,
       /** The row menu's own command: the Signals that use this table, greyed while none does. */
-      usesAction:()=>({label:t('Used by Signals','使用しているシグナル'),icon:'references',enabled:!signals.disabled,run:openSignals}),
+      usesAction:signals.action,
       remove:()=>{ row.remove(); },
       blank:()=>!before && !dirty() && !saving && !name.value,
       editing:()=>document.activeElement===name || document.activeElement===values.input,

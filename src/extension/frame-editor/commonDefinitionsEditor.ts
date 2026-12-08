@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
-import type { AttributeDefined, LabelMessage, LabelPage, CommonSaveResult, CommonListState, ValueTableUse } from './labelProtocol';
+import type { AttributeDefined, CommonRowEdit, LabelMessage, LabelPage, CommonSaveResult, CommonListState, NodeUse, ValueTableUse } from './labelProtocol';
 
 /**
  * A saved step of Common Definitions: the project it left, and how it renamed what other editors refer to, so an undo
@@ -19,6 +19,11 @@ import type { AttributeDefined, LabelMessage, LabelPage, CommonSaveResult, Commo
  */
 interface CommonStep { readonly project: SigMixaProject; readonly rename?: DefinitionIdentityEdit; readonly tables?: readonly (readonly [string, string])[] }
 
+/** The one confirmation of a delete on this page: asked only when other definitions lose their link to what is deleted. */
+async function confirmDelete(title: string, detail: string): Promise<boolean> {
+  const remove = t('Delete', '削除');
+  return await vscode.window.showWarningMessage(title, { modal: true, detail }, remove) === remove;
+}
 /** What an undo of this page puts back: the DBC database and the Frames (a rename reaches into them), not logs or views. */
 function definitions(project: SigMixaProject) {
   return { database: project.database, frames: project.frames, groups: project.analysisGroups?.map(group => ({ id: group.id, frames: group.frames })) };
@@ -60,7 +65,14 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
   private get page(): LabelPage {
     const db = this.store.current.database;
     const tableUses: ValueTableUse[] = [];
+    const nodeUses: NodeUse[] = [];
     for (const level of [{id:undefined,name:'',frames:this.store.current.frames}, ...(this.store.current.analysisGroups ?? [])]) {
+      for (const frame of level.frames) {
+        // Each Frame once per node, whether the node sends it or receives one of its Signals.
+        const nodes = new Set([frame.transmitter, ...(frame.extraTransmitters ?? []), ...frame.signals.flatMap(signal => signal.receivers ?? [])]);
+        for (const node of nodes) if (node) nodeUses.push({ node, frameId: frame.id, groupId: level.id,
+          label: (level.name ? level.name + ' › ' : '') + formatCanId(frame.canId, frame.extended) + ' ' + frame.name });
+      }
       for (const frame of level.frames) for (const signal of frame.signals) {
         if (signal.labelSource) tableUses.push({table:signal.labelSource.table,frameId:frame.id,groupId:level.id,signalId:signal.id,
           label:(level.name ? level.name + ' › ' : '') + formatCanId(frame.canId,frame.extended) + ' ' + frame.name + ' › ' + signal.name});
@@ -69,7 +81,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     for (const signal of db?.independentSignals ?? []) {
       if (signal.labelSource) tableUses.push({table:signal.labelSource.table,signalId:signal.id,label:signal.name});
     }
-    return { type: 'common', tableUses, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], independentSignals: db?.independentSignals ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], network: networkFields(db), attributeDefinitions: db?.attributeDefinitions ?? [] };
+    return { type: 'common', tableUses, nodeUses, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], independentSignals: db?.independentSignals ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], network: networkFields(db), attributeDefinitions: db?.attributeDefinitions ?? [] };
   }
 
   open(): void {
@@ -122,29 +134,34 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         case 'saveDefinition': name = JSON.stringify([message.value.objectType, message.value.name]); break;
       }
       try {
+        // A value table no Signal uses is deleted at once (⌘Z puts it back); one in use is deleted only once confirmed, its
+        // Signals keeping its labels as their own, and that cannot be undone here.
+        const unlinked: Extract<CommonRowEdit, { type: 'deleteTable' }>[] = [];
+        const edits: CommonRowEdit[] = [];
         if (message.type === 'saveCommonRows') {
           for (const edit of message.edits) {
-            if (edit.type !== 'deleteTable') continue;
-            applyCommonRows(this.store.current,[edit]); // Validate before asking, then check again inside the update.
-            const action = t('Delete','削除');
-            const count = Object.keys(edit.before).length;
-            const confirmed = await vscode.window.showWarningMessage(t('Delete value table ' + edit.name + '?','値テーブル「' + edit.name + '」を削除しますか？'),
-              {modal:true, detail:t(count + ' value labels will also be deleted.', '値ラベル ' + count + ' 件も一緒に削除されます。')},action);
-            if (confirmed !== action) {
+            const users = edit.type === 'deleteTable' ? this.page.tableUses?.filter(use => use.table === edit.name).length ?? 0 : 0;
+            if (edit.type !== 'deleteTable' || !users) { edits.push(edit); continue; }
+            if (!await confirmDelete(t(`Delete value table “${edit.name}”?`, `値テーブル「${edit.name}」を削除しますか？`),
+              t(`${users} Signal(s) use this value table. Deleting it removes the link; each Signal keeps the current labels as its own. This cannot be undone.`,
+                `シグナル ${users} 件がこの値テーブルを参照しています。削除すると参照が外れ、各シグナルには今の値ラベルが個別設定として残ります。この操作は元に戻せません。`))) {
               await panel.webview.postMessage({type:'commonSaved',ok:false,name,error:'',page:this.page} satisfies CommonSaveResult);
               return;
             }
+            const unlink = { ...edit, unlink: true }; unlinked.push(unlink); edits.push(unlink);
           }
         }
         let base: SigMixaProject | undefined;
         await this.store.update(project => {
           base = project;
           if (message.type !== 'saveCommonRows') return applyCommonEdit(project, message);
-          return applyCommonRows(project,message.edits);
+          return applyCommonRows(project,edits);
         });
         const tables = message.type === 'saveCommonRows' ? message.edits.flatMap(edit =>
           edit.type === 'saveTable' && edit.originalName && edit.originalName !== edit.name ? [[edit.originalName, edit.name] as const] : []) : [];
-        this.remember(base!, { tables: tables.length ? tables : undefined }, message.type === 'saveCommonRows' && !!message.join);
+        for (const edit of unlinked) this.frames.tableDeleted(edit.name, edit.before);
+        if (unlinked.length) this.history.reset({ project: this.store.current });
+        else this.remember(base!, { tables: tables.length ? tables : undefined }, message.type === 'saveCommonRows' && !!message.join);
         if (message.type === 'saveCommonRows') for (const edit of message.edits) {
           if (edit.type === 'saveTable' && edit.originalName && edit.originalName !== edit.name)
             this.frames.tableRenamed(edit.originalName,edit.name);
@@ -184,13 +201,15 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         return result;
       };
       const before = plan(this.store.current);
-      if (action === 'delete') {
-        const { links, assignments } = before.references;
-        const remove = t('Delete', '削除');
-        const answer = await vscode.window.showWarningMessage(t(`Delete “${target.name}”?`, `「${target.name}」を削除しますか？`),
-          { modal: true, detail: links + assignments ? t(`This removes ${links} node references and ${assignments} attribute assignments. This cannot be undone.`,
-            `ノード参照 ${links} 件と属性の割当 ${assignments} 件が解除されます。この操作は元に戻せません。`) : undefined }, remove);
-        if (answer !== remove) { await respond(false); return; }
+      // Only a delete that unlinks Frames asks first: it cannot be undone here. One that unlinks none is undone with ⌘Z.
+      const allFrames = (project: SigMixaProject) => [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)];
+      const kept = new Set(allFrames(before.project));
+      const frames = action === 'delete' ? allFrames(this.store.current).filter(frame => !kept.has(frame)).length : 0;
+      if (frames && !await confirmDelete(target.kind === 'node' ? t(`Delete node “${target.name}”?`, `ノード「${target.name}」を削除しますか？`) : t(`Delete “${target.name}”?`, `「${target.name}」を削除しますか？`),
+        target.kind === 'node'
+          ? t(`${frames} Frame(s) refer to this node. Deleting it removes those references. This cannot be undone.`, `フレーム ${frames} 件がこのノードを参照しています。削除すると参照が外れます。この操作は元に戻せません。`)
+          : t(`${frames} Frame(s) use this attribute. Deleting it removes their values. This cannot be undone.`, `フレーム ${frames} 件がこの属性を使っています。削除すると値が外れます。この操作は元に戻せません。`))) {
+        await respond(false); return;
       }
       let base: SigMixaProject | undefined;
       await this.frames.changeIdentity(edit, project => {
@@ -202,8 +221,8 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         }
         return next.project;
       });
-      // A delete that unlinked references cannot be undone here: Frame editors already open keep the Frames without them.
-      if (action === 'delete' && before.references.links + before.references.assignments > 0) this.history.reset({ project: this.store.current });
+      // A delete that unlinked Frames cannot be undone here: Frame editors already open keep the Frames without the links.
+      if (frames) this.history.reset({ project: this.store.current });
       else this.remember(base!, { rename: replacement === undefined ? undefined : edit });
       const key = replacement === undefined ? '' : target.kind === 'node' ? replacement : JSON.stringify([target.scope, replacement]);
       await respond(true, key);
