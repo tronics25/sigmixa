@@ -32,9 +32,12 @@ export function networkFields(page: LabelPage, changed: () => void) {
   const bus = choice(t('Bus type', 'バス種別'), BUS_TYPES.map(item => [item, item]), text('BusType') ?? 'CAN');
   const encoding = choice(t('Encoding', '文字コード'), ENCODINGS, before.sourceEncoding ?? 'utf-8');
   const comment = el('textarea'); comment.rows = 1; comment.value = before.comment ?? '';
-  const host = headerFields(field(t('Protocol', 'プロトコル'), protocol), field(t('Bus type', 'バス種別'), bus),
-    field(t('Encoding', '文字コード'), encoding), field(t('Comment', 'コメント'), comment));
-  host.classList.add('network-fields');
+  // One row: the three choices on the left, the comment on the right; a narrow editor puts them on two rows.
+  const choices = headerFields(field(t('Protocol', 'プロトコル'), protocol), field(t('Bus type', 'バス種別'), bus),
+    field(t('Encoding', '文字コード'), encoding));
+  choices.classList.add('network-choices');
+  const host = el('div'); host.className = 'network-fields';
+  host.append(choices, field(t('Comment', 'コメント'), comment));
   host.lastElementChild!.classList.add('network-comment');
   let revision = 0, savedRevision = 0;
   const touched = new Set<string>();

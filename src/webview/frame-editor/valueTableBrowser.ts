@@ -3,22 +3,19 @@ import { frameTable, deleteRowButton } from './frameTable';
 import { parseValueLabelText } from '../../core/manual/valueLabelText';
 import type { CommonRowEdit, LabelPage, ValueTableUse } from '../../extension/frame-editor/labelProtocol';
 import { showActionMenu } from '../shared/contextMenu';
-import { iconButton } from '../shared/iconButton';
 import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
-import { button, el, grid } from './valueLabelGrid';
+import { button, el } from './valueLabelGrid';
 import { valueTableValues } from './valueTableValues';
 
 type Table = LabelPage['tables'][number];
-/** Tables whose RAW/LABEL rows are open below them, by name: they stay open while the page is drawn again. */
-const expanded = new Set<string>();
 
 /**
- * The shared value tables: one row each with its name, its values on one line ("0:OFF, 1:ON" while edited)
- * and how many Signals use it. The row's toggle opens its RAW/LABEL rows below it.
+ * The shared value tables: one row each with its name, its values as chips ("0:OFF, 1:ON" while edited)
+ * and how many Signals use it.
  */
 export function valueTableBrowser(page: LabelPage, changed: () => void, openUse: (use: ValueTableUse) => void) {
-  const sheet = frameTable(['NAME','VALUES','SIGNALS','',''],[2], {
+  const sheet = frameTable(['NAME','VALUES','SIGNALS',''],[2], {
     addLabel: t('+ Add value table','＋ 値テーブルを追加'), append: addRow, paste,
     restore: input => input.dispatchEvent(new Event('input',{bubbles:true})),
   },{remaining:1});
@@ -41,32 +38,12 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     name.placeholder = t('e.g. GearPosition','例: GearPosition');
     const nameBox = el('div'), status = el('div'); status.setAttribute('role','status'); nameBox.append(name,status);
     let revision = 0, savedRevision = 0, deleting = false, saving = false;
-    const values = valueTableValues(before?.values ?? {},() => { change(); if (entriesRow) showEntries(); });
+    const values = valueTableValues(before?.values ?? {},change);
     const signals = button('',openSignals);
     signals.className = 'value-ref-count'; signals.setAttribute('aria-haspopup','menu');
-    const toggle = iconButton(button('', () => setOpen(!entriesRow)), 'chevron-right', t('Show RAW and labels','RAW とラベルを表示'));
-    toggle.classList.add('value-expand');
     const remove = deleteRowButton('',requestDelete);
-    signals.tabIndex = -1; toggle.tabIndex = -1; remove.tabIndex = -1;
-    const row = sheet.appendRow(nameBox,values.host,signals,toggle,remove);
-    let entriesRow: HTMLTableRowElement | undefined;
-    /** The RAW/LABEL rows below the table's row; editing them edits the line above. */
-    function showEntries(): void {
-      const cell = entriesRow!.cells[0];
-      cell.replaceChildren();
-      grid(cell, values.values(), next => { values.replace(next); change(); }, undefined, undefined, false, 'NewState');
-    }
-    function setOpen(open: boolean): void {
-      const key = before?.name ?? name.value;
-      if (open) {
-        expanded.add(key);
-        entriesRow = document.createElement('tr'); entriesRow.className = 'value-entries-row';
-        const cell = entriesRow.insertCell(); cell.colSpan = 5; cell.className = 'value-entries';
-        row.after(entriesRow); showEntries();
-      } else { expanded.delete(key); entriesRow?.remove(); entriesRow = undefined; }
-      iconButton(toggle, open ? 'chevron-down' : 'chevron-right', open ? t('Hide RAW and labels','RAW とラベルを閉じる') : t('Show RAW and labels','RAW とラベルを表示'));
-      toggle.setAttribute('aria-expanded', String(open));
-    }
+    signals.tabIndex = -1; remove.tabIndex = -1;
+    const row = sheet.appendRow(nameBox,values.host,signals,remove);
     function change() {
       sheet.status.textContent = ''; revision++; updateCounts(); changed();
     }
@@ -104,7 +81,6 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
       return {edit,saved(next:LabelPage) {
         unlock();
         if (edit.type === 'deleteTable') {detach(entry); return;}
-        if (before && before.name !== edit.name && expanded.delete(before.name)) expanded.add(edit.name);
         before = next.tables.find(table=>table.name === edit.name); savedRevision = sent; updateCounts();
       },rejected(){deleting=false;unlock();}};
     }
@@ -132,7 +108,7 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     };
     name.oninput = () => {validName(); change();};
     const entry = {row,name,values,change,updateCounts,dirty,prepare,deleting:()=>deleting,
-      remove:()=>{ row.remove(); entriesRow?.remove(); },
+      remove:()=>{ row.remove(); },
       blank:()=>!before && !dirty() && !saving && !name.value,
       editing:()=>document.activeElement===name || document.activeElement===values.input,
       valid:()=>validName() && values.valid()};
@@ -143,7 +119,6 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     });
     byRow.set(row, entry);
     updateCounts();
-    if (before && expanded.has(before.name)) setOpen(true);
     return entry;
   }
   function detach(entry: ReturnType<typeof create>) {

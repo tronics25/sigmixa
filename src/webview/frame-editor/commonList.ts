@@ -38,7 +38,7 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-main #content{padding:0;min-height:0;overflow:auto}
 .common-main #signal-details{position:static;height:100%}
 .common-main .definition-subtable td.table-name :is(input,textarea,select,button){font-family:var(--vscode-font-family)}
-/* Common Definitions: one centered column of cards. Columns have fixed widths, so typing never moves them. */
+/* Common Definitions: a column of cards as wide as the editor. Columns have fixed widths, so typing never moves them. */
 .common-page{--common-border:var(--vscode-panel-border,rgba(128,128,128,.35));--common-card:var(--vscode-sideBar-background,var(--vscode-editor-background))}
 .common-page>header{padding:18px 22px 0}
 .common-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -46,16 +46,17 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-tags{display:inline-flex;flex-wrap:wrap;gap:6px}
 .common-tags:empty{display:none}
 .common-tag{display:inline-flex;align-items:center;padding:1px 8px;border-radius:var(--sm-radius-legacy-9);background:var(--vscode-badge-background,rgba(128,128,128,.2));color:var(--vscode-badge-foreground,inherit);font-size:var(--sm-font-caption);white-space:nowrap}
-.common-page>header>.common-title-row{max-width:1040px;margin:0 auto;padding-bottom:10px;border-bottom:1px solid var(--common-border)}
+.common-page>header>.common-title-row{padding-bottom:10px;border-bottom:1px solid var(--common-border)}
 .common-page>.common-main{padding:16px 22px 40px}
-.common-container{width:100%;max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.common-container{width:100%;display:flex;flex-direction:column;gap:16px}
 .common-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;background:var(--common-card);border:1px solid var(--common-border);border-radius:var(--sm-radius-card)}
 .definition-page .common-card>.section-heading{margin:0;min-height:0}
-.network-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.network-fields{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:12px;align-items:end}
+.network-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-width:0}
+@container (max-width:720px){.network-fields{grid-template-columns:minmax(0,1fr)}}
 .network-fields .field{display:flex;flex-direction:column;gap:4px;min-width:0}
-.network-fields .field>span{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground)}
+.network-fields .field>span{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .network-fields :is(select,textarea){width:100%;height:var(--sm-control-height);padding:0 8px;box-sizing:border-box}
-.network-fields .network-comment{grid-column:1/-1}
 .network-fields textarea{resize:none;line-height:calc(var(--sm-control-height) - 2px);white-space:pre;overflow:hidden}
 .common-card .definition-table-scroll{flex:none;overflow:auto hidden;border:1px solid var(--common-border);border-radius:4px;background:var(--vscode-editor-background)}
 .common-card .definition-subtable{width:100%!important;min-width:0!important;font-size:var(--sm-font-small)}
@@ -71,13 +72,8 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .value-table-index>colgroup>col:nth-child(1){width:170px!important}
 .value-table-index>colgroup>col:nth-child(2){width:auto!important}
 .value-table-index>colgroup>col:nth-child(3){width:76px!important}
-.value-table-index>colgroup>col:nth-child(4),.value-table-index>colgroup>col:nth-child(5){width:36px!important}
+.value-table-index>colgroup>col:nth-child(4){width:40px!important}
 .value-table-index>tbody>tr>td:nth-child(3),.value-table-index>thead>tr>th:nth-child(3){text-align:center}
-.value-table-index td.value-entries{padding:8px 12px!important;background:var(--common-card)}
-.value-table-index td.value-entries .definition-table-scroll{max-width:520px}
-.value-table-index td.value-entries .definition-subtable>colgroup>col:nth-child(1){width:110px!important}
-.value-table-index td.value-entries .definition-subtable>colgroup>col:nth-child(2){width:auto!important}
-.value-table-index td.value-entries .definition-subtable>colgroup>col:nth-child(3){width:36px!important}
 .value-table-index .value-preview{display:flex!important;flex-wrap:wrap;gap:4px;align-items:center;width:100%;min-height:24px;height:auto!important;padding:2px 6px!important;border:1px solid transparent!important;border-radius:3px;background:transparent;white-space:normal!important;cursor:text}
 .value-table-index .value-preview:hover{border-color:var(--common-border)!important;background:var(--vscode-input-background)}
 .value-table-index .value-pair{font-size:var(--sm-font-caption);padding:1px 6px;border-radius:3px;background:var(--common-card);border:1px solid var(--common-border);white-space:nowrap;margin:0!important}

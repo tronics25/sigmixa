@@ -18,8 +18,7 @@ export function sourceSelect(app: HTMLElement, caption: string): HTMLSelectEleme
   app.append(field(caption, select)); return select;
 }
 
-/** newLabel: a row added gets the RAW after the largest one and this label (a value table's rows), not the first free RAW and no label. */
-export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) => void, signal?: LabelTarget, onInvalid?: () => void, emptyInput = false, newLabel?: string): void {
+export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) => void, signal?: LabelTarget, onInvalid?: () => void, emptyInput = false): void {
   const headings = ['RAW', 'LABEL'];
   if (onValid) headings.push('');
   const { viewport, body, status, appendRow, addButton } = frameTable(headings, [0], onValid ? {
@@ -75,11 +74,7 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
     if (signal?.signedness === 'signed' && supportsLabelRaw(signal, -1n) && !supportsLabelRaw(signal, raw)) {
       raw = -1n; while (keys.has(raw)) raw--;
     }
-    if (newLabel !== undefined) {
-      const known = [...keys].filter((key): key is bigint => key !== undefined);
-      raw = known.length ? known.reduce((a, b) => a > b ? a : b) + 1n : 0n;
-    }
-    const row = addRow(String(raw), newLabel ?? ''); commit(); return row;
+    const row = addRow(String(raw), ''); commit(); return row;
   }
   function focus(row: HTMLTableRowElement, col: number): void { const input = content(row, col); input.focus(); input.select(); }
   function paste(start: number, col: number, rows: readonly (readonly string[])[]): void {
