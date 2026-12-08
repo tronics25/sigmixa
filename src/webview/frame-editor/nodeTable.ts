@@ -6,7 +6,7 @@ import { referenceCount } from './referenceCount';
 import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
 import { deleteRowButton, focusTableInput, frameTable } from './frameTable';
-import { appendOrStop } from './definitionTableInteraction';
+import { appendOrStop, freeName } from './definitionTableInteraction';
 import { attributeInput } from './propertyFields';
 import { emptyNote } from './commonList';
 import { el } from './valueLabelGrid';
@@ -46,6 +46,16 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
       const entry = entries.find(item => item.row === row);
       return !entry ? {} : { insertAbove: { run: () => add(row, false) }, insertBelow: { run: () => add(row, true) }, duplicate: { run: () => add(row, true, entry) },
         extras: [entry.frames.action()] };
+    },
+    // A pasted row's name and source address, when taken by another node, become free ones as a duplicate's do.
+    free: (row, column, text) => {
+      const others = entries.filter(item => item.row !== row);
+      if (column === 0) return freeName(text, name => page.nodes.some(node => node.name === name) || others.some(item => item.name.value.trim() === name));
+      if (!j1939 || column !== 1 || !text.trim()) return text;
+      const used = new Set(others.map(item => item.address()));
+      if (!used.has(Number(text.trim()))) return text;
+      let value = 0x31; while (used.has(value) && value < 0xFD) value++;
+      return used.has(value) ? text : '0x' + value.toString(16).toUpperCase();
     },
   }, { remaining: labels.indexOf('COMMENT') });
   const records = sheet.viewport; records.classList.add('common-records');

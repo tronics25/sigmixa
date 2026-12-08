@@ -1,6 +1,6 @@
 import { editableTable, focusTableInput, DEFINITION_CONTROL_STYLES, type TableInput } from '../shared/editableTable';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
-import { DEFINITION_NAME_MIN_WIDTH, appendOrStop, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
+import { DEFINITION_NAME_MIN_WIDTH, appendOrStop, asOneStep, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
 import { pasteBlock } from '../../core/manual/tablePaste';
 import { bindDefinitionRowMenu, type DefinitionRowActions } from './definitionRowMenu';
 
@@ -41,7 +41,11 @@ type Paste = (row: number, column: number, cells: readonly (readonly string[])[]
 type Editing = { paste?: Paste; set?(control: TableInput | HTMLButtonElement | undefined, text: string, row: HTMLTableRowElement, column: number): boolean | undefined;
   restore(input: TableInput): void;
   /** The row menu's insert, duplicate and table commands; delete is the row's delete button unless given. */
-  rows?(row: HTMLTableRowElement): DefinitionRowActions } & (
+  rows?(row: HTMLTableRowElement): DefinitionRowActions;
+  /** The text a cell of a pasted new row takes: a name or address already used becomes a free one, as a duplicate's does. */
+  free?(row: HTMLTableRowElement, column: number, text: string): string;
+  /** A table that keeps its rows as data of its own puts pasted rows in below `row` itself. */
+  pasteRows?(row: HTMLTableRowElement, cells: readonly (readonly string[])[]): void } & (
   { addLabel: string; append(column: number): void } | { addLabel?: never; append?: never }
 );
 
@@ -68,7 +72,7 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
   };
   bindDefinitionTableCopy(body, 'tr', 'td:not(.actions):not(.add-row-cell)', copyValue);
   /** The row a command added, tinted until another is added (or the table is drawn again). */
-  const markNew = (row: HTMLTableRowElement) => { body.querySelectorAll('tr.is-new').forEach(item => item.classList.remove('is-new')); row.classList.add('is-new'); };
+  const markNew = (...rows: HTMLTableRowElement[]) => { body.querySelectorAll('tr.is-new').forEach(item => item.classList.remove('is-new')); rows.forEach(row => row.classList.add('is-new')); };
   const adding = (command: () => void) => () => {
     const before = new Set(Array.from(body.rows)); command();
     const added = Array.from(body.rows).find(row => !before.has(row));
@@ -76,7 +80,7 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
   };
   const addButton = editing !== 'readonly' && editing.append
     ? appendAddRow(editing.addLabel, adding(() => editing.append(0))) : undefined;
-  let pasteRows: Paste | undefined;
+  let pasteRows: ((row: HTMLTableRowElement, cells: readonly (readonly string[])[]) => void) | undefined;
   /** A table that pastes itself shows what it could not place in the same line under the table. */
   let showPasteNote: (text: string) => void = () => {};
   if (editing !== 'readonly') {
@@ -138,12 +142,47 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
     sheet.viewport.append(pasteNote);
     showPasteNote = text => { pasteNote.textContent = text; pasteNote.hidden = !text; };
     const valueCells = (row: HTMLTableRowElement | undefined) => !row ? [] : Array.from(row.cells).filter(cell => controls(cell).some(isValue));
-    pasteRows = pasteInto;
+    /**
+     * The row menu's paste: the copied rows go in as new rows below `row`, as inserting does, and their cells are pasted
+     * into them. A copied name or address that is taken becomes a free one, so only a value that does not fit is refused.
+     */
+    pasteRows = (row, cells) => {
+      if (editing.pasteRows) { editing.pasteRows(row, cells); return; }
+      void asOneStep(() => {
+        const added: HTMLTableRowElement[] = []; let refused = 0, rowsLeft = 0;
+        for (let r = 0; r < cells.length; r++) {
+          const after = added.at(-1) ?? row;
+          const before = new Set(Array.from(body.rows));
+          const insert = editing.rows?.(after).insertBelow;
+          if (insert) insert.run();
+          else if (addButton && !addButton.disabled && !isTableFull(addButton)) addButton.click();
+          const fresh = Array.from(body.rows).find(item => !before.has(item));
+          if (!fresh) { rowsLeft = cells.length - r; break; }
+          if (fresh.previousElementSibling !== after) body.insertBefore(fresh, after.nextSibling);
+          added.push(fresh);
+          const columns = valueCells(fresh);
+          const texts = cells[r].map((text, c) => columns[c] && editing.free ? editing.free(fresh, columns[c].cellIndex, text) : text);
+          refused += pasteCells(fresh.sectionRowIndex, columns[0]?.cellIndex ?? 0, [texts]).refused;
+        }
+        if (added.length) markNew(...added);
+        showPasteNote(pasteNotice(refused, rowsLeft));
+        const first = added[0] && valueCells(added[0])[0];
+        const target = first && controls(first).find(isValue);
+        if (target) focusTableInput(target);
+      });
+    };
     /** Cells from a spreadsheet (or ⌘D) from the cell at row, column across and down, as the Signals take them. */
     function pasteInto(start: number, column: number, cells: readonly (readonly string[])[]): void {
       if (editing === 'readonly') return;
       if (editing.paste) { editing.paste(start, column, cells); return; }
-      const result = pasteBlock<HTMLTableRowElement>({
+      const result = pasteCells(start, column, cells);
+      showPasteNote(pasteNotice(result.refused, result.rowsLeft));
+      const first = body.rows[start]?.cells[column];
+      const target = first && controls(first).find(isValue);
+      if (target) focusTableInput(target);
+    }
+    function pasteCells(start: number, column: number, cells: readonly (readonly string[])[]): { refused: number; rowsLeft: number } {
+      return pasteBlock<HTMLTableRowElement>({
         rows: () => Array.from(body.rows),
         add: () => {
           if (!addButton || addButton.disabled || isTableFull(addButton)) return undefined;
@@ -155,7 +194,7 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
           const cell = valueCells(row)[index];
           if (!cell) return undefined;
           const control = controls(cell).find(isValue);
-          const own = editing.set?.(control, text, row, cell.cellIndex);
+          const own = (editing as Editing).set?.(control, text, row, cell.cellIndex);
           if (own !== undefined) return own;
           if (!control || control instanceof HTMLButtonElement) return false;
           const before = control.value;
@@ -164,10 +203,6 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
           return true;
         },
       }, start, valueCells(body.rows[start]).indexOf(body.rows[start]?.cells[column]), cells);
-      showPasteNote(pasteNotice(result.refused, result.rowsLeft));
-      const first = body.rows[start]?.cells[column];
-      const target = first && controls(first).find(isValue);
-      if (target) focusTableInput(target);
     }
   }
   const valueCellsOf = (row: HTMLTableRowElement) => Array.from(row.cells).filter(cell => !cell.classList.contains('actions'));
@@ -182,10 +217,7 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
         remove: own.remove ?? (button && !button.disabled ? { run: () => button.click() } : undefined) };
     },
     values: row => valueCellsOf(row as HTMLTableRowElement).map(copyValue),
-    paste: pasteRows && ((row, cells) => {
-      const first = valueCellsOf(row as HTMLTableRowElement).find(cell => cell.querySelector('input,select,textarea,button[data-cell-preview]'));
-      if (first) pasteRows!((row as HTMLTableRowElement).sectionRowIndex, first.cellIndex, cells);
-    }),
+    paste: pasteRows && ((row, cells) => pasteRows!(row as HTMLTableRowElement, cells)),
     note: text => showPasteNote(text),
     scroller: sheet.viewport,
   });

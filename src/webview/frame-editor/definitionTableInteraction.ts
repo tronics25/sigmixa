@@ -164,3 +164,23 @@ export function bindDefinitionHistory(step: (redo: boolean) => void): void {
     step(key === 'redo');
   });
 }
+
+/** Edits made while rows are pasted are one undo step: the first starts it, the rest join it. */
+const oneStep = { depth: 0, started: false };
+export async function asOneStep(run: () => void | Promise<void>): Promise<void> {
+  if (!oneStep.depth++) oneStep.started = false;
+  try { await run(); } finally { oneStep.depth--; }
+}
+/** Whether an edit made now joins the step before it, as part of one paste. */
+export function joinsOneStep(): boolean {
+  if (!oneStep.depth) return false;
+  const joined = oneStep.started; oneStep.started = true; return joined;
+}
+
+/** A free name for a pasted row: the text itself, or else the first of text_2, text_3… that is free. */
+export function freeName(text: string, taken: (name: string) => boolean): string {
+  const name = text.trim();
+  if (!name || !taken(name)) return name;
+  let n = 2; while (taken(`${name}_${n}`)) n++;
+  return `${name}_${n}`;
+}

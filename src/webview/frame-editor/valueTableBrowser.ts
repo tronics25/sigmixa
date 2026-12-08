@@ -1,4 +1,5 @@
 import { frameTable, deleteRowButton } from './frameTable';
+import { freeName } from './definitionTableInteraction';
 import { parseValueLabelText } from '../../core/manual/valueLabelText';
 import type { CommonRowEdit, LabelPage, ValueTableUse } from '../../extension/frame-editor/labelProtocol';
 import { referenceCount } from './referenceCount';
@@ -23,6 +24,9 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
       return !entry ? {} : { insertAbove: { run: () => addRow(row, false) }, insertBelow: { run: () => addRow(row, true) },
         duplicate: { run: () => addRow(row, true, entry) }, extras: [entry.usesAction()] };
     },
+    // A pasted row's name, when another table has it, becomes a free one as a duplicate's does.
+    free: (row, column, text) => column !== 0 ? text
+      : freeName(text, name => page.tables.some(table => table.name === name) || entries.some(other => other.row !== row && other.name.value === name)),
   },{remaining:1});
   const records = sheet.viewport; records.classList.add('value-tables');
   sheet.table.classList.add('value-table-index'); sheet.table.setAttribute('aria-label',t('Value tables','値テーブル'));

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { historyKey, isTableComposition, isTableFull, readDefinitionTablePaste, restoresOnEscape, textKeepsUndo } from '../src/webview/frame-editor/definitionTableInteraction';
+import { asOneStep, freeName, historyKey, joinsOneStep, isTableComposition, isTableFull, readDefinitionTablePaste, restoresOnEscape, textKeepsUndo } from '../src/webview/frame-editor/definitionTableInteraction';
 
 test('definition table shortcuts ignore composition and the IME process key', () => {
   assert.equal(isTableComposition({ isComposing: true, keyCode: 13 }), true);
@@ -63,4 +63,15 @@ test('every definition page undoes through the shared history', () => {
     assert.match(source, /TypingSteps/, file);
   }
   assert.match(readFileSync(join(process.cwd(), 'src/extension/frame-editor/commonDefinitionsEditor.ts'), 'utf8'), /new EditHistory</);
+});
+
+test('a pasted row takes a free name, and the edits of one paste are one undo step', async () => {
+  const taken = new Set(['ECU_1', 'ECU_1_2']);
+  assert.equal(freeName('ECU_1', name => taken.has(name)), 'ECU_1_3');
+  assert.equal(freeName(' ECU_9 ', name => taken.has(name)), 'ECU_9');
+  assert.equal(joinsOneStep(), false);
+  const joined: boolean[] = [];
+  await asOneStep(async () => { joined.push(joinsOneStep()); await Promise.resolve(); joined.push(joinsOneStep(), joinsOneStep()); });
+  assert.deepEqual(joined, [false, true, true]);
+  assert.equal(joinsOneStep(), false);
 });

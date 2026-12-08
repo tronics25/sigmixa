@@ -16,7 +16,7 @@ import { attributeFields, commentField, nodeField, relationAttributeFields, with
 import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
-import { appendOrStop, bindDefinitionHistory, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
+import { appendOrStop, asOneStep, bindDefinitionHistory, freeName, joinsOneStep, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
 import { EditHistory, TypingSteps } from '../../core/manual/editHistory';
 import { bindDefinitionRowMenu, connectRowClipboard, type DefinitionRowActions } from './definitionRowMenu';
 import { el, renderSignalLabels } from './valueLabelGrid';
@@ -429,11 +429,12 @@ function showPasteNote(table: SignalTable, text: string): void {
   const wrap = tableViewport(table); if (!wrap) return;
   pasteNote = document.createElement('p'); pasteNote.className = 'paste-note'; pasteNote.setAttribute('role', 'status'); pasteNote.style.cssText = 'margin:var(--sm-space-sm) 0 0;color:var(--vscode-errorForeground)'; pasteNote.textContent = text; wrap.after(pasteNote);
 }
-async function pasteCells(row: HTMLElement, column: number, cells: readonly (readonly string[])[]): Promise<void> {
+/** note: false when the caller says what the paste could not place (the row menu's paste of several rows). */
+async function pasteCells(row: HTMLElement, column: number, cells: readonly (readonly string[])[], note = true): Promise<{ refused: number; rowsLeft: number }> {
   const table = tableOf(row);
   const rows = tableRows(table);
   const first = rows.indexOf(row);
-  if (first < 0) return;
+  if (first < 0) return { refused: 0, rowsLeft: 0 };
   const initialIds = rows.map(item => item.dataset.signalId);
   const version = definitionVersion;
   const thisPaste = ++pasteVersion;
@@ -449,7 +450,7 @@ async function pasteCells(row: HTMLElement, column: number, cells: readonly (rea
       const add = tableAddButton(table);
       if (!add || add.disabled || isTableFull(add)) { rowsLeft = cells.length - r; break; }
       add.click(); await nextFrame();
-      if (!stillEditingTable()) return;
+      if (!stillEditingTable()) return { refused, rowsLeft };
       if (!tableRows(table)[first + r]) { rowsLeft = cells.length - r; break; }
     }
     for (let c = 0; c < cells[r].length; c++) {
@@ -459,11 +460,12 @@ async function pasteCells(row: HTMLElement, column: number, cells: readonly (rea
     }
   }
   await nextFrame();
-  if (!stillEditingTable()) return;
+  if (!stillEditingTable()) return { refused, rowsLeft };
   if (document.activeElement === document.body || tableViewport(table)?.contains(document.activeElement)) {
     enterField(rowFields(tableRows(table)[first])[column]);
   }
-  showPasteNote(table, pasteNotice(refused, rowsLeft));
+  if (note) showPasteNote(table, pasteNotice(refused, rowsLeft));
+  return { refused, rowsLeft };
 }
 // ---- The rows' right-click menu, shared with every definition table ----
 bindDefinitionRowMenu(content, target => {
@@ -473,9 +475,41 @@ bindDefinitionRowMenu(content, target => {
   rows: () => Array.from(content.querySelectorAll<HTMLElement>(ROW_SELECTOR)),
   actions: row => signalRowActions(row),
   values: row => Array.from(row.querySelectorAll<HTMLElement>(':scope > .cell:not(:last-child)')).map(signalCellValue),
-  paste: (row, cells) => void pasteCells(row, 0, cells),
+  paste: (row, cells) => void pasteSignalRows(row, cells),
   note: text => { const row = content.querySelector<HTMLElement>(ROW_SELECTOR); if (row) showPasteNote(tableOf(row), text); },
 });
+/**
+ * The row menu's paste: the copied rows go in as new Signals below the row, each placed as an inserted one is (past the
+ * Frame's free bits too, as the red insert command does), and their cells are pasted into them. A copied name
+ * that is taken becomes a free one; a copied position that would overlap keeps the place the insert gave it.
+ */
+async function pasteSignalRows(row: HTMLElement, cells: readonly (readonly string[])[]): Promise<void> {
+  const table = tableOf(row);
+  const ids = () => table === 'signal' ? (frame?.signals ?? []).map(item => item.id) : (frame?.derivedSignals ?? []).map(item => item.id);
+  const added: string[] = []; let refused = 0, rowsLeft = 0;
+  await asOneStep(async () => {
+    let after = row.dataset.signalId;
+    for (let r = 0; r < cells.length; r++) {
+      const afterRow = tableRows(table).find(item => item.dataset.signalId === after);
+      const insert = afterRow && signalRowActions(afterRow).insertBelow;
+      // Pasting from the menu is done on purpose, as pressing the red add button: past the free bits it still adds.
+      if (!insert) { rowsLeft = cells.length - r; break; }
+      const before = new Set(ids()); insert.run(); await nextFrame();
+      const id = ids().find(item => !before.has(item)); const fresh = id && tableRows(table).find(item => item.dataset.signalId === id);
+      if (!id || !fresh || !frame) { rowsLeft = cells.length - r; break; }
+      added.push(id); after = id;
+      const placed = frame.signals.find(item => item.id === id); const overlaps = frame ? signalLayoutErrors(frame, frame.signals) : 0;
+      const names = new Set((table === 'signal' ? frame.signals : frame.derivedSignals ?? []).filter(item => item.id !== id).map(item => item.name.trim()));
+      refused += (await pasteCells(fresh, 0, [cells[r].map((text, c) => c === 0 ? freeName(text, name => names.has(name)) : text)], false)).refused;
+      if (placed && frame && signalLayoutErrors(frame, frame.signals) > overlaps) {
+        updateSignal(id, current => ({ ...current, byteOffset: placed.byteOffset, bitOffset: placed.bitOffset, lengthBits: placed.lengthBits })); render(); await nextFrame();
+      }
+    }
+  });
+  for (const item of tableRows(table)) if (added.includes(item.dataset.signalId ?? '')) item.classList.add('is-new');
+  showPasteNote(table, pasteNotice(refused, rowsLeft));
+  enterField(rowFields(tableRows(table).find(item => item.dataset.signalId === added[0]))[0]);
+}
 /** Insert, duplicate and delete of a Signal or Derived Signal row; inserting past the Frame's free bits is red and still adds. */
 function signalRowActions(row: HTMLElement): DefinitionRowActions {
   const value = frame; const id = row.dataset.signalId;
@@ -585,7 +619,8 @@ function remember(): void {
   // Typing in one field without a pause is one step, as in a text editor.
   const source = document.activeElement;
   const typing = source instanceof HTMLInputElement || source instanceof HTMLTextAreaElement;
-  if (frame) history.record(frame, typingSteps.joins(source, typing, performance.now()));
+  const typed = typingSteps.joins(source, typing, performance.now());
+  if (frame) history.record(frame, joinsOneStep() || typed);
 }
 function resetHistory(): void { history.reset(frame); typingSteps.clear(); }
 function stepHistory(redo: boolean): void {
@@ -1128,7 +1163,7 @@ function signalNameSelect(names: readonly string[], value: string, change: (valu
 }
 
 let lookupPasteNote: { readonly signalId: string; readonly text: string } | undefined;
-let addedLookupPoint: { readonly signalId: string; readonly index: number } | undefined;
+let addedLookupPoint: { readonly signalId: string; readonly index: number; readonly count?: number } | undefined;
 function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly string[]): HTMLElement {
   const wrap = document.createElement('div'); wrap.className = 'definition-stack'; if (signal.operation.type !== 'lookup') return wrap; const operation = signal.operation;
   const controls = document.createElement('div'); controls.className = 'definition-controls';
@@ -1147,6 +1182,23 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
         insertLookupPoint(at, output === undefined ? point : { ...point, output });
       } });
       return { insertAbove: insert(index), insertBelow: insert(index + 1), duplicate: insert(index + 1, points[index]?.output) };
+    },
+    // Copied rows go in as new points below the row; a cell without a number takes the point halfway, and is counted.
+    pasteRows: (row, cells) => {
+      const at = row.sectionRowIndex + 1; const points = [...operation.points]; let refused = 0;
+      cells.forEach((cell, r) => {
+        const between = lookupPointBetween(points[at + r - 1], points[at + r]);
+        const read = (text: string | undefined, fallback: number) => { if (text === undefined) return fallback; const value = Number(text.trim()); if (text.trim() && Number.isFinite(value)) return value; refused++; return fallback; };
+        points.splice(at + r, 0, { input: read(cell[0], between.input), output: read(cell[1], between.output) });
+      });
+      updateDerivedSignal(signal.id, item => item.operation.type === 'lookup' ? { ...item, operation: { ...item.operation, points } } : item);
+      addedLookupPoint = { signalId: signal.id, index: at, count: cells.length };
+      lookupPasteNote = { signalId: signal.id, text: pasteNotice(refused, 0) };
+      render();
+      requestAnimationFrame(() => {
+        const target = content.querySelector<HTMLElement>(`.derived-row[data-signal-id="${CSS.escape(signal.id)}"] .lookup-table tbody tr:nth-child(${at + 1})`);
+        const input = target?.querySelector('input'); input?.focus(); input?.select();
+      });
     },
   }); table.classList.add('lookup-table');
   // What the last paste into this table could not place, shown once after the table is drawn again.
@@ -1207,7 +1259,10 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     });
   }
   // The point just added or inserted is tinted once the table is drawn again, as a new Signal's row is.
-  if (addedLookupPoint?.signalId === signal.id) { const added = table.tBodies[0]?.rows[addedLookupPoint.index]; if (added) markNew(added); addedLookupPoint = undefined; }
+  if (addedLookupPoint?.signalId === signal.id) {
+    const { index, count = 1 } = addedLookupPoint;
+    markNew(...Array.from(table.tBodies[0]?.rows ?? []).slice(index, index + count)); addedLookupPoint = undefined;
+  }
   const visual = document.createElement('div'); visual.className = 'definition-columns definition-visual'; visual.append(viewport, preview.element);
   wrap.append(controls, visual); return wrap;
 }
