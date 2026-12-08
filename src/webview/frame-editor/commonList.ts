@@ -72,11 +72,8 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .network-fields :is(select,textarea){width:100%;height:var(--sm-control-height);padding:0 8px;box-sizing:border-box}
 .network-fields textarea{resize:none;line-height:calc(var(--sm-control-height) - 2px);white-space:pre;overflow:hidden}
 .common-card .definition-table-scroll{flex:none;overflow:auto hidden;border:1px solid var(--common-border);border-radius:4px;background:var(--vscode-editor-background)}
-.common-card .definition-subtable{width:100%!important;min-width:0!important;font-size:var(--sm-font-small)}
-.common-card .definition-subtable th{padding:6px 8px;font-size:var(--sm-font-caption);font-weight:var(--sm-weight-semibold);color:var(--vscode-descriptionForeground);background:var(--common-card);border-bottom:1px solid var(--common-border);white-space:nowrap}
-.common-card .definition-subtable td{padding:5px 8px;vertical-align:middle}
-.common-card .definition-subtable td.actions{padding:0 4px;text-align:center}
-.common-card .definition-subtable td :is(input:not([type=checkbox]),select,textarea){height:var(--sm-control-height-compact);padding:0 6px;width:100%;box-sizing:border-box}
+/* Rows, cells and controls are the shared table's own; only the column widths below are this page's. */
+.common-card .definition-subtable{width:100%!important;min-width:0!important}
 .common-card .definition-subtable td textarea{resize:none}
 .node-table>colgroup>col:nth-child(1){width:180px!important}
 .node-table[data-source-address]>colgroup>col:nth-child(2){width:130px!important}
@@ -94,6 +91,7 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .value-table-index .value-pair>small::after{content:":"}
 :is(.value-table-index,.common-records) [role=status]{white-space:normal;color:var(--vscode-errorForeground)}
 .value-table-index [hidden]{display:none!important}
+.common-card .definition-subtable>tbody.common-empty>tr{height:auto}
 .common-card tbody.common-empty td{padding:0}
 .common-card tbody.common-empty p{margin:0;padding:8px;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}
 .common-card tbody.common-empty[hidden]{display:none}

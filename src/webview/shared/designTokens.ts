@@ -13,7 +13,8 @@ export const DESIGN_TOKENS = `:root{
 --sm-radius-sm:2px;--sm-radius-md:4px;--sm-radius-round:50%;
 --sm-radius-control:3px;--sm-radius-menu:4px;--sm-radius-card:6px;
 --sm-radius-legacy-3:3px;--sm-radius-legacy-5:5px;--sm-radius-legacy-6:6px;--sm-radius-legacy-8:8px;--sm-radius-legacy-9:9px;--sm-radius-legacy-10:10px;
---sm-control-height:26px;--sm-control-height-compact:22px;--sm-control-padding-x:var(--sm-space-md);--sm-control-padding-x-compact:var(--sm-space-sm);
+--sm-control-height:26px;--sm-control-height-compact:22px;--sm-icon-button-size:28px;
+--sm-definition-row-height:calc(var(--sm-icon-button-size) + 2 * var(--sm-space-xs));--sm-control-padding-x:var(--sm-space-md);--sm-control-padding-x-compact:var(--sm-space-sm);
 --sm-trace-color:#d18616;
 --sm-space-2xs:2px;--sm-space-xs:4px;--sm-space-sm:6px;--sm-space-md:8px;--sm-space-lg:12px;--sm-space-xl:16px;--sm-space-2xl:24px;--sm-space-3xl:32px;--sm-space-4xl:48px;
 --sm-toolbar-padding:var(--sm-space-sm) var(--sm-space-md);--sm-toolbar-gap:var(--sm-space-md)}

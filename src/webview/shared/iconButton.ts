@@ -43,7 +43,7 @@ export function viewActionGroup(label: string, ...controls: HTMLElement[]): HTML
 
 /** Shared across every webview: 28 px target, 16 px glyph, no resting frame. */
 export const ICON_BUTTON_STYLES = `
-button.icon-button{box-sizing:border-box;display:inline-flex;flex:0 0 28px;width:28px;height:28px;min-width:28px;min-height:28px;max-width:28px;padding:0;margin:0;align-items:center;justify-content:center;vertical-align:middle;border:0;border-radius:var(--sm-radius-legacy-3);box-shadow:none;background:transparent;color:var(--vscode-icon-foreground,var(--vscode-foreground));cursor:pointer;line-height:1}
+button.icon-button{--icon-button-size:var(--sm-icon-button-size,28px);box-sizing:border-box;display:inline-flex;flex:0 0 var(--icon-button-size);width:var(--icon-button-size);height:var(--icon-button-size);min-width:var(--icon-button-size);min-height:var(--icon-button-size);max-width:var(--icon-button-size);padding:0;margin:0;align-items:center;justify-content:center;vertical-align:middle;border:0;border-radius:var(--sm-radius-legacy-3);box-shadow:none;background:transparent;color:var(--vscode-icon-foreground,var(--vscode-foreground));cursor:pointer;line-height:1}
 button.icon-button .codicon{font-size:var(--sm-font-heading);line-height:16px;width:16px;height:16px}
 button.icon-button .icon-button-text{font-family:var(--vscode-font-family);font-size:var(--sm-font-body);font-weight:var(--sm-weight-semibold);line-height:16px;min-width:16px;text-align:center}
 button.icon-button:hover:not(:disabled){background:var(--vscode-toolbar-hoverBackground,var(--vscode-list-hoverBackground))}
