@@ -23,12 +23,6 @@ export function parseCopiedCells(text: string): string[][] {
   return rows.map((cells) => cells.map((value) => value.trim()));
 }
 
-export function definitionPasteCells(text: string): string[][] | undefined {
-  if (text.length > 1_048_576) return undefined;
-  const cells = parseCopiedCells(text);
-  return cells.length <= 4096 ? cells : undefined;
-}
-
 /** True when the text is more than one cell, so it is spread over cells instead of typed into one. */
 export function isCellBlock(text: string): boolean { const rows = parseCopiedCells(text); return rows.length > 1 || (rows[0]?.length ?? 0) > 1; }
 
@@ -43,16 +37,45 @@ export function nextLookupPoint(previous?: ManualLookupPoint): ManualLookupPoint
 }
 
 /** A block is one edit. Reject the whole block if any destination cell would contain a non-number. */
-export function pasteLookupPoints(points: readonly ManualLookupPoint[], row: number, column: number, cells: readonly (readonly string[])[]): ManualLookupPoint[] | undefined {
+/** Lookup points pasted as pasteBlock pastes: a cell without a finite number is refused and keeps its value. */
+export function pasteLookupPoints(points: readonly ManualLookupPoint[], row: number, column: number, cells: readonly (readonly string[])[]): { points: ManualLookupPoint[]; refused: number } {
   const result = [...points];
-  for (const [index, values] of cells.entries()) {
-    const position = row + index;
-    const next = { ...(result[position] ?? nextLookupPoint(result[position - 1])) };
-    for (const [offset, value] of values.slice(0, 2 - column).entries()) {
-      if (!value.trim() || !Number.isFinite(Number(value))) return undefined;
-      next[column + offset === 0 ? 'input' : 'output'] = Number(value);
+  const { refused } = pasteBlock<number>({
+    rows: () => result.map((_, index) => index),
+    add: () => { result.push(nextLookupPoint(result.at(-1))); return result.length - 1; },
+    set(index, at, value) {
+      if (at > 1) return undefined;
+      if (!value.trim() || !Number.isFinite(Number(value))) return false;
+      result[index] = { ...result[index], [at === 0 ? 'input' : 'output']: Number(value) };
+      return true;
+    },
+  }, row, column, cells);
+  return { points: result, refused };
+}
+
+export interface PasteTarget<Row> {
+  /** The rows as they stand now; an added row is among them. */
+  rows(): readonly Row[];
+  /** Adds a row past the last one, or undefined when the table takes no more (a Frame without free bits). */
+  add(): Row | undefined;
+  /** Puts a text in a cell: false when the cell refuses it, undefined when the row has no such column. */
+  set(row: Row, column: number, text: string): boolean | undefined;
+}
+/**
+ * Spreadsheet cells pasted into a definition table, as the frame editor's Signals take them: from the focused cell across
+ * the columns and down the rows, adding rows after the last one. Cells right of the last column are dropped; a cell that
+ * refuses its text is counted, the rest still go in. Rows the table could not add are counted too.
+ */
+export function pasteBlock<Row>(target: PasteTarget<Row>, start: number, column: number, cells: readonly (readonly string[])[]): { refused: number; rowsLeft: number } {
+  let refused = 0;
+  for (let r = 0; r < cells.length; r++) {
+    const row = target.rows()[start + r] ?? target.add();
+    if (row === undefined) return { refused, rowsLeft: cells.length - r };
+    for (let c = 0; c < cells[r].length; c++) {
+      const result = target.set(row, column + c, cells[r][c]);
+      if (result === undefined) break;
+      if (!result) refused++;
     }
-    result[position] = next;
   }
-  return result;
+  return { refused, rowsLeft: 0 };
 }

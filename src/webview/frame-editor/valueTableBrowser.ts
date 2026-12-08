@@ -17,7 +17,7 @@ type Table = LabelPage['tables'][number];
  */
 export function valueTableBrowser(page: LabelPage, changed: () => void, openUse: (use: ValueTableUse) => void) {
   const sheet = frameTable(['NAME','VALUES','SIGNALS',''],[2], {
-    addLabel: t('+ Add value table','＋ 値テーブルを追加'), append: addRow, paste,
+    addLabel: t('+ Add value table','＋ 値テーブルを追加'), append: addRow, set,
     restore: input => input.dispatchEvent(new Event('input',{bubbles:true})),
   },{remaining:1});
   const records = sheet.viewport; records.classList.add('value-tables');
@@ -44,7 +44,7 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     const signals = button('',openSignals);
     signals.className = 'value-ref-count'; signals.setAttribute('aria-haspopup','menu');
     const remove = deleteRowButton('',requestDelete);
-    signals.tabIndex = -1; remove.tabIndex = -1;
+    signals.tabIndex = -1;
     const row = sheet.appendRow(nameBox,values.host,signals,remove);
     function change() {
       sheet.status.textContent = ''; revision++; updateCounts(); changed();
@@ -101,9 +101,6 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     row.onkeydown = event => {
       if (isTableComposition(event)) return;
       if (event.target === values.input) return;
-      if (!before && event.target === name && event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        event.preventDefault(); if (validName()) values.edit(); return;
-      }
       if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
         event.preventDefault(); const r = row.getBoundingClientRect(); menu(r.left,r.bottom); return;
       }
@@ -132,8 +129,8 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
     sheet.fitColumns();
   }
   function append(before?:Table) { const entry = create(before); entries.push(entry); return entry; }
-  /** A new table starts as SW<n> with 0:OFF and 1:ON, its name selected for typing. */
-  function addRow(column = 0) {
+  /** A new table starts as SW<n> with 0:OFF and 1:ON, its name selected for typing, as a new Signal's is. */
+  function addRow() {
     let next = entries.find(e=>e.blank());
     if (!next) next = append();
     if (next.blank()) {
@@ -141,44 +138,21 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
       let n = 1; while (names.has('SW' + n)) n++;
       next.name.value = 'SW' + n; next.values.replace({'0':'OFF','1':'ON'}); next.change();
     }
-    if (column === 1) next.values.edit(); else { next.name.focus(); next.name.select(); }
+    next.name.focus(); next.name.select();
     next.row.scrollIntoView({block:'nearest'});
   }
-  function paste(start: number, column: number, cells: readonly (readonly string[])[]): void {
-    const entry = byRow.get(sheet.body.rows[start]);
-    if (!entry || column > 1) return;
-    const following = entries.slice(entries.indexOf(entry));
-    const edits = [];
-    const names = new Set(entries.map(item => item.name.value));
-    for (const [i, row] of cells.entries()) {
-      const name = column === 0 ? row[0] : undefined;
-      const text = row[1 - column];
-      const parsed = text === undefined ? undefined : parseValueLabelText(text);
-      if (row.length > 2 - column || (parsed && 'error' in parsed)) {
-        sheet.status.textContent = t('Check NAME and RAW:label values in row ', '名前と RAW:ラベル を確認してください。行 ') + (i + 1);
-        return;
-      }
-      // A paste starting at NAME creates new tables after the first name.
-      // Never rename unrelated existing definitions underneath the insertion.
-      if (name !== undefined && (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
-        (names.has(name) && (i !== 0 || name !== entry.name.value)))) {
-        sheet.status.textContent = t('Use a unique DBC name in row ', '一意のDBC名を指定してください。行 ') + (i + 1);
-        return;
-      }
-      if (column === 1 && !following[i]) {
-        sheet.status.textContent = t('Each value list needs a named table.', '各値リストに対応するテーブル名が必要です。');
-        return;
-      }
-      if (name !== undefined) names.add(name);
-      edits.push({name, values: parsed?.values});
+  /** A pasted name must be a DBC identifier no other table has; pasted values are read as "0:OFF, 1:ON" or RAW/label lines. */
+  function set(_control: unknown, text: string, row: HTMLTableRowElement, column: number): boolean | undefined {
+    const entry = byRow.get(row);
+    if (!entry) return undefined;
+    if (column === 0) {
+      const name = text.trim();
+      return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !entries.some(other => other !== entry && other.name.value === name) ? undefined : false;
     }
-    for (const [i, edit] of edits.entries()) {
-      const target = column === 1 ? following[i] : i === 0 ? entry : append();
-      if (edit.name !== undefined) target.name.value = edit.name;
-      if (edit.values !== undefined) target.values.replace(edit.values);
-      target.change();
-    }
-    sheet.fitColumns();
+    if (column !== 1) return undefined;
+    const parsed = parseValueLabelText(text);
+    if ('error' in parsed) return false;
+    entry.values.replace(parsed.values); entry.change(); return true;
   }
   page.tables.forEach(append);
   return {records,

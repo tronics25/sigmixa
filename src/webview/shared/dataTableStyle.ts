@@ -37,6 +37,8 @@ export const EDITABLE_TABLE_STYLES = `${TABLE_BASE_STYLES}
 .definition-subtable tbody>tr{position:relative}
 /* Every definition table's rows are as tall as the frame editor's Signal rows: one icon button plus the cell padding. */
 .definition-subtable>tbody>tr{height:var(--sm-definition-row-height)}
+/* A row just added, tinted as in the frame editor's Signals. */
+.definition-subtable>tbody>tr.is-new>td{background:color-mix(in srgb,var(--vscode-charts-green) 14%,transparent)}
 .definition-subtable tbody>tr[aria-selected=true]>td:first-child{box-shadow:inset 3px 0 var(--vscode-focusBorder)}
 .signal-row.is-editing::after,.derived-row.is-editing::after,.definition-subtable tbody>tr:focus-within::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:var(--table-active-wash);box-shadow:inset 0 1px var(--table-active-edge),inset 0 -1px var(--table-active-edge)}
 .table-wrap .cell,.data-table td{padding:var(--sm-space-xs) var(--sm-space-md)}

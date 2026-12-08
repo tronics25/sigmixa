@@ -5,6 +5,7 @@ import type { CommonRowEdit, LabelMessage, LabelPage } from '../../extension/fra
 import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
 import { deleteRowButton, focusTableInput, frameTable } from './frameTable';
+import { appendOrStop } from './definitionTableInteraction';
 import { attributeInput } from './propertyFields';
 import { emptyNote } from './commonList';
 import { el } from './valueLabelGrid';
@@ -19,7 +20,8 @@ function sourceAddressDefinition(page: LabelPage): DbcAttributeDefinition {
 
 export interface NodeTableActions {
   changed(): void;
-  changeIdentity(message: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement): void;
+  /** then: run once the page shows the change (it is drawn again). */
+  changeIdentity(message: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement, then?: () => void): void;
 }
 
 /**
@@ -34,7 +36,9 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
   const labels = j1939 ? ['NAME', 'SA', 'COMMENT', ''] : ['NAME', 'COMMENT', ''];
   const sheet = frameTable(labels, j1939 ? [1] : [], {
     addLabel: t('+ Add node', '＋ ノードを追加'), append: () => add(),
-    paste, restore: input => input.dispatchEvent(new Event('input', { bubbles: true })),
+    // A saved node is renamed only by typing its name, never by a paste.
+    set: (_control, _text, row, column) => column === 0 && entries.find(entry => entry.row === row)?.saved() ? false : undefined,
+    restore: input => input.dispatchEvent(new Event('input', { bubbles: true })),
   }, { remaining: labels.indexOf('COMMENT') });
   const records = sheet.viewport; records.classList.add('common-records');
   sheet.table.setAttribute('aria-label', t('Nodes', 'ノード'));
@@ -64,7 +68,6 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
       if (before) actions.changeIdentity({ type: 'changeIdentity', target: { kind: 'node', name: before.name }, action: 'delete' }, remove);
       else { detach(entry); }
     });
-    remove.tabIndex = -1;
     const row = sheet.appendRow(name, ...(j1939 ? [sa] : []), comment, remove);
     const change = () => { revision++; actions.changed(); };
     row.addEventListener('input', change);
@@ -74,20 +77,24 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     // The name sent for a rename: leaving the cell as the page is drawn again must not send it twice.
     let sent: string | undefined;
     name.addEventListener('input', () => { sent = undefined; });
-    const commitName = () => {
+    /** step: after Enter, the row to enter once renamed, as Enter moves on in any cell. */
+    const commitName = (step?: number) => {
       if (!before) return;
       const replacement = name.value.trim();
       if (!replacement || replacement === before.name) { name.value = before.name; return; }
       if (replacement === sent) return;
       sent = replacement;
-      actions.changeIdentity({ type: 'changeIdentity', target: { kind: 'node', name: before.name }, action: 'rename', replacement }, name);
+      const index = entries.indexOf(entry);
+      actions.changeIdentity({ type: 'changeIdentity', target: { kind: 'node', name: before.name }, action: 'rename', replacement }, name,
+        step === undefined ? undefined : () => enterRow(index + step));
     };
     name.addEventListener('keydown', event => {
-      if (event.isComposing || !before) return;
-      if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commitName(); }
-      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); name.value = before.name; }
+      if (event.isComposing || !before || event.ctrlKey || event.metaKey || event.altKey) return;
+      // An unchanged name moves on and puts back nothing like any cell; a changed one is renamed first.
+      if (event.key === 'Enter' && name.value.trim() !== before.name) { event.preventDefault(); event.stopPropagation(); commitName(event.shiftKey ? -1 : 1); }
+      else if (event.key === 'Escape' && name.value !== before.name) { event.preventDefault(); event.stopPropagation(); name.value = before.name; name.select(); }
     });
-    name.addEventListener('blur', commitName);
+    name.addEventListener('blur', () => commitName());
     const entry: Entry = {
       row, name, sa,
       address: () => attributes?.[SOURCE_ADDRESS],
@@ -125,6 +132,15 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     entries.push(entry);
     return entry;
   }
+  /** The name of the row at index on the page as drawn now; past the last row, the add button decides. */
+  function enterRow(index: number): void {
+    const table = document.querySelector<HTMLTableElement>('table.node-table');
+    if (!table || index < 0) return;
+    const row = table.tBodies[0]?.rows[index];
+    const input = row?.cells[0]?.querySelector('input');
+    if (input) { focusTableInput(input); return; }
+    if (index === table.tBodies[0]?.rows.length) appendOrStop(table.querySelector<HTMLButtonElement>('tfoot button.add-row-button'));
+  }
   function detach(entry: Entry): void {
     const index = entries.indexOf(entry);
     if (index < 0) return;
@@ -150,17 +166,7 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     focusTableInput(entry.name);
     entry.row.scrollIntoView({ block: 'nearest' });
   }
-  function paste(start: number, column: number, cells: readonly (readonly string[])[]): void {
-    for (const [i, values] of cells.entries()) {
-      const entry = entries[start + i] ?? append();
-      values.forEach((text, offset) => {
-        const control = entry.row.cells[column + offset]?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input,textarea');
-        // A saved node is renamed only by typing its name, never by a paste.
-        if (!control || (column + offset === 0 && entry.saved())) return;
-        control.value = text; control.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-    }
-  }
+
   page.nodes.forEach(node => append(node));
   const pending = () => entries.filter(entry => entry.dirty() && !entry.blank());
   return {

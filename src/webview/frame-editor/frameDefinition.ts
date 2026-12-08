@@ -16,7 +16,7 @@ import { attributeFields, commentField, nodeField, relationAttributeFields, with
 import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
-import { definitionPasteLimitMessage, isTableComposition, navigateDefinitionTable, readDefinitionTablePaste } from './definitionTableInteraction';
+import { appendOrStop, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
 import { el, renderSignalLabels } from './valueLabelGrid';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { diagnosticText } from '../../shared/diagnosticText';
@@ -44,7 +44,7 @@ import type { FrameEditorToExtension, FrameEditorToWebview } from '../../extensi
 import { formatCanId, parseCanId } from '../../core/frame/canId';
 import { autoFitColumns as measureColumnWidths, type SizingColumn } from '../shared/columnSizing';
 import { t } from '../shared/i18n';
-import { matchChoice, nextLookupPoint, pasteLookupPoints } from '../../core/manual/tablePaste';
+import { nextLookupPoint, pasteLookupPoints } from '../../core/manual/tablePaste';
 import { definitionControlKey, definitionSignalColor, signalBitEndpoints } from './definitionInteraction';
 import { createCurvePreview, filterStepPreview, lookupPreviewPoints } from './definitionPreview';
 import { dependencyDiagram } from './dependencyDiagram';
@@ -382,7 +382,7 @@ content.addEventListener('keydown', event => {
   if (!row) return;
   if (event.key === 'Escape') {
     const initial = valueAtFocus.get(control);
-    if ((control instanceof HTMLInputElement || control instanceof HTMLSelectElement) && initial !== undefined && control.value !== initial) {
+    if ((control instanceof HTMLInputElement || control instanceof HTMLSelectElement) && restoresOnEscape(initial, control.value)) {
       event.preventDefault(); control.value = initial; control.dispatchEvent(new Event('input', { bubbles: true }));
       if (control instanceof HTMLInputElement) control.select();
     }
@@ -392,10 +392,7 @@ content.addEventListener('keydown', event => {
   const table = tableOf(row);
   navigateDefinitionTable(event, row, {
     rows: () => tableRows(table), controls: cellControls, move: moveToControl,
-    append: from => moveToControl(from, undefined, () => {
-      const add = tableAddButton(table);
-      if (add?.classList.contains('is-full')) add.focus({ preventScroll: true }); else add?.click();
-    }),
+    append: from => moveToControl(from, undefined, () => appendOrStop(tableAddButton(table))),
   });
 });
 // ---- Cells from a spreadsheet, and the value of the cell above ----
@@ -417,22 +414,6 @@ const rowFields = (row: Element | undefined): (HTMLInputElement | HTMLSelectElem
 const fieldOf = (control: HTMLElement): HTMLInputElement | HTMLSelectElement | undefined => control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control
   : control.closest('.choice-group')?.parentElement?.querySelector<HTMLSelectElement>('select') ?? undefined;
 const fieldValue = (field: HTMLInputElement | HTMLSelectElement): string => field instanceof HTMLInputElement && field.type === 'checkbox' ? String(field.checked) : field.value;
-/** Puts a text into a value the way typing or choosing would. False when it cannot take it. */
-function setField(field: HTMLInputElement | HTMLSelectElement | undefined, text: string): boolean {
-  if (!field || field.disabled) return false;
-  if (field instanceof HTMLSelectElement) {
-    const value = matchChoice(text, Array.from(field.options).filter((option) => !option.disabled).map((option) => ({ value: option.value, label: option.textContent ?? '' }))); if (value === undefined) return false;
-    if (field.value !== value) { field.value = value; field.dispatchEvent(new Event('change', { bubbles: true })); } return true;
-  }
-  if (field.readOnly) return false;
-  if (field.type === 'checkbox') {
-    const on = /^(true|1|yes|on|✓|✔|○)$/i.test(text.trim()); const off = /^(false|0|no|off|×|)$/i.test(text.trim()); if (!on && !off) return false;
-    if (field.checked !== on) field.click(); return true;
-  }
-  if (field.type === 'number' && text.trim() !== '' && !Number.isFinite(Number(text.trim()))) return false;
-  if (field.value !== text) { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new Event('change', { bubbles: true })); }
-  return true;
-}
 /** Focuses a value: the box itself, or the pressed button of a choice. */
 function enterField(field: HTMLInputElement | HTMLSelectElement | undefined): void {
   if (!field) return; const shown = field.getClientRects().length > 0 ? field : field.parentElement?.querySelector<HTMLElement>('.choice-group>button[aria-pressed=true]') ?? undefined; enterCell(shown);
@@ -464,7 +445,7 @@ async function pasteCells(row: HTMLElement, column: number, cells: readonly (rea
     if (!tableRows(table)[first + r]) {
       // Past the last row: a row is added, unless the Frame has no free bits (then adding is only done on purpose).
       const add = tableAddButton(table);
-      if (!add || add.disabled || add.classList.contains('is-full')) { rowsLeft = cells.length - r; break; }
+      if (!add || add.disabled || isTableFull(add)) { rowsLeft = cells.length - r; break; }
       add.click(); await nextFrame();
       if (!stillEditingTable()) return;
       if (!tableRows(table)[first + r]) { rowsLeft = cells.length - r; break; }
@@ -472,7 +453,7 @@ async function pasteCells(row: HTMLElement, column: number, cells: readonly (rea
     for (let c = 0; c < cells[r].length; c++) {
       // Anything right of the last column is dropped.
       const field = rowFields(tableRows(table)[first + r])[column + c]; if (!field) break;
-      if (!setField(field, cells[r][c])) refused++;
+      if (!setCellValue(field, cells[r][c])) refused++;
     }
   }
   await nextFrame();
@@ -480,10 +461,7 @@ async function pasteCells(row: HTMLElement, column: number, cells: readonly (rea
   if (document.activeElement === document.body || tableViewport(table)?.contains(document.activeElement)) {
     enterField(rowFields(tableRows(table)[first])[column]);
   }
-  showPasteNote(table, [
-    refused ? t(`${refused} value(s) could not be pasted.`, `${refused}件は貼り付けできませんでした。`) : '',
-    rowsLeft ? t(`${rowsLeft} row(s) were not added: the Frame has no free bits.`, `空きビットがないため、${rowsLeft}行は追加していません。`) : '',
-  ].filter(Boolean).join(' '));
+  showPasteNote(table, pasteNotice(refused, rowsLeft));
 }
 content.addEventListener('paste', event => {
   const control = event.target;
@@ -513,7 +491,7 @@ content.addEventListener('keydown', event => {
   const above = rowFields(rows[rows.indexOf(row) - 1])[column];
   if (!above) return;
   event.preventDefault(); event.stopPropagation();
-  setField(field, fieldValue(above));
+  setCellValue(field, fieldValue(above));
   moveToControl(control, control);
 });
 const template = (columns: readonly { readonly id: string }[]) => columns.map((column) => {
@@ -1092,6 +1070,7 @@ function signalNameSelect(names: readonly string[], value: string, change: (valu
   return selectInput(options, value, change, false);
 }
 
+let lookupPasteNote: { readonly signalId: string; readonly text: string } | undefined;
 function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly string[]): HTMLElement {
   const wrap = document.createElement('div'); wrap.className = 'definition-stack'; if (signal.operation.type !== 'lookup') return wrap; const operation = signal.operation;
   const controls = document.createElement('div'); controls.className = 'definition-controls';
@@ -1103,6 +1082,8 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     addLabel: t('+ Add Point', '+ 点を追加'), append: addPoint, paste,
     restore: input => input.dispatchEvent(new Event('change',{bubbles:true})),
   }); table.classList.add('lookup-table');
+  // What the last paste into this table could not place, shown once after the table is drawn again.
+  if (lookupPasteNote?.signalId === signal.id) { status.textContent = lookupPasteNote.text; lookupPasteNote = undefined; }
   const pointInputs: Array<{ input: HTMLInputElement; output: HTMLInputElement }> = [];
   const preview = createCurvePreview({ title: t('Linear interpolation', '線形補間'), xLabel: t('INPUT', '入力'), yLabel: signal.unit ? `${t('OUTPUT', '出力')} (${signal.unit})` : t('OUTPUT', '出力'), lines: [{ points: lookupPreviewPoints(operation.points) }], clamp: operation.outOfRange === 'clamp', onSelect: (index) => pointInputs[index]?.output.focus({ preventScroll: true }) });
   previewDisposers.push(preview.dispose);
@@ -1131,13 +1112,14 @@ function lookupInput(signal: ManualDerivedSignalDefinition, available: readonly 
     render();
     requestAnimationFrame(() => {
       const target = content.querySelector<HTMLElement>(`.derived-row[data-signal-id="${CSS.escape(signal.id)}"] .lookup-table tbody tr:last-child`);
+      target?.classList.add('is-new');
       const input = target?.children[column]?.querySelector('input'); input?.focus(); input?.select();
     });
   }
   function paste(row: number, column: number, cells: readonly (readonly string[])[]): void {
     const current = pointInputs.map(pair => ({ input: pair.input.valueAsNumber, output: pair.output.valueAsNumber }));
-    const points = pasteLookupPoints(current, row, column, cells);
-    if (!points) { status.textContent = t('Each lookup cell needs a finite number.', '補間点の各セルには有限の数値を入力してください。'); return; }
+    const { points, refused } = pasteLookupPoints(current, row, column, cells);
+    lookupPasteNote = { signalId: signal.id, text: pasteNotice(refused, 0) };
     updateDerivedSignal(signal.id, item => item.operation.type === 'lookup' ? { ...item, operation: { ...item.operation, points } } : item);
     render();
   }

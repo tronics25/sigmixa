@@ -1,6 +1,7 @@
 import { editableTable, focusTableInput, DEFINITION_CONTROL_STYLES, type TableInput } from '../shared/editableTable';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
-import { DEFINITION_NAME_MIN_WIDTH, definitionPasteLimitMessage, isTableComposition, navigateDefinitionTable, readDefinitionTablePaste } from './definitionTableInteraction';
+import { DEFINITION_NAME_MIN_WIDTH, appendOrStop, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
+import { pasteBlock } from '../../core/manual/tablePaste';
 
 export { addRowButton, deleteRowButton, focusTableInput } from '../shared/editableTable';
 export type { TableInput } from '../shared/editableTable';
@@ -28,11 +29,23 @@ export const FRAME_TABLE_STYLES = DEFINITION_CONTROL_STYLES + `
 `;
 
 type Paste = (row: number, column: number, cells: readonly (readonly string[])[]) => void;
-type Editing = { paste: Paste; restore(input: TableInput): void } & (
+/**
+ * paste: a table that keeps its rows as data of its own (redrawn on each change) pastes itself; any other table takes
+ * pastes and ⌘D cell by cell as the Signals do. set: the table's own rule for one cell — false refuses the text,
+ * true means it was put in, undefined leaves the cell to be typed into as usual.
+ */
+type Editing = { paste?: Paste; set?(control: TableInput | HTMLButtonElement | undefined, text: string, row: HTMLTableRowElement, column: number): boolean | undefined;
+  restore(input: TableInput): void } & (
   { addLabel: string; append(column: number): void } | { addLabel?: never; append?: never }
 );
 
-/** F01 owns the behaviour of DBC cells. The shared table owns rendering and ordinary cell navigation. */
+/**
+ * F01 owns the behaviour of DBC cells. The shared table owns rendering and the keyboard, as in the frame editor's Signals:
+ * Enter/Shift+Enter and ↑/↓ move within a column, Tab/Shift+Tab along the row (row buttons included) and on to the next
+ * row, Esc puts back a changed value, ⌘D/Ctrl+D copies the cell above. Enter past the last row adds a row through the add
+ * button, which focuses itself instead when the table is full (class is-full) and still adds when pressed. A row added
+ * there is marked new and its first cell is entered.
+ */
 export function frameTable(labels: readonly string[], numeric: readonly number[], editing: Editing | 'readonly',
   fill?: number | {remaining: number}) {
   const {appendAddRow, ...sheet} = editableTable(labels, numeric, fill);
@@ -47,11 +60,18 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
     return cell.querySelector<HTMLElement>('[data-copy-value]')?.dataset.copyValue ?? cell.innerText;
   });
   const addButton = editing !== 'readonly' && editing.append
-    ? appendAddRow(editing.addLabel, () => editing.append(0)) : undefined;
+    ? appendAddRow(editing.addLabel, () => {
+      const before = new Set(Array.from(body.rows));
+      editing.append(0);
+      for (const row of Array.from(body.rows)) if (!before.has(row)) row.classList.add('is-new');
+    }) : undefined;
   if (editing !== 'readonly') {
-    const selector = ':is(input:not([type=checkbox]),select,textarea,button[data-cell-preview]):not(:disabled,[hidden],[data-cell-editor])';
+    const selector = ':is(input:not([type=checkbox]),select,textarea,button):not(:disabled,[hidden],[data-cell-editor])';
+    // Row buttons (delete) take part in Tab as in the Signals list; buttons kept out of it have tabIndex -1.
     const isCell = (target: EventTarget | null): target is TableInput | HTMLButtonElement =>
-      target instanceof HTMLElement && target.matches(selector) && !target.closest('[hidden]') && target.closest('tbody') === body;
+      target instanceof HTMLElement && target.matches(selector) && target.tabIndex >= 0 && !target.closest('[hidden]') && target.closest('tbody') === body;
+    const isValue = (target: EventTarget | null): target is TableInput | HTMLButtonElement =>
+      isCell(target) && (!(target instanceof HTMLButtonElement) || target.matches('[data-cell-preview]'));
     const controls = (cell: HTMLElement) => Array.from(cell.querySelectorAll<HTMLElement>(selector)).filter(isCell);
     const initial = new WeakMap<HTMLElement, string>();
     body.addEventListener('focusin', event => {
@@ -69,32 +89,76 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
         while (body.rows[index]?.hidden) index--;
         const above = body.rows[index];
         const cell = above?.cells[column];
-        const source = cell && controls(cell)[0];
-        if (source && isCell(source)) editing.paste(row.sectionRowIndex, column, [[source.value]]);
+        const source = cell && controls(cell).find(isValue);
+        if (source && isValue(input)) pasteInto(row.sectionRowIndex, column, [[source.value]]);
         return;
       }
       if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !(input instanceof HTMLButtonElement)) {
+        const before = initial.get(input);
+        if (!restoresOnEscape(before, input.value)) return;
         event.preventDefault(); event.stopPropagation();
-        input.value = initial.get(input) ?? input.value;
+        input.value = before;
         focusTableInput(input); editing.restore(input); return;
       }
       navigateDefinitionTable(event, row, {
         rows: () => Array.from(body.rows), controls,
         move: (_from, target) => { if (isCell(target)) focusTableInput(target); },
-        append: (_from, index) => editing.append?.(index),
+        append: () => appendOrStop(addButton),
       });
       if (event.defaultPrevented) event.stopPropagation();
     });
     body.addEventListener('paste', event => {
       const input = event.target;
-      if (event.defaultPrevented || !isCell(input)) return;
+      if (event.defaultPrevented || !isValue(input)) return;
       event.stopPropagation();
       const cells = readDefinitionTablePaste(event.clipboardData?.getData('text/plain') ?? '');
       if (!cells) { event.preventDefault(); sheet.status.textContent = definitionPasteLimitMessage(); return; }
       if (!cells.length || (cells.length === 1 && cells[0].length === 1 && !(input instanceof HTMLButtonElement))) return;
       event.preventDefault();
-      editing.paste(input.closest('tr')!.sectionRowIndex, input.closest('td')!.cellIndex, cells);
+      pasteInto(input.closest('tr')!.sectionRowIndex, input.closest('td')!.cellIndex, cells);
     });
+    // The paste notice stays until the next edit, as the Signals' goes with the next redraw.
+    let pasting = false, noticeShown = false;
+    body.addEventListener('input', () => {
+      if (pasting || !noticeShown) return;
+      sheet.status.textContent = ''; noticeShown = false;
+    });
+    const valueCells = (row: HTMLTableRowElement | undefined) => !row ? [] : Array.from(row.cells).filter(cell => controls(cell).some(isValue));
+    /** Cells from a spreadsheet (or ⌘D) from the cell at row, column across and down, as the Signals take them. */
+    function pasteInto(start: number, column: number, cells: readonly (readonly string[])[]): void {
+      if (editing === 'readonly') return;
+      if (editing.paste) { editing.paste(start, column, cells); return; }
+      pasting = true;
+      let result: { refused: number; rowsLeft: number };
+      try {
+        result = pasteBlock<HTMLTableRowElement>({
+          rows: () => Array.from(body.rows),
+          add: () => {
+            if (!addButton || addButton.disabled || isTableFull(addButton)) return undefined;
+            const count = body.rows.length; addButton.click();
+            return body.rows.length > count ? body.rows[body.rows.length - 1] : undefined;
+          },
+          set: (row, index, text) => {
+            // Columns count the cells that hold a value, as the Signals count fields: buttons and counts are passed over.
+            const cell = valueCells(row)[index];
+            if (!cell) return undefined;
+            const control = controls(cell).find(isValue);
+            const own = editing.set?.(control, text, row, cell.cellIndex);
+            if (own !== undefined) return own;
+            if (!control || control instanceof HTMLButtonElement) return false;
+            const before = control.value;
+            if (!setCellValue(control, text)) return false;
+            if (!control.checkValidity()) { setCellValue(control, before); return false; }
+            return true;
+          },
+        }, start, valueCells(body.rows[start]).indexOf(body.rows[start]?.cells[column]), cells);
+      } finally { pasting = false; }
+      const notice = pasteNotice(result.refused, result.rowsLeft);
+      if (notice || noticeShown) { sheet.status.textContent = notice; noticeShown = !!notice; }
+      const first = body.rows[start]?.cells[column];
+      const target = first && controls(first).find(isValue);
+      if (target) focusTableInput(target);
+    }
   }
   return {...sheet, addButton};
 }

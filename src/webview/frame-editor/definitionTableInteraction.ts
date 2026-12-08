@@ -1,4 +1,4 @@
-import { parseCopiedCells } from '../../core/manual/tablePaste';
+import { matchChoice, parseCopiedCells } from '../../core/manual/tablePaste';
 import { t } from '../shared/i18n';
 
 export const DEFINITION_NAME_MIN_WIDTH = 160;
@@ -15,6 +15,49 @@ export function readDefinitionTablePaste(text: string): string[][] | undefined {
 
 export function definitionPasteLimitMessage(): string {
   return t('Paste up to 4096 rows and 1,048,576 characters at a time.', '一度に貼り付けできるのは4096行、1,048,576文字までです。');
+}
+
+/**
+ * Enter past the last row of a definition table: the add button adds a row, unless the table is full (the Frame has no
+ * free bits); then focus goes to the button, so a row is added only on purpose, by pressing or clicking it.
+ */
+export function appendOrStop(add: HTMLButtonElement | null | undefined): void {
+  if (!add || add.disabled) return;
+  if (isTableFull(add)) add.focus({ preventScroll: true }); else add.click();
+}
+/** A full table marks its add button; the button still adds when pressed. */
+export function isTableFull(add: Pick<HTMLElement, 'classList'>): boolean {
+  return add.classList.contains('is-full');
+}
+/** Esc puts back the value a cell had when it was entered; with nothing to put back it is left to the page (closing a panel). */
+export function restoresOnEscape(initial: string | undefined, current: string): initial is string {
+  return initial !== undefined && initial !== current;
+}
+
+/** Puts a text into a cell the way typing or choosing would: a choice by its value or label, a checkbox by true/false.
+ * False when it cannot take it. Shared by every definition table's paste and ⌘D. */
+export function setCellValue(field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | undefined, text: string): boolean {
+  if (!field || field.disabled) return false;
+  if (field instanceof HTMLSelectElement) {
+    const value = matchChoice(text, Array.from(field.options).filter((option) => !option.disabled).map((option) => ({ value: option.value, label: option.textContent ?? '' }))); if (value === undefined) return false;
+    if (field.value !== value) { field.value = value; field.dispatchEvent(new Event('change', { bubbles: true })); } return true;
+  }
+  if (field.readOnly) return false;
+  if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+    const on = /^(true|1|yes|on|✓|✔|○)$/i.test(text.trim()); const off = /^(false|0|no|off|×|)$/i.test(text.trim()); if (!on && !off) return false;
+    if (field.checked !== on) field.click(); return true;
+  }
+  if (field instanceof HTMLInputElement && field.type === 'number' && text.trim() !== '' && !Number.isFinite(Number(text.trim()))) return false;
+  if (field.value !== text) { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new Event('change', { bubbles: true })); }
+  return true;
+}
+
+/** What a paste could not place, said under the table. */
+export function pasteNotice(refused: number, rowsLeft: number): string {
+  return [
+    refused ? t(`${refused} value(s) could not be pasted.`, `${refused}件は貼り付けできませんでした。`) : '',
+    rowsLeft ? t(`${rowsLeft} row(s) were not added: the Frame has no free bits.`, `空きビットがないため、${rowsLeft}行は追加していません。`) : '',
+  ].filter(Boolean).join(' ');
 }
 
 interface TableNavigation {

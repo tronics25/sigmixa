@@ -22,7 +22,7 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
   const headings = ['RAW', 'LABEL'];
   if (onValid) headings.push('');
   const { viewport, body, status, appendRow, addButton } = frameTable(headings, [0], onValid ? {
-    addLabel: t('+ Add value label', '＋ 値ラベルを追加'), append: col => focus(add(), col), paste,
+    addLabel: t('+ Add value label', '＋ 値ラベルを追加'), append: col => focus(add(), col),
     restore: commit,
   } : 'readonly', 1);
   app.append(viewport);
@@ -77,13 +77,6 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
     const row = addRow(String(raw), ''); commit(); return row;
   }
   function focus(row: HTMLTableRowElement, col: number): void { const input = content(row, col); input.focus(); input.select(); }
-  function paste(start: number, col: number, rows: readonly (readonly string[])[]): void {
-    rows.forEach((cells, index) => {
-      const row = body.rows[start + index] ?? addRow('', '');
-      cells.slice(0, 2 - col).forEach((value, offset) => { content(row, col + offset).value = value; });
-    });
-    commit();
-  }
 }
 
 export function renderSignalLabels(app: HTMLElement, signal: LabelTarget, tables: readonly DbcValueTable[], edit: (change: LabelEdit) => void, onInvalid?: () => void): void {

@@ -67,12 +67,12 @@ function render(retainScroll = false): void {
     dirty = true; revision++; destination = undefined; showProblem();
     if (!composing) schedule();
   }
-  const changeIdentity = (request: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement) => leave(() => {
+  const changeIdentity = (request: Extract<LabelMessage, { type: 'changeIdentity' }>, trigger: HTMLElement, then?: () => void) => leave(() => {
     pending = { revision, rejected: () => {
       // A refused rename shows the saved name again; the reason follows below the page.
       if (request.action === 'rename' && trigger instanceof HTMLInputElement) trigger.value = request.target.name;
       if (trigger.isConnected) trigger.focus({ preventScroll: true });
-    }, saved: () => render(true) };
+    }, saved: () => { render(true); then?.(); } };
     api.postMessage(request);
   });
   const network = networkFields(page, changed);

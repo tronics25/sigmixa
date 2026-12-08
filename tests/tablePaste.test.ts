@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatValueLabels, nextValueLabelPrefix, parseValueLabelText } from '../src/core/manual/valueLabelText';
-import { isCellBlock, matchChoice, parseCopiedCells, pasteLookupPoints } from '../src/core/manual/tablePaste';
+import { isCellBlock, matchChoice, parseCopiedCells, pasteBlock, pasteLookupPoints, type PasteTarget } from '../src/core/manual/tablePaste';
 
 test('copied cells are rows on lines and cells between tabs', () => {
   assert.deepEqual(parseCopiedCells('Speed\t0\t16\r\nTorque\t16\t12\r\n'), [['Speed', '0', '16'], ['Torque', '16', '12']]);
@@ -25,15 +25,30 @@ test('a choice is named by its value or its label', () => {
   assert.equal(matchChoice('other', choices), undefined); assert.equal(matchChoice('', choices), undefined);
 });
 
-test('pasting lookup points keeps the other column and rejects invalid blocks as a whole', () => {
+test('pasting lookup points keeps the other column and refuses only the cells without a number', () => {
   const original = [{ input: -1, output: -2 }, { input: 0, output: 0 }];
-  assert.deepEqual(pasteLookupPoints(original, 1, 1, [['4'], ['5']]), [
+  assert.deepEqual(pasteLookupPoints(original, 1, 1, [['4'], ['5']]), { points: [
     original[0], { input: 0, output: 4 }, { input: 1, output: 5 },
-  ]);
+  ], refused: 0 });
   for (const value of ['', ' ', 'NaN', '1e999', 'two']) {
-    assert.equal(pasteLookupPoints(original, 0, 0, [['5', '6'], ['3', value]]), undefined);
+    assert.deepEqual(pasteLookupPoints(original, 0, 0, [['5', '6'], ['3', value]]),
+      { points: [{ input: 5, output: 6 }, { input: 3, output: 0 }], refused: 1 });
   }
   assert.deepEqual(original, [{ input: -1, output: -2 }, { input: 0, output: 0 }]);
+});
+
+test('a pasted block fills across and down, adds rows, drops cells past the last column and counts refusals', () => {
+  const rows: string[][] = [['a', 'b'], ['c', 'd']];
+  let room = 1;
+  const target: PasteTarget<string[]> = {
+    rows: () => rows,
+    add: () => { if (!room) return undefined; room--; const row = ['', '']; rows.push(row); return row; },
+    set: (row, column, text) => column > 1 ? undefined : text === 'x' ? false : (row[column] = text, true),
+  };
+  assert.deepEqual(pasteBlock(target, 1, 1, [['1', 'dropped'], ['x'], ['3'], ['4']]), { refused: 1, rowsLeft: 2 });
+  assert.deepEqual(rows, [['a', 'b'], ['c', '1'], ['', '']]);
+  assert.deepEqual(pasteBlock(target, 0, 0, [['p', 'q']]), { refused: 0, rowsLeft: 0 });
+  assert.deepEqual(rows[0], ['p', 'q']);
 });
 
 test('inline value labels round trip quoted labels, empty labels and exact RAW integers', () => {
