@@ -31,6 +31,7 @@
     "BLF",
     "MDF",
     "MF4",
+    "CANedge",
     "log viewer",
     "CAN trace",
     "decoder",
@@ -88,6 +89,12 @@
           },
           {
             "filenamePattern": "*.MDF"
+          },
+          {
+            "filenamePattern": "*.mfc"
+          },
+          {
+            "filenamePattern": "*.MFC"
           },
           {
             "filenamePattern": "sigmixa:/**"

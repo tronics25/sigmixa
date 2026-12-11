@@ -10,6 +10,7 @@ import { clipboardFiles } from '../platform/clipboardFiles';
 import { parseClipRangeInput, withClipRange } from '../../core/project/clipRangeEdit';
 import { randomUUID } from 'crypto';
 import { isAddedOnlyLogFileName, isOpenableLogFileName, levelOf } from '../../core/project/folderLevels';
+import { isMfeFileName, removeExpandedMfcFiles } from '../../parsers/mdf/mfc';
 import { clipKey, findClip, isClip } from '../../core/project/clipIdentity';
 import { refuseTransfer, type TransferRefusal } from '../../core/project/logTransfer';
 import { portableClipPath } from '../clips/clipPaths';
@@ -72,7 +73,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Levels, logs and links are found from the folders: reload when any of them appears, changes or disappears.
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   const reload = () => { if (reloadTimer) clearTimeout(reloadTimer); reloadTimer = setTimeout(() => void projectStore.load(), 300); };
-  const watchers = workspaceRoot ? ['**/.sigmixa/project.json', '**/.sigmixa', '**/*.{asc,blf,mf4,mdf,csv,ASC,BLF,MF4,MDF,CSV}'].map((pattern) => vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(workspaceRoot, pattern))) : [];
+  const watchers = workspaceRoot ? ['**/.sigmixa/project.json', '**/.sigmixa', '**/*.{asc,blf,mf4,mdf,mfc,csv,ASC,BLF,MF4,MDF,MFC,CSV}'].map((pattern) => vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(workspaceRoot, pattern))) : [];
   for (const watcher of watchers) { watcher.onDidChange(reload); watcher.onDidCreate(reload); watcher.onDidDelete(reload); }
   // Logs moved or renamed in VS Code keep their Clips and view settings.
   const renames = vscode.workspace.onDidRenameFiles((event) => void projectStore.followRenames(event.files.map((file) => ({ from: file.oldUri.fsPath, to: file.newUri.fsPath }))));
@@ -183,7 +184,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   dropFiles = (files, target) => {
     const logs = files.filter((file) => isOpenableLogFileName(path.basename(file.fsPath)));
-    if (!logs.length) { void vscode.window.showErrorMessage(t('Only ASC, BLF, MF4, MDF and CSV logs can be added.', '追加できるのは ASC、BLF、MF4、MDF、CSV のログだけです。')); return; }
+    if (files.some((file) => isMfeFileName(file.fsPath))) showMfeUnsupported();
+    if (!logs.length) { if (!files.every((file) => isMfeFileName(file.fsPath))) void vscode.window.showErrorMessage(t('Only ASC, BLF, MF4, MDF, MFC and CSV logs can be added.', '追加できるのは ASC、BLF、MF4、MDF、MFC、CSV のログだけです。')); return; }
     void transferLogs(logs.map((file) => ({ kind: 'file' as const, filePath: file.fsPath, located: projectStore.locate(file.fsPath) })), dropDestination(target));
   };
   const dbcOutput = vscode.window.createOutputChannel('SigMixa DBC');
@@ -221,7 +223,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('sigmixa.openLog', async (node?: AnalysisTreeNode) => {
       // A log that is already in the place it is opened from (a group, a folder, or - from the pane's title bar - anywhere in the
       // workspace) just opens. For any other log, the user chooses: add it as a link, move it or copy it there; then it opens there.
-      const files = await vscode.window.showOpenDialog({ canSelectMany: true, title: t('Open CAN Log', 'CANログを開く'), filters: { 'Logs (ASC, BLF, MF4, MDF and CSV)': ['asc', 'blf', 'mf4', 'mdf', 'csv'] } });
+      const chosen = await vscode.window.showOpenDialog({ canSelectMany: true, title: t('Open CAN Log', 'CANログを開く'), filters: { 'Logs (ASC, BLF, MF4, MDF, MFC and CSV)': ['asc', 'blf', 'mf4', 'mdf', 'mfc', 'csv', 'mfe'] } });
+      // Encrypted CANedge logs can be chosen, so they are refused with a reason rather than not shown.
+      if (chosen?.some((file) => isMfeFileName(file.fsPath))) showMfeUnsupported();
+      const files = chosen?.filter((file) => !isMfeFileName(file.fsPath));
       if (!files?.length) return;
       if (projectStore.requireWorkspace()) {
         const place = placeOf(node) || undefined; const destination = place ?? ''; const level = levelOf(projectStore.levels, destination);
@@ -498,5 +503,10 @@ function writeDbcDiagnostics(output: vscode.OutputChannel, diagnostics: readonly
 function dbcFileName(value: string): string { return value.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'frame'; }
 
 export function deactivate(): void {
-  // Documents own and cancel their active parser sessions.
+  // Documents own and cancel their active parser sessions; expanded copies of CANedge .MFC logs still there are removed.
+  removeExpandedMfcFiles();
+}
+
+function showMfeUnsupported(): void {
+  void vscode.window.showErrorMessage(t('Encrypted CANedge logs (.MFE) are not supported. Decrypt the log first, then open the decrypted file.', '暗号化された CANedge ログ (.MFE) には対応していません。先に復号し、復号したファイルを開いてください。'));
 }

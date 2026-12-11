@@ -33,3 +33,5 @@ sample/.sigmixa/*.bak
 sample/.sigmixa/*.tmp
 # Large local test logs (not for publishing)
 /sample/large-logs/
+# Third-party sample logs kept locally for compatibility checks (not for publishing)
+/external-samples/

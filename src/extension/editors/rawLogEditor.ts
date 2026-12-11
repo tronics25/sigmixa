@@ -283,7 +283,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
           const format = await chooseExportFormat('Export', 'エクスポート'); if (!format) return;
           if (format === 'html') { await this.exportReport(document, currentSettings() as LogViewState, clip, message.trajectoryCurrentTime); return; }
           if (!requireRenderedImage(message)) return;
-          const base = document.fileName.replace(/\.(?:asc|blf|mf4|mdf|csv)$/i, '');
+          const base = document.fileName.replace(/\.(?:asc|blf|mf4|mdf|mfc|csv)$/i, '');
           await saveRenderedImage({ title: 'Save All Graphs Image', japaneseTitle: '全グラフの画像を保存', defaultBasePath: path.join(path.dirname(document.filePath), `${clip?.name ?? base}-graphs`), image: message, format });
         })();
       } else if (message.type === 'saveTrajectoryImage') {
@@ -415,11 +415,11 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
   }
 
   private async saveTimeSeriesImage(document: RawLogDocument, image: RenderedImage): Promise<void> {
-    const base = document.fileName.replace(/\.(?:asc|blf|mf4|mdf|csv)$/i, ''); await saveRenderedImage({ title: 'Save Time Series Image', japaneseTitle: '時系列画像を保存', defaultBasePath: path.join(path.dirname(document.filePath), `${base}-time-series`), image });
+    const base = document.fileName.replace(/\.(?:asc|blf|mf4|mdf|mfc|csv)$/i, ''); await saveRenderedImage({ title: 'Save Time Series Image', japaneseTitle: '時系列画像を保存', defaultBasePath: path.join(path.dirname(document.filePath), `${base}-time-series`), image });
   }
 
   private async saveTrajectoryImage(document: RawLogDocument, image: RenderedImage): Promise<void> {
-    const base = document.fileName.replace(/\.(?:asc|blf|mf4|mdf|csv)$/i, ''); await saveRenderedImage({ title: 'Save Trajectory Image', japaneseTitle: '軌跡画像を保存', defaultBasePath: path.join(path.dirname(document.filePath), `${base}-trajectory`), image });
+    const base = document.fileName.replace(/\.(?:asc|blf|mf4|mdf|mfc|csv)$/i, ''); await saveRenderedImage({ title: 'Save Trajectory Image', japaneseTitle: '軌跡画像を保存', defaultBasePath: path.join(path.dirname(document.filePath), `${base}-trajectory`), image });
   }
 
 

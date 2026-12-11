@@ -50,7 +50,7 @@ The group's list shows how each Frame relates to the level above: new, or overri
 
 Frame edits apply immediately. The Signal tables can be filled in with the keyboard alone, as in a spreadsheet: ↑/↓ and Enter/Shift+Enter move within a column (Enter in the last row adds a row), Tab/Shift+Tab move along a row and on to the next one, Esc puts back the value a cell had, and ←/→ change the choice in a cell with choices. Hover, focus or select a Signal to highlight its bits, MSB and LSB in the layout. Double-click a column boundary to fit its contents. Cells copied in a spreadsheet can be pasted: they fill the table from the focused cell, across the columns as shown and down the rows, adding rows after the last one. A value a cell cannot take is left as it was and reported under the table. Ctrl+D (⌘D) copies the cell above.
 
-For a directly decoded Signal, set Name, Unit, Byte, Bit, Length, signedness, byte order, Scale, Offset and optional Min/Max. Scale may be positive or negative. Power-of-two Scale values shift the integer RAW value exactly before Offset is added; decimal Scale values use exact rational conversion until the final result.
+For a directly decoded Signal, set Name, Unit, Byte, Bit, Length, signedness, byte order, Scale, Offset and optional Min/Max. Scale may be positive or negative. The value is RAW × Scale + Offset, rounded once at the end: a power-of-two Scale shifts RAW and keeps the shifted-out bits as the fraction (RAW 5 with Scale 0.5 is 2.5), and a decimal Scale uses exact rational arithmetic.
 
 The value-label action names specific RAW integers, for example `0 = Off` and `1 = On`. The number stays available for calculations and CSV; decoded views show the name beside it.
 
