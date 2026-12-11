@@ -1,5 +1,6 @@
 import { ConditionRunner, findIntervals, type IntervalResult } from '../../core/condition/conditionEngine';
 import { compareTimes } from '../../core/time/timeLiteral';
+import type { TrajectoryData, TrajectoryDataRequest } from '../../core/trajectory/trajectoryData';
 /** Visualize's condition search stops after this many intervals. */
 export const CONDITION_SEARCH_LIMIT = 10_000;
 import { conditionUsesFrameFields, conditionUsesSignalPresence, parseCondition, resolveConditionSignals, type ConditionSignalName } from '../../core/condition/conditionExpression';
@@ -140,6 +141,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   private displayRevision = 0;
   private readonly channels = new Set<number>();
   private signalStore = this.newSignalStore();
+  private trajectoryCache?: { readonly store: InMemorySignalStore; readonly generation: number; readonly frames: number; readonly revision: number; readonly results: Map<string, readonly TrajectoryData[]> };
   private manualDecodeContexts = new Map<string, ReturnType<typeof createManualDecodeContext>>();
   private analysisToken = 0;
   private analysisRunning = false;
@@ -861,11 +863,57 @@ export class RawLogDocument implements vscode.CustomDocument {
   signalTableWidthRows(selectedIds: readonly string[]) { return runScan(this.signalStore.tableWidthScan(selectedIds, this.scope)); }
   /** For HTML reports: up to `maxPoints` per Signal (no display cap), evenly thinned when there are more. */
   reportSeries(selectedIds: readonly string[], range: { start: number; end: number } | undefined, maxPoints: number) { const bounds = intersectRange(range, this.scope); return this.signalStore.seriesSlice(selectedIds, bounds, Math.max(2, Math.floor(maxPoints)), bounds); }
+
+  /** F01's activation conditions omit inactive values. A trajectory also needs to know when that frame did arrive. */
+  trajectoryFrameTimes(definition: SignalDefinition) {
+    if (definition.source.type !== 'manual-can') return undefined;
+    const frameId = definition.source.frameDefinitionId;
+    const frame = this.analyzedProject.frames.find(item => item.id === frameId);
+    if (!frame || !frame.multiplexing || 'j1939' in frame && frame.j1939) return undefined;
+    const signal = frame.signals.find(item => item.id === definition.id);
+    if (!signal || signal.multiplexing?.type !== 'conditional' && !('activeWhen' in signal && signal.activeWhen)) return undefined;
+    return this.store.canRefTimes(frame.canId, frame.extended);
+  }
   /** For HTML reports: table rows evenly thinned to `maxRows`, plus how many rows there are in total. */
   reportTable(selectedIds: readonly string[], maxRows: number) { const total = this.signalStore.tablePage(selectedIds, 0, 1, this.scope).total; return { total, rows: this.signalStore.tableSample(selectedIds, Math.max(1, Math.floor(maxRows)), this.scope) }; }
   /** `joined`: the axes of a trajectory, thinned together (see `seriesSlice`). */
   /** `bounds`: a Clip shown from a whole-file document (the comparison screen): samples outside it come back marked `carried`, as for a Clip document. */
   signalSeries(selectedIds: readonly string[], range: { start: number; end: number } | undefined, maxPoints = 4000, joined = false, bounds?: { start: number; end: number }) { return this.serving(() => this.signalSeriesNow(selectedIds, range, maxPoints, joined, bounds)); }
+
+  async trajectoryData(request: TrajectoryDataRequest, bounds?: { start: number; end: number }, stopped: () => boolean = () => false): Promise<readonly TrajectoryData[] | undefined> {
+    if (this.disposed || stopped()) return undefined;
+    const range = intersectRange(bounds, this.scope);
+    if (bounds && this.scope && !range) return [];
+    const key = JSON.stringify([request, range]);
+    const stamp = () => [this.signalStore, this.signalStore.generation, this.store.generation, this.analysisRevision];
+    const cache = this.trajectoryCache;
+    if (cache?.store === this.signalStore && cache.generation === this.signalStore.generation && cache.frames === this.store.generation && cache.revision === this.analysisRevision) {
+      const result = cache.results.get(key); if (result) return result;
+    }
+    const limit = Math.min(10_000, Math.max(2, Math.floor(60_000 / Math.max(1, request.axes.length))));
+    const document = this;
+    const scan = watchedSteps(stamp, function* () {
+      const store = document.signalStore;
+      const steps = store.trajectorySteps(request, limit, range);
+      for (;;) {
+        const step = document.serving(() => steps.next());
+        if (step.done) return { tracks: step.value, store, generation: store.generation, frames: document.store.generation, revision: document.analysisRevision };
+        yield;
+      }
+    }, 'restart');
+    const result = await runScan(scan, () => this.disposed || stopped());
+    if (!result || this.disposed || stopped()) return undefined;
+    const { tracks, store, generation, frames, revision } = result;
+    if (store !== this.signalStore || generation !== store.generation || frames !== this.store.generation || revision !== this.analysisRevision) return tracks;
+    const current = this.trajectoryCache;
+    if (current?.store !== store || current.generation !== generation || current.frames !== frames || current.revision !== revision) {
+      this.trajectoryCache = { store, generation, frames, revision, results: new Map() };
+    }
+    const results = this.trajectoryCache!.results;
+    results.set(key, tracks);
+    if (results.size > 8) results.delete(results.keys().next().value!);
+    return tracks;
+  }
 
   /**
    * Runs a request from a screen, timing it while the log is read: screens refresh on each progress update, so progress
@@ -1261,7 +1309,12 @@ export class RawLogDocument implements vscode.CustomDocument {
     return { kinds: issue.kinds, counter: issue.counter, previous: issue.previous, crc: issue.crc, expectedCrc: issue.expectedCrc, crcBytes: issue.crcBytes, nibble: issue.nibble, expectedNibble: issue.expectedNibble, counterMax: issue.counterMax };
   }
 
-  private newSignalStore(): InMemorySignalStore { return new InMemorySignalStore({ frameId: (ordinal) => this.store.idAt(ordinal), frameBreaks: (definition) => this.frameBreaks(definition), timeReference: () => this.reference }); }
+  private newSignalStore(): InMemorySignalStore {
+    return new InMemorySignalStore({
+      frameId: ordinal => this.store.idAt(ordinal), frameBreaks: definition => this.frameBreaks(definition),
+      trajectoryFrames: definition => this.trajectoryFrameTimes(definition), timeReference: () => this.reference,
+    });
+  }
 
   /** How the Signal store and the Plugin tags name a frame: by its place in the frame store, which keeps no text per frame. */
   private frameRef(frame: CanFrame): SignalFrameRef { return this.store.ordinalOf(frame) ?? frame.id; }

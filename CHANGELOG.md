@@ -3,6 +3,13 @@
 ## Unreleased
 
 - CANedge compressed logs (`.MFC`) open like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open, and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.
+- Added GNSS trajectories in Visualize and on the comparison screen. Choose latitude and longitude Signals for a 2D route, add an altitude Signal for 3D, and optionally show an OpenStreetMap background.
+- Added shared camera controls for 2D and 3D trajectories, including pan, zoom, and Reset View. In 3D, a fitted camera follows the data when the plot is resized or rotated.
+- The 2D GNSS map fills the plot in Visualize while keeping the route to scale.
+- Turn trajectory lines and data points on or off independently. Color 2D or 3D trajectories by elapsed time, a selected Signal's value or state, point density, or coordinate velocity.
+- CANedge trajectories use the CAN9 position, altitude and IMU validity flags. Altitude and color Signals are matched to the original position timestamps before the display is thinned. Missing color values are drawn in gray.
+- Trajectories break across received frames whose activation conditions omitted a position. An inactive color Signal leaves that part of the route gray, including in HTML reports.
+- Background maps discard cached tile replies from a previous viewport when the view changes or closes.
 
 ## 2.6.0 - 2026-12-01
 

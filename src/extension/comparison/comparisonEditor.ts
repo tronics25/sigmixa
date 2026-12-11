@@ -1,3 +1,4 @@
+import { osmMapMessages, type OsmTileService } from '../map/osmTileService';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -5,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { removeComparisonTarget, reorderComparisonTargets, setComparisonTargetOffset, snapAnchor, stepAnchor, type FrameTimes, splitSignalGroupsByTarget, uniqueComparisonTargets, type ComparisonDefinition, type ComparisonTarget } from '../../core/project/comparison';
 import { clipRange, clipRangeLabel, type ClipDefinition } from '../../core/project/schema';
 import type { SignalDefinition } from '../../core/signal/signal';
+import type { TrajectoryDataRequest } from '../../core/trajectory/trajectoryData';
 import { t } from '../i18n';
 import { RawLogDocument } from '../editors/rawLogDocument';
 import type { MeasuredSignalDto, SignalGroupDto } from '../editors/rawLogProtocol';
@@ -30,7 +32,7 @@ const workspaceRoot = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 /** Opens comparisons straight from the sidebar selection. Comparisons are not saved; export an image or report instead. */
 export class ComparisonEditor implements vscode.Disposable {
   private readonly sessions = new Set<ComparisonSession>();
-  constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore, private readonly plugins: PluginManager) {}
+  constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore, private readonly plugins: PluginManager, readonly osmTiles: OsmTileService) {}
 
   /** Opens a comparison of the selected files/Clips. */
   create(seeds: readonly TargetSeed[]): void {
@@ -67,8 +69,11 @@ class ComparisonSession implements vscode.Disposable {
   private comparison: ComparisonDefinition;
   private disposed = false;
   private loadToken = 0;
+  private readonly trajectoryRequests = new Map<string, number>();
   private analysisRevision: number;
   private readonly subscriptions: vscode.Disposable[] = [];
+  /** Background-map tiles of this comparison's GNSS trajectories. */
+  private readonly maps: ReturnType<typeof osmMapMessages>;
 
   constructor(private readonly owner: ComparisonEditor, comparison: ComparisonDefinition) {
     this.comparison = comparison;
@@ -76,6 +81,7 @@ class ComparisonSession implements vscode.Disposable {
     this.panel = vscode.window.createWebviewPanel('sigmixa.comparison', this.title(), vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true });
     this.panel.iconPath = new vscode.ThemeIcon('diff-multiple');
     this.panel.webview.html = comparisonHtml(this.panel.webview, owner.uri, vscode.env.language);
+    this.maps = osmMapMessages(owner.osmTiles, (reply) => this.post(reply));
     this.subscriptions.push(
       this.panel.webview.onDidReceiveMessage((message: ComparisonToExtension) => void this.handle(message)),
       this.store.onDidChange(() => this.projectChanged()),
@@ -92,6 +98,7 @@ class ComparisonSession implements vscode.Disposable {
   private post(message: ComparisonToWebview): void { if (!this.disposed) void this.panel.webview.postMessage(message); }
 
   private async handle(message: ComparisonToExtension): Promise<void> {
+    if (this.maps.handle(message)) return;
     switch (message.type) {
       case 'ready':
         this.post({ type: 'init', comparison: this.comparison });
@@ -102,7 +109,7 @@ class ComparisonSession implements vscode.Disposable {
       case 'update': {
         this.comparison = { ...this.comparison, ...message.comparison }; return;
       }
-      case 'seriesRequest': return this.sendSeries(message.requestId, message.graphId, message.signalIds, message.maxPoints, message.joined === true, message.ranges);
+      case 'seriesRequest': return this.sendSeries(message.requestId, message.graphId, message.signalIds, message.maxPoints, message.joined === true, message.ranges, message.trajectory);
       case 'measuredSignalsRequest': {
         const item = this.loaded.get(message.targetId); const document = item?.document;
         const pairs = this.mapSignals(message.targetId, message.signalIds);
@@ -225,7 +232,8 @@ class ComparisonSession implements vscode.Disposable {
     if (!ready.length) { void vscode.window.showWarningMessage(t('Nothing has loaded yet.', 'まだ読み込みが終わっていません。')); return; }
     const included = new Set(this.comparison.graphs.flatMap((graph) => graph.signalIds)); const notices: string[] = [];
     const catalog = this.catalog(); const kept = reportCatalog(catalog.definitions, catalog.groups, included);
-    const series = ready.map((item) => { const available = new Set(catalog.availability[item.target.id] ?? []); return { targetId: item.target.id, items: reportSeries(item.document!, [...included].filter((id) => available.has(id)), item.clip ? clipRange(item.clip) : undefined) }; });
+    const trajectorySignals = new Set(this.comparison.graphs.filter(graph => graph.kind === 'trajectory').flatMap(graph => graph.signalIds));
+    const series = ready.map((item) => { const available = new Set(catalog.availability[item.target.id] ?? []); return { targetId: item.target.id, items: reportSeries(item.document!, [...included].filter((id) => available.has(id)), item.clip ? clipRange(item.clip) : undefined, trajectorySignals) }; });
     const targets = this.targetStates().filter((target) => target.status === 'ready').map((target) => ({ ...target, filePath: target.fileName }));
     const title = this.title();
     await saveReport(this.owner.uri, {
@@ -248,8 +256,21 @@ class ComparisonSession implements vscode.Disposable {
     return signalIds.filter((id) => available.has(id)).map((id) => [id, id]);
   }
 
-  private sendSeries(requestId: number, graphId: string, signalIds: readonly string[], requestedPoints?: number, joined = false, ranges?: Readonly<Record<string, { readonly start: number; readonly end: number }>>): void {
+  private async sendSeries(requestId: number, graphId: string, signalIds: readonly string[], requestedPoints?: number, joined = false, ranges?: Readonly<Record<string, { readonly start: number; readonly end: number }>>, trajectory?: TrajectoryDataRequest): Promise<void> {
     const ready = [...this.loaded.values()].filter((item) => item.document && item.range);
+    if (trajectory) {
+      this.trajectoryRequests.set(graphId, requestId);
+      const token = this.loadToken;
+      const stopped = () => this.disposed || this.loadToken !== token || this.trajectoryRequests.get(graphId) !== requestId;
+      const seriesByTarget = await Promise.all(ready.map(async item => ({
+        targetId: item.target.id, series: [], trajectories: await item.document!.trajectoryData(trajectory, item.clip ? clipRange(item.clip) : undefined, stopped),
+      })));
+      if (this.trajectoryRequests.get(graphId) !== requestId) return;
+      this.trajectoryRequests.delete(graphId);
+      if (this.disposed || this.loadToken !== token) return;
+      this.post({ type: 'series', requestId, graphId, seriesByTarget });
+      return;
+    }
     // Trajectories ask for more points, and for their axes to be thinned together (`joined`), so no point loses an axis.
     const maxPoints = requestedPoints ?? Math.max(2, Math.min(4000, Math.floor(100_000 / Math.max(1, ready.length * signalIds.length))));
     const seriesByTarget = ready.map((item) => {
@@ -288,7 +309,7 @@ class ComparisonSession implements vscode.Disposable {
 
   dispose(): void {
     if (this.disposed) return;
-    this.disposed = true; this.owner.forget(this);
+    this.disposed = true; this.owner.forget(this); this.maps.dispose();
     for (const subscription of this.subscriptions) subscription.dispose();
     for (const document of this.documents.values()) document.dispose();
     this.documents.clear();

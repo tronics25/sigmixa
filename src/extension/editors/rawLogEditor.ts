@@ -1,3 +1,4 @@
+import { osmMapMessages, type OsmTileService } from '../map/osmTileService';
 import { resolveViewSettings, saveViewSettings, switchViewSettingsScope, viewSettingsScope } from '../../core/project/viewSettings';
 import { clipRange, clipRangeLabel, type ClipDefinition } from '../../core/project/schema';
 import * as vscode from 'vscode';
@@ -40,7 +41,8 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     private readonly logFiles: AnalysisGroupsProvider,
     private readonly projectStore: ProjectStore,
     private readonly frameEditor: FrameDefinitionEditor,
-    private readonly pluginManager: PluginManager
+    private readonly pluginManager: PluginManager,
+    private readonly osmTiles: OsmTileService
   ) {}
 
   /** Said once per group and Plugin set: the log still opens, without the group's decoding by those Plugins. */
@@ -156,9 +158,13 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     });
     // The condition search that is running (a newer one, a cancel or closing the editor stops it).
     let conditionSearchId = 0; let tableFindId = 0; let panelDisposed = false; const disposed = () => panelDisposed;
-    panel.onDidDispose(() => { panelDisposed = true; if (reloadTimer !== undefined) clearTimeout(reloadTimer); subscription.dispose(); projectSubscription.dispose(); moveSubscription.dispose(); runtimeSubscription.dispose(); visibilitySubscription.dispose(); });
+    const trajectoryRequests = new Map<string, number>();
+    const maps = osmMapMessages(this.osmTiles, (reply) => { if (!panelDisposed) void send(reply); });
+    panel.onDidDispose(() => { panelDisposed = true; maps.dispose(); if (reloadTimer !== undefined) clearTimeout(reloadTimer); subscription.dispose(); projectSubscription.dispose(); moveSubscription.dispose(); runtimeSubscription.dispose(); visibilitySubscription.dispose(); });
     panel.webview.onDidReceiveMessage((message: ToExtensionMessage) => {
+      if (maps.handle(message)) return;
       if (message.type === 'ready') {
+        trajectoryRequests.clear();
         staleSettings = false;
         const state = currentSettings();
         const viewState = state && typeof state === 'object' ? state as LogViewState : undefined;
@@ -272,6 +278,14 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'signalSeriesRequest') {
         const result = document.signalSeries(message.selectedIds, message.range, message.maxPoints, message.joined === true);
         void send({ type: 'signalSeries', requestId: message.requestId, fullRange: result.range, series: result.series.map((series) => ({ ...series, events: series.events ?? [] })) });
+      } else if (message.type === 'trajectoryRequest') {
+        trajectoryRequests.set(message.viewId, message.requestId);
+        const stopped = () => panelDisposed || trajectoryRequests.get(message.viewId) !== message.requestId;
+        void document.trajectoryData(message.request, undefined, stopped).then(tracks => {
+          if (stopped()) return;
+          trajectoryRequests.delete(message.viewId);
+          if (tracks) void send({ type: 'trajectoryData', requestId: message.requestId, tracks });
+        });
       } else if (message.type === 'cancelAnalysis') {
         document.cancelAnalysis();
       } else if (message.type === 'exportSignalCsv') {
@@ -345,7 +359,8 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
     const graphs = reportGraphs(state, trajectoryCurrentTime); const tableIds = [...(state.tableSelectedIds ?? [])];
     const included = new Set([...graphs.flatMap((graph) => graph.signalIds), ...tableIds]);
     const notices: string[] = []; const name = clip?.name ?? document.fileName; const groupName = sourceGroup(this.projectStore, document.uri)?.name;
-    const series = reportSeries(document, [...included], clip ? clipRange(clip) : undefined);
+    const trajectorySignals = new Set(graphs.filter(graph => graph.kind === 'trajectory').flatMap(graph => graph.signalIds));
+    const series = reportSeries(document, [...included], clip ? clipRange(clip) : undefined, trajectorySignals);
     const catalog = reportCatalog(document.signalCatalog(), signalCatalogGroups(document.signalCatalog(), sourceProject(this.projectStore, document.uri), true), included);
     const clipSpan = clip ? clipRange(clip) : undefined;
     // Every frame read so far is checked for E2E first, so the report shows all failed frames.

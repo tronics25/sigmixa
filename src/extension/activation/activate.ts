@@ -1,3 +1,4 @@
+import { OsmTileService } from '../map/osmTileService';
 import { clipRangeLabel } from '../../core/project/schema';
 import * as vscode from 'vscode';
 import { t, errorText } from '../i18n';
@@ -80,7 +81,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const frameEditor = new FrameDefinitionEditor(context.extensionUri, projectStore);
   const groupDefinitions = new GroupDefinitionsEditor(projectStore, frameEditor);
   const pluginEditor = new PluginEditor(context.extensionUri, projectStore, pluginManager);
-  const comparisonEditor = new ComparisonEditor(context.extensionUri, projectStore, pluginManager);
+  // Background-map tiles for GNSS trajectories: fetched by the extension, kept on disk, shared by every view.
+  const osmTiles = new OsmTileService(context.globalStorageUri, String(context.extension.packageJSON.version ?? '0.0.0'), context.globalState);
+  const comparisonEditor = new ComparisonEditor(context.extensionUri, projectStore, pluginManager, osmTiles);
   // The compare icon appears in the view title once two or more logs/Clips are selected.
   const comparable = () => groupTree.selection.filter((node) => node.kind === 'file' || node.kind === 'clip');
   const updateComparable = () => void vscode.commands.executeCommand('setContext', 'sigmixa.canCompare', comparable().length >= 2);
@@ -217,7 +220,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.workspace.registerFileSystemProvider(SOURCE_SCHEME, new SourceFileSystem(() => projectStore.sourceEntries()), { isReadonly: true }),
     vscode.window.registerCustomEditorProvider(
       'sigmixa.rawLog',
-      new RawLogEditorProvider(context.extensionUri, logFiles, projectStore, frameEditor, pluginManager),
+      new RawLogEditorProvider(context.extensionUri, logFiles, projectStore, frameEditor, pluginManager, osmTiles),
       { webviewOptions: { retainContextWhenHidden: true } }
     ),
     vscode.commands.registerCommand('sigmixa.openLog', async (node?: AnalysisTreeNode) => {

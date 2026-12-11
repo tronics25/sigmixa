@@ -13,7 +13,10 @@ export function packReportData(data: ReportData): unknown {
   const packGrids = (rows: ReportAnalysis['distributions']) => rows.map((row) => ({ ...row, grid: { ...row.grid, ...Object.fromEntries(GRID_COLUMNS.map((key) => [key, { '~col': packColumn(row.grid[key]) }])) } }));
   return {
     ...data,
-    series: data.series.map((entry) => ({ ...entry, items: entry.items.map((item) => ({ ...item, series: { ...item.series, samples: packRows(item.series.samples) } })) })),
+    series: data.series.map((entry) => ({ ...entry, items: entry.items.map((item) => ({ ...item,
+      series: { ...item.series, samples: packRows(item.series.samples) },
+      ...(item.trajectoryFrames ? { trajectoryFrames: { '~col': packColumn(item.trajectoryFrames) } } : {}),
+    })) })),
     ...(data.table ? { table: { ...data.table, timestamps: { '~col': packColumn(data.table.timestamps) }, values: data.table.values.map((column) => ({ '~col': packColumn(column) })) } } : {}),
     ...(data.analysis ? { analysis: { ...data.analysis, frames: data.analysis.frames.map((row) => row.times ? { ...row, times: { '~col': packColumn(row.times) } } : row), intervals: data.analysis.intervals, states: packStates(data.analysis.states), distributions: packGrids(data.analysis.distributions) } } : {}),
   };
@@ -26,7 +29,10 @@ export function unpackReportData(packed: unknown): ReportData {
   const grids = (rows: ReportAnalysis['distributions']) => rows.map((row) => ({ ...row, grid: { ...row.grid, ...Object.fromEntries(GRID_COLUMNS.map((key) => [key, column(row.grid[key])])) } }));
   return {
     ...data,
-    series: data.series.map((entry) => ({ ...entry, items: entry.items.map((item) => ({ ...item, series: { ...item.series, samples: (isPackedRows(item.series.samples) ? unpackRows(item.series.samples) : item.series.samples) as never } })) })),
+    series: data.series.map((entry) => ({ ...entry, items: entry.items.map((item) => ({ ...item,
+      series: { ...item.series, samples: (isPackedRows(item.series.samples) ? unpackRows(item.series.samples) : item.series.samples) as never },
+      ...(item.trajectoryFrames ? { trajectoryFrames: column(item.trajectoryFrames) as number[] } : {}),
+    })) })),
     ...(data.table ? { table: { ...data.table, timestamps: column(data.table.timestamps) as number[], values: data.table.values.map(column) as (number | null)[][] } } : {}),
     ...(data.analysis ? { analysis: { ...data.analysis, frames: data.analysis.frames.map((row) => row.times ? { ...row, times: column(row.times) as number[] } : row), intervals: data.analysis.intervals, states: states(data.analysis.states), distributions: grids(data.analysis.distributions) } } : {}),
   };
