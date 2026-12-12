@@ -9,7 +9,7 @@
 
 **Open-source CAN / CAN FD log analyzer that runs locally inside VS Code.**
 
-Decode ASC, BLF, MF4 or MDF captures with DBC, open CSV measurements alongside them, plot Signals, compare intervals across recordings and replay 2D/3D trajectories. SigMixa's built-in analysis runs offline and does not upload your captures.
+Decode ASC, BLF, MF4 or MDF captures with DBC, open CSV measurements alongside them, plot Signals, compare intervals across recordings and replay 2D/3D trajectories, including GNSS routes. SigMixa's built-in analysis runs offline and does not upload your captures; the optional OpenStreetMap background, off by default, downloads map tiles for the area you view.
 
 [![SigMixa in VS Code: define Signals and watch the bit layout, zoom and scroll a graph linked to a 3D trajectory and the trace, check frame timing, receive intervals, states and distributions, then create and compare Clips](media/demo.gif)](media/demo.mp4)
 
@@ -25,7 +25,7 @@ A free, open-source alternative for offline CAN log analysis.
 - Inspect RAW Logs and Signal Tables with filtering, multi-row copy, VS Code text-editor integration and CSV export.
 - Find the moments a condition holds, such as `[Speed] > 100 and [Gear] == "D" for 3s`, in the RAW Log and the Table, step through them with a find bar, and find them as intervals in Visualize that can become Clips.
 - Check Frames protected by AUTOSAR E2E (CRC and alive counter) and see bus events: error frames, Error Warning, Error Passive and Bus Off.
-- Visualize any number of graphs and 2D/3D trajectories in one view, with unit conversion, vertical zoom, received values marked as dots, pinned values and a trace of every CAN ID's latest values, intervals and expected periods.
+- Visualize any number of graphs and 2D/3D trajectories, including GNSS routes on an optional OpenStreetMap background, in one view, with unit conversion, vertical zoom, received values marked as dots, pinned values and a trace of every CAN ID's latest values, intervals and expected periods.
 - Check frame timing and receive intervals per CAN ID, follow states on a timeline, and read the distribution and statistics of Signals over the time span shown.
 - Manage logs per analysis with **analysis groups**: folders that share Frame definitions and view settings, overlaid on the workspace's definitions.
 - Cut intervals out as Clips and compare logs and Clips side by side, shifting each target in time.
@@ -69,7 +69,9 @@ Drag up or down over a graph to zoom into a range of its values. Where values st
 
 #### Trajectories
 
-A trajectory is drawn by combining three (or two) values within a frame. Follow a driven path or a moving position in 2D or 3D, rotate and zoom it, and measure the distance and average speed between two points.
+A trajectory is drawn by combining three (or two) values within a frame. Follow a driven path or a moving position in 2D or 3D, rotate, pan and zoom it, and measure the distance and average speed between two points. The axes cover the data's own range. Color the path by time, a Signal's value or state, point density or speed.
+
+Switch **Coordinates** to **GNSS** to draw latitude and longitude (and altitude in 3D) as a route to scale in metres. Turn on **Background map (OpenStreetMap)** to see the route on a map; SigMixa asks before it downloads any tiles.
 
 [![SigMixa 3D trajectory of a car park drive: rear axle and GNSS antenna](media/screenshots/trajectory.png)](media/screenshots/trajectory.png)
 
@@ -147,7 +149,7 @@ Plugin authors can use the [SigMixa Plugin SDK](docs/plugin-sdk.md). Plugins are
 
 ## Sample workspace
 
-Open the [`sample`](sample) directory as a VS Code workspace. Start with `city-drive/drive.asc`, a three-minute drive to look around first; the sample guide also shows conditions to try on it. `basic/` shows decoding, Plugins, time series and the trace, in ASC, BLF and MF4, and a CSV and MDF log of converted values. `brake-analysis/` shows analysis groups and Clips, `parking-drive/` 3D and 2D trajectories, `e2e-check/` the E2E check and `bus-errors/` bus events. See the [sample guide](sample/README.md).
+Open the [`sample`](sample) directory as a VS Code workspace. Start with `city-drive/drive.asc`, a four-minute drive on real roads in Hiroshima to look around first, with its GNSS route on a map; the sample guide also shows conditions to try on it. `basic/` shows decoding, Plugins, time series and the trace, in ASC, BLF, MF4 and CANedge compressed MF4 (.MFC), and a CSV and MDF log of converted values. `brake-analysis/` shows analysis groups and Clips, `parking-drive/` 3D and 2D trajectories, `e2e-check/` the E2E check and `bus-errors/` bus events. See the [sample guide](sample/README.md).
 
 ## Compatibility notes
 
