@@ -42,6 +42,12 @@ export class TrajectoryView {
   private unsubscribeRange?: () => void;
   private readonly timelineSource = crypto.randomUUID();
   get isConfigured(): boolean { return this.tracks.some((track) => this.drawable(track)); }
+  /** How to set this view up: GNSS asks for latitude and longitude, XYZ for X and Y. */
+  get setupText(): string {
+    return this.coordinates === 'gnss'
+      ? t('Choose latitude and longitude Signals from the same frame.', '同じフレームの緯度と経度のシグナルを選択してください。')
+      : t('Choose synchronized X and Y Signals.', '時刻が同期したXとYのシグナルを選択してください。');
+  }
   dispose(): void { this.hide(); this.lifetime.abort(); this.resizeObserver?.disconnect(); this.unsubscribeTimeline?.(); this.unsubscribePosition?.(); this.unsubscribeVisibility?.(); this.unsubscribeRange?.(); this.unsubscribeTimeDisplay?.(); }
   private listenWindow<K extends keyof WindowEventMap>(type: K, listener: (event: WindowEventMap[K]) => void): void { window.addEventListener(type, listener, { signal: this.lifetime.signal }); }
   private definitions = new Map<string, SignalDefinition>(); private groups: readonly SignalGroupDto[] = []; private groupBySignal = new Map<string, string>();
@@ -472,9 +478,7 @@ export class TrajectoryView {
       this.canvas.classList.remove('point-hover'); this.tiles.stop(); placeOsmAttribution(this.attribution, undefined, width, height);
       context.fillStyle = css('--vscode-descriptionForeground', '#888');
       const text = this.loading ? t('Loading trajectory…', '軌跡を読み込み中…') :
-        this.isConfigured ? t('No valid trajectory points.', '有効な軌跡点がありません。') : this.coordinates === 'gnss'
-          ? t('Choose latitude and longitude Signals from the same frame.', '同じフレームの緯度と経度のシグナルを選択してください。')
-          : t('Choose synchronized X and Y Signals.', '時刻が同期したXとYのシグナルを選択してください。');
+        this.isConfigured ? t('No valid trajectory points.', '有効な軌跡点がありません。') : this.setupText;
       context.fillText(text, 20, 30); return;
     }
     const trail = this.timeline.range ? this.analysisPoints : trailAt(this.points, this.current, this.trail === 'last-seconds' ? { type: 'last-seconds', seconds: this.trailSeconds } : { type: this.trail }); this.is3d() ? this.draw3d(context, trail, width, height) : this.draw2d(context, trail, width, height); const point = nearest(this.points, this.current);

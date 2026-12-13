@@ -26,6 +26,7 @@ import { gnssOutOfRangeWarning, placeTickLabel, separateTitles, ticksThatFit, ty
 import { buttonContextAction } from '../shared/viewContextAction';
 import { bindCardResize, css, dashFor, format, type ComparisonCard, type GraphHost } from './graphCard';
 import { TrajectoryColorControls, paintTrajectoryColorLegend, trajectoryColors } from '../shared/trajectoryColor';
+import { attachKindIcon, ViewEmptyState } from '../shared/viewKind';
 
 const HEIGHT = 420;
 const MIN_HEIGHT = 220;
@@ -63,6 +64,7 @@ export class TrajectoryCard implements ComparisonCard {
   private readonly title: HTMLInputElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly legend: HTMLElement;
+  private readonly empty: ViewEmptyState;
   /** The X/Y/Z lists of each series, in `seriesOf` order. */
   private readonly axisSelects: Record<'x' | 'y' | 'z', HTMLSelectElement>[];
   private readonly buttons: Record<'zoomIn' | 'zoomOut' | 'reset' | 'measure' | 'clearMeasure' | 'image' | 'settings' | 'up' | 'copy' | 'trash', HTMLButtonElement>;
@@ -124,8 +126,10 @@ export class TrajectoryCard implements ComparisonCard {
       viewActionGroup(t('Graph actions', 'グラフ操作'), this.buttons.settings, this.buttons.up, this.buttons.copy, this.buttons.trash),
     );
     this.header.append(this.title, actions); this.title.addEventListener('input', () => fitCardTitle(this.title));
+    attachKindIcon(this.element, this.title, 'trajectory');
     this.legend = document.createElement('div'); this.legend.className = 'chart-legend-group chart-legend-items';
     const wrap = document.createElement('div'); wrap.className = 'chart-canvas-wrap';
+    this.empty = new ViewEmptyState(wrap, 'trajectory', t('Choose X and Y Signals in Graph settings.', 'グラフ設定でX・Yのシグナルを選択してください。'));
     this.canvas = document.createElement('canvas'); this.canvas.setAttribute('aria-label', t('Trajectory comparison. Drag to rotate (Shift+drag to move), Ctrl+wheel to zoom.', '軌跡の比較。ドラッグで回転（Shift+ドラッグで移動）、Ctrl+ホイールで拡大縮小。'));
     wrap.appendChild(this.canvas);
     // The map's attribution is a link on screen, over the bottom right of the plot.
@@ -203,6 +207,8 @@ export class TrajectoryCard implements ComparisonCard {
   private axesOf(series: ComparisonTrajectorySeries): Axes { return activeAxes(this.definitionValue, series); }
   private get drawnSeries(): readonly ComparisonTrajectorySeries[] { return this.series.filter((item) => { const axes = this.axesOf(item); return axes.x && axes.y; }); }
   private get isConfigured(): boolean { return this.drawnSeries.length > 0; }
+  /** How to set this card up: GNSS asks for latitude and longitude, XYZ for X and Y. */
+  private get setupText(): string { return this.gnss ? t('Choose latitude and longitude Signals in Graph settings.', 'グラフ設定で緯度・経度のシグナルを選択してください。') : t('Choose X and Y Signals in Graph settings.', 'グラフ設定でX・Yのシグナルを選択してください。'); }
   /** The axes named on the plot: those of the first series drawn, as Visualize names those of its active series. */
   private axes(): Axes { return this.axesOf(this.drawnSeries[0] ?? this.series[0]); }
   private get is3d(): boolean { return this.series.some((item) => this.axesOf(item).z); }
@@ -431,6 +437,7 @@ export class TrajectoryCard implements ComparisonCard {
 
   draw(): void {
     this.element.classList.toggle('view-unconfigured', !this.isConfigured);
+    this.empty.update(this.isConfigured, this.setupText);
     this.header.removeAttribute('title');
     this.buttons.up.disabled = this.host.isFirst(this);
     // GNSS: right-handed and to scale in 2D; in 3D equal aspect says whether heights are true or stretched to the box.
@@ -511,7 +518,7 @@ export class TrajectoryCard implements ComparisonCard {
     context.fillStyle = css('--vscode-editor-background', '#1e1e1e'); context.fillRect(0, top, width, height);
     if (!tracks.some((track) => track.points.length)) {
       context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.font = '12px sans-serif';
-      context.fillText(this.pending || this.host.targets().some((target) => target.status === 'loading') ? t('Loading trajectory…', '軌跡を読み込み中…') : this.isConfigured ? t('No trajectory in the selected files/Clips.', '選択したファイル／クリップに軌跡のデータがありません。') : this.gnss ? t('Choose latitude and longitude Signals in Graph settings.', 'グラフ設定で緯度・経度のシグナルを選択してください。') : t('Choose X and Y Signals in Graph settings.', 'グラフ設定でX・Yのシグナルを選択してください。'), 20, top + 30);
+      context.fillText(this.pending || this.host.targets().some((target) => target.status === 'loading') ? t('Loading trajectory…', '軌跡を読み込み中…') : this.isConfigured ? t('No trajectory in the selected files/Clips.', '選択したファイル／クリップに軌跡のデータがありません。') : this.setupText, 20, top + 30);
       if (top === 0) this.hideMap(width, height);
       return [];
     }

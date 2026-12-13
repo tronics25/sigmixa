@@ -21,6 +21,7 @@ import { CHART_VALUE_ZOOM_STYLES } from '../shared/chartValueZoom';
 import { SIGNAL_COLOR_PRESETS } from '../shared/signalSelector';
 import type { ViewContextAction } from '../shared/viewContextAction';
 import { COMPARISON_STYLES } from './comparisonStyles';
+import { VIEW_KIND_STYLES } from '../shared/viewKind';
 import { composeImageSheet } from '../shared/imageSheet';
 import { dashFor, format, GraphCard, type ComparisonCard, type GraphHost } from './graphCard';
 import { TrajectoryCard } from './trajectoryCard';
@@ -50,7 +51,7 @@ let highlightedSignal: string | undefined;
 let requestCounter = 0;
 const pendingSeries = new Map<number, string>();
 
-app.innerHTML = `<style>${DESIGN_TOKENS}${COMPARISON_STYLES}${ICON_BUTTON_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${CHART_VALUE_ZOOM_STYLES}${COMPONENT_STYLES}</style>
+app.innerHTML = `<style>${DESIGN_TOKENS}${COMPARISON_STYLES}${ICON_BUTTON_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_STYLES}${CHART_VALUE_ZOOM_STYLES}${COMPONENT_STYLES}${VIEW_KIND_STYLES}</style>
 <section class="targets" aria-label="${t('Compared files and Clips', '比較するファイル／クリップ')}"><div class="targets-head"><strong>${t('Compared files and Clips', '比較するファイル／クリップ')}</strong><span class="targets-count muted"></span></div><div class="target-rows"></div></section>
 <div class="visualize-workspace"><div class="visualize-content"><div class="view-toolbar"><button class="add-graph" type="button"><span class="codicon codicon-add" aria-hidden="true"></span> ${t('Add view', 'ビューを追加')}</button><span class="spacer"></span><div class="range-controls comparison-range" role="group" aria-label="${t('Selected range', '選択範囲')}" hidden><span class="clip-range muted"></span><button class="range-zoom" type="button"></button><button class="range-clear" type="button"></button></div><button class="zoom-all-in" type="button"></button><button class="zoom-all-out" type="button"></button><button class="zoom-all-reset" type="button"></button><button class="save-sheet" type="button"></button></div><div class="visualize-list"></div></div>
 <aside class="visualize-options" aria-label="${t('Graph settings', 'グラフ設定')}" hidden><header><strong>${t('Graph settings', 'グラフ設定')}</strong><button class="close-view-options" type="button"></button></header><div class="options-view-name"></div><p class="options-empty muted">${t('Add a graph to configure it.', 'ビューを追加すると設定できます。')}</p><div class="view-options-panels"></div></aside></div>`;

@@ -27,6 +27,7 @@ import { withBrandMark } from '../shared/brandMark';
 import { buttonContextAction, type ViewContextAction } from '../shared/viewContextAction';
 import { createLaneToggle, laneIndexAt, laneRuns, lanesHeight, paintChartLanes, placeLaneToggle, type ChartLane } from '../shared/chartLanes';
 import { chartDragDirection, createValueZoomButton, paintValueEdgeLabel, paintValueSpan, placeValueZoomButton, usableValueSelection, valueEdgeLabel, valueSelection, type ValuePlot, type ValueRange, type ValueSpanButton } from '../shared/chartValueZoom';
+import { attachKindIcon, ViewEmptyState } from '../shared/viewKind';
 
 export const DASH_PATTERNS: readonly number[][] = [[], [8, 4], [2, 3], [10, 3, 2, 3]];
 export const dashFor = (index: number): number[] => DASH_PATTERNS[index % DASH_PATTERNS.length];
@@ -121,6 +122,7 @@ export class GraphCard implements ComparisonCard {
   private readonly title: HTMLInputElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly legend: HTMLElement;
+  private readonly empty: ViewEmptyState;
   private readonly notice: HTMLElement;
   private readonly laneToggle: HTMLButtonElement;
   private readonly selector: SignalSelector;
@@ -184,9 +186,11 @@ export class GraphCard implements ComparisonCard {
       viewActionGroup(t('Graph actions', 'グラフ操作'), this.buttons.settings, this.buttons.up, this.buttons.copy, this.buttons.trash),
     );
     this.header.append(this.title, actions); this.title.addEventListener('input', () => fitCardTitle(this.title));
+    attachKindIcon(this.element, this.title, 'graph');
     this.notice = document.createElement('div'); this.notice.className = 'graph-notice'; this.notice.hidden = true;
     this.legend = document.createElement('div'); this.legend.className = 'chart-legend-group chart-legend-items';
     const wrap = document.createElement('div'); wrap.className = 'chart-canvas-wrap';
+    this.empty = new ViewEmptyState(wrap, 'graph', t('Select Signals in Graph settings.', 'グラフ設定でシグナルを選択してください。'));
     this.canvas = document.createElement('canvas'); this.canvas.setAttribute('aria-label', t('Comparison graph. Click to add a marker.', '比較グラフ。クリックでマーカーを追加。'));
     wrap.appendChild(this.canvas);
     this.laneToggle = createLaneToggle(() => { this.update({ lanes: !this.lanesOpen }); this.draw(); });
@@ -569,6 +573,7 @@ export class GraphCard implements ComparisonCard {
     const full = own ? this.host.time.full : undefined; this.viewRange = own ? this.host.time.view : undefined; this.fullRange = full;
     this.syncDetail(); const entries = this.entries();
     this.element.classList.toggle('view-unconfigured', !this.isConfigured);
+    this.empty.update(this.isConfigured);
     this.header.removeAttribute('title');
     this.renderLegend();
     this.buttons.clear.disabled = !this.markers.size; this.buttons.up.disabled = this.host.isFirst(this);

@@ -19,17 +19,9 @@ import { closeActionMenu, showActionMenu } from '../shared/contextMenu';
 import { composeImageSheet } from '../shared/imageSheet';
 import { onTimeDisplayChange, timeCopyText, timeLabel, timeRangeLabel } from '../shared/timeDisplay';
 import type { ChartContext } from '../shared/svgCanvas';
+import { attachKindIcon, setupText, ViewEmptyState, VIEW_KINDS } from '../shared/viewKind';
 
-/** The kinds of view Visualize can add. */
-const VIEW_KINDS: Record<VisualizeViewDefinition['kind'], { readonly icon: string; label(): string }> = {
-  graph: { icon: 'graph-line', label: () => t('Time series', '時系列') },
-  trajectory: { icon: 'compass', label: () => t('Trajectory', '軌跡') },
-  frameTiming: { icon: 'pulse', label: () => t('Frame timing', 'フレームタイミング') },
-  frameInterval: { icon: 'graph-scatter', label: () => t('Receive interval', '受信間隔') },
-  stateTimeline: { icon: 'layers', label: () => t('State timeline', '状態タイムライン') },
-  distribution: { icon: 'graph', label: () => t('Distribution and statistics', '分布と統計') },
-};
-interface Entry { definition: VisualizeViewDefinition; view: TimeSeriesView | TrajectoryView | FrameTimingView | FrameIntervalView | StateTimelineView | DistributionView; element: HTMLElement; options: HTMLElement; title: HTMLInputElement; }
+interface Entry { definition: VisualizeViewDefinition; view: TimeSeriesView | TrajectoryView | FrameTimingView | FrameIntervalView | StateTimelineView | DistributionView; element: HTMLElement; options: HTMLElement; title: HTMLInputElement; empty: ViewEmptyState; }
 
 /** Owns each view's settings and routes responses using unique request IDs. */
 const trimSeconds = (value: number) => value.toFixed(6).replace(/\.?0+$/, '');
@@ -204,8 +196,13 @@ export class VisualizeView {
     if ('requestId' in message) {
       const route = this.requests.get(message.requestId); if (!route) return;
       this.requests.delete(message.requestId);
-      this.entries.find((entry) => entry.definition.id === route.id)?.view.handle({ ...message, requestId: route.requestId });
-    } else for (const entry of this.entries) entry.view.handle(message);
+      const entry = this.entries.find((item) => item.definition.id === route.id); if (!entry) return;
+      entry.view.handle({ ...message, requestId: route.requestId }); this.syncConfigured(entry);
+    } else for (const entry of this.entries) { entry.view.handle(message); this.syncConfigured(entry); }
+  }
+  /** A view can become set up (or not) by its settings or by what the log turns out to hold. */
+  private syncConfigured(entry: Entry): void {
+    entry.element.classList.toggle('view-unconfigured', !entry.view.isConfigured); entry.empty.update(entry.view.isConfigured, entry.view instanceof TrajectoryView ? entry.view.setupText : undefined);
   }
   private requestBounds(): void { this.boundsRequest = ++this.nextRequest; this.post({ type: 'timelineRangeRequest', requestId: this.boundsRequest }); }
   private pausePlayback(): void { this.playing = false; if (this.playbackFrame !== undefined) cancelAnimationFrame(this.playbackFrame); this.playbackFrame = undefined; this.lastTick = undefined; this.updateTracePlayback(); }
@@ -300,7 +297,7 @@ export class VisualizeView {
       entry.element.classList.toggle('options-editing', !this.optionsCollapsed && entry.definition.id === this.selectedId);
       entry.element.classList.toggle('view-selected', entry.definition.id === this.selectedId);
       const header = entry.element.querySelector<HTMLElement>('.visualize-card-header')!;
-      entry.element.classList.toggle('view-unconfigured', !entry.view.isConfigured);
+      this.syncConfigured(entry);
       header.removeAttribute('title');
     }
   }
@@ -475,7 +472,9 @@ export class VisualizeView {
     };
     const save = (partial: Partial<LogViewState>) => { entry.definition = { ...entry.definition, settings: { ...entry.definition.settings, ...partial } }; this.updateOptionsVisibility(); this.persist(); };
     const view = definition.kind === 'graph' ? new TimeSeriesView(body, definition.settings, send, save, this.timeline, controls, headerActions, (settings) => this.insertActualViews(entry, settings)) : definition.kind === 'frameTiming' ? new FrameTimingView(body, definition.settings, send, save, this.timeline, controls) : definition.kind === 'frameInterval' ? new FrameIntervalView(body, definition.settings, send, save, this.timeline, controls) : definition.kind === 'stateTimeline' ? new StateTimelineView(body, definition.settings, send, save, this.timeline, controls) : definition.kind === 'distribution' ? new DistributionView(body, definition.settings, send, save, this.timeline, controls) : new TrajectoryView(body, definition.settings, send, save, this.timeline, controls, headerActions);
-    const entry: Entry = { definition, view, element, options, title }; this.entries.push(entry); this.updateTimeControls();
+    const plot = body.querySelector<HTMLElement>('.chart-canvas-wrap, .trajectory-canvas-wrap, .frame-timing-canvas-wrap')!;
+    const entry: Entry = { definition, view, element, options, title, empty: new ViewEmptyState(plot, definition.kind, setupText(definition.kind)) }; this.entries.push(entry); this.updateTimeControls();
+    attachKindIcon(element, title, definition.kind); this.syncConfigured(entry);
     // The title sits at the start of the view's legend row, so title and legend share one flow; the header then holds only
     // the actions, shown while the card is hovered, selected or focused. Without a legend the title stays in the header.
     view.onCardState = (state) => this.applyCardState(entry, header, state);
