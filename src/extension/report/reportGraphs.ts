@@ -1,10 +1,11 @@
 import type { ComparisonGraphDefinition } from '../../core/project/comparison';
 import { trajectorySeriesColor, trajectoryViewFrom } from '../../core/trajectory/trajectory';
-import type { LogViewState } from '../editors/rawLogProtocol';
+import { hasLegacyViewSettings, type LogViewState } from '../editors/rawLogProtocol';
 
 /** The Visualize tab's graphs as report graphs. A trajectory view with several XYZ series stays one graph with all of them on it. */
 export function reportGraphs(state: Partial<LogViewState>, trajectoryCurrentTime?: number, defaultName = 'Graph'): ComparisonGraphDefinition[] {
-  const views = state.visualizeViews ?? [{ id: 'graph', kind: 'graph' as const, name: defaultName, settings: state }];
+  // Settings saved before 2.0.0 are one graph; a log with no views has no graphs.
+  const views = state.visualizeViews ?? (hasLegacyViewSettings(state) ? [{ id: 'graph', kind: 'graph' as const, name: defaultName, settings: state }] : []);
   return views.flatMap((view): ComparisonGraphDefinition[] => {
     const settings = view.settings ?? {};
     if (view.kind === 'graph') return [{ id: view.id, kind: 'graph', name: view.name, signalIds: [...(settings.chartSelectedIds ?? [])], mode: settings.chartMode, connectGaps: settings.chartConnectGaps, ...(settings.chartAxisRange ? { axisRange: { mode: settings.chartAxisRange.mode === 'global' ? 'global' : 'visible', includeZero: settings.chartAxisRange.includeZero } } : {}), ...(view.height ? { height: view.height } : {}), ...(settings.chartLanesExpanded ? { lanes: true } : {}), ...(settings.chartGroupLayout?.length ? { axisOrder: settings.chartGroupLayout.flat() } : {}), ...(settings.chartColors ? { colors: { ...settings.chartColors } } : {}) }];

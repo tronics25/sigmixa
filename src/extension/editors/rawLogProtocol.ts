@@ -94,6 +94,14 @@ export interface FrameIntervalsDto {
 /** A trajectory series: its X/Y/Z Signals, and for a GNSS trajectory its latitude/longitude/altitude Signals (each kept while the other kind is shown). */
 export interface TrajectorySeriesDefinition { readonly id: string; readonly name: string; readonly xId?: string; readonly yId?: string; readonly zId?: string; readonly latitudeId?: string; readonly longitudeId?: string; readonly altitudeId?: string; }
 
+/** The top-level view settings saved before 2.0.0, which held one graph and one trajectory instead of Visualize views. */
+const LEGACY_VIEW_KEYS = ['chartSelectedIds', 'trajectorySeries', 'trajectoryXId', 'trajectoryYId', 'trajectoryZId'] as const;
+
+/** Whether the state holds settings saved before 2.0.0, which still open as a graph and a trajectory. A log with neither these nor Visualize views opens with no views. */
+export function hasLegacyViewSettings(state: Partial<LogViewState>): boolean {
+  return LEGACY_VIEW_KEYS.some((key) => state[key] !== undefined);
+}
+
 export interface LogViewState {
   /** How times are shown, copied and exported; the date and time when undefined (and the log's start is known). */
   readonly timeDisplay?: TimeDisplayMode;
