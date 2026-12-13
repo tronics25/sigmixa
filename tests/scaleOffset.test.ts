@@ -8,17 +8,25 @@ function conversion(scale: string, offset = 0): ManualConversion {
   return { type: 'scale-offset', lsb: fraction.length === 2 ? Number(fraction[0]) / Number(fraction[1]) : Number(scale), lsbText: scale, offset };
 }
 
-test('Scale automatically selects wide RAW shifts for equivalent powers of two before Offset', () => {
-  assert.equal(convertScaleOffset(36n, conversion('1/16')), 2);
-  assert.equal(convertScaleOffset(36n, conversion('0.0625')), 2);
-  assert.equal(convertScaleOffset(36n, conversion('2/32')), 2);
+test('a power-of-two Scale shifts RAW and keeps the shifted-out bits as the fraction, before Offset', () => {
+  assert.equal(convertScaleOffset(36n, conversion('1/16')), 2.25);
+  assert.equal(convertScaleOffset(36n, conversion('0.0625')), 2.25);
+  assert.equal(convertScaleOffset(36n, conversion('2/32')), 2.25);
+  assert.equal(convertScaleOffset(32n, conversion('1/16')), 2);
   assert.equal(convertScaleOffset(0xffffffffn, conversion('2')), 8589934590);
-  assert.equal(convertScaleOffset(0xffffffffn, conversion('1/16')), 268435455);
-  assert.equal(convertScaleOffset(36n, conversion('1/16', .9)), 2.9);
-  assert.equal(convertScaleOffset(36n, conversion('-1/16', .9)), -1.1);
-  assert.equal(convertScaleOffset(-36n, conversion('-1/16')), 3);
-  assert.equal(convertScaleOffset(36n, conversion('-0.0625')), -2);
+  assert.equal(convertScaleOffset(0xffffffffn, conversion('1/16')), 268435455.9375);
+  assert.equal(convertScaleOffset(36n, conversion('1/16', .9)), 3.15);
+  assert.equal(convertScaleOffset(36n, conversion('-1/16', .9)), -1.35);
+  assert.equal(convertScaleOffset(-36n, conversion('-1/16')), 2.25);
+  assert.equal(convertScaleOffset(36n, conversion('-0.0625')), -2.25);
   assert.equal(convertScaleOffset(0xffffffffn, conversion('-2')), -8589934590);
+  // A DBC Signal of a CANedge GNSS module (AccelerationX: Scale 0.125, Offset -64): RAW 508 is -0.5 m/s², as cantools decodes it.
+  assert.equal(convertScaleOffset(508n, conversion('0.125', -64)), -.5);
+  assert.equal(convertScaleOffset(508, conversion('0.125', -64)), -.5);
+  assert.equal(convertScaleOffset(1022, conversion('0.25', -256)), -.5);
+  assert.equal(convertScaleOffset(1, conversion('0.5')), .5);
+  // Wide RAW values take the BigInt path and keep their fraction too.
+  assert.equal(convertScaleOffset(2n ** 60n + 1n, conversion('1/1024')), 2 ** 50 + 1 / 1024);
 });
 
 test('decimal and fractional arithmetic preserves integer boundaries without floating intermediate error', () => {
@@ -38,10 +46,11 @@ test('decimal and fractional arithmetic preserves integer boundaries without flo
   assert.equal(convertScaleOffset(3n, conversion('1/3')), 1);
 });
 
-test('signed RAW uses arithmetic right shifts, not truncation of the final converted result', () => {
-  assert.equal(convertScaleOffset(-36n, conversion('1/16')), -3);
-  assert.equal(convertScaleOffset(36n, conversion('1/16', -5)), -3);
-  assert.equal(convertScaleOffset(-1n, conversion('1/16')), -1);
+test('signed RAW keeps its fraction after the shift, as RAW × Scale does', () => {
+  assert.equal(convertScaleOffset(-36n, conversion('1/16')), -2.25);
+  assert.equal(convertScaleOffset(36n, conversion('1/16', -5)), -2.75);
+  assert.equal(convertScaleOffset(-1n, conversion('1/16')), -.0625);
+  assert.equal(convertScaleOffset(-1n, conversion('0.5')), -.5);
   assert.equal(convertScaleOffset(-225n, conversion('0.01')), -2.25);
 });
 
@@ -58,7 +67,7 @@ test('final numeric conversion rounds safely across large values, subnormals and
 
 test('changing a Signal Scale invalidates cached arithmetic without a Frame setting', () => {
   const changing = conversion('1/16');
-  assert.equal(convertScaleOffset(36n, changing), 2);
+  assert.equal(convertScaleOffset(36n, changing), 2.25);
   Object.assign(changing, conversion('0.01'));
   assert.equal(convertScaleOffset(36n, changing), .36);
   Object.assign(changing, conversion('2', .1));

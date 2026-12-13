@@ -18,9 +18,9 @@ interface SvgState {
  */
 export type ChartContext = Pick<CanvasRenderingContext2D,
   'fillStyle' | 'strokeStyle' | 'lineWidth' | 'lineJoin' | 'font' | 'textAlign' | 'textBaseline' | 'globalAlpha'
-  | 'save' | 'restore' | 'scale' | 'translate' | 'clearRect' | 'createLinearGradient'
+  | 'save' | 'restore' | 'scale' | 'translate' | 'transform' | 'clearRect' | 'createLinearGradient'
   | 'beginPath' | 'closePath' | 'moveTo' | 'lineTo' | 'rect' | 'arc' | 'arcTo' | 'fill' | 'stroke' | 'clip'
-  | 'fillRect' | 'strokeRect' | 'setLineDash' | 'getLineDash' | 'measureText' | 'fillText' | 'strokeText'>;
+  | 'fillRect' | 'strokeRect' | 'setLineDash' | 'getLineDash' | 'measureText' | 'fillText' | 'strokeText' | 'drawImage'>;
 
 /** Records the Canvas subset used by SigMixa charts as genuine SVG vector elements. */
 export function createSvgCanvas(width: number, height: number): { readonly context: ChartContext; toSvg(): string } {
@@ -38,7 +38,7 @@ class SvgRecorder implements ChartContext {
   textBaseline: CanvasTextBaseline = 'alphabetic';
   globalAlpha = 1;
   private dash: number[] = [];
-  private transform = '';
+  private transformText = '';
   private clips: string[] = [];
   private path = '';
   private hasPoint = false;
@@ -55,14 +55,16 @@ class SvgRecorder implements ChartContext {
   constructor(private readonly width: number, private readonly height: number) {}
 
   save(): void {
-    this.states.push({ fillStyle: String(this.fillStyle), strokeStyle: String(this.strokeStyle), lineWidth: this.lineWidth, lineJoin: this.lineJoin, font: this.font, textAlign: this.textAlign, textBaseline: this.textBaseline, globalAlpha: this.globalAlpha, dash: [...this.dash], transform: this.transform, clips: [...this.clips] });
+    this.states.push({ fillStyle: String(this.fillStyle), strokeStyle: String(this.strokeStyle), lineWidth: this.lineWidth, lineJoin: this.lineJoin, font: this.font, textAlign: this.textAlign, textBaseline: this.textBaseline, globalAlpha: this.globalAlpha, dash: [...this.dash], transform: this.transformText, clips: [...this.clips] });
   }
   restore(): void {
     const state = this.states.pop(); if (!state) return;
-    this.fillStyle = state.fillStyle; this.strokeStyle = state.strokeStyle; this.lineWidth = state.lineWidth; this.lineJoin = state.lineJoin; this.font = state.font; this.textAlign = state.textAlign; this.textBaseline = state.textBaseline; this.globalAlpha = state.globalAlpha; this.dash = state.dash; this.transform = state.transform; this.clips = state.clips;
+    this.fillStyle = state.fillStyle; this.strokeStyle = state.strokeStyle; this.lineWidth = state.lineWidth; this.lineJoin = state.lineJoin; this.font = state.font; this.textAlign = state.textAlign; this.textBaseline = state.textBaseline; this.globalAlpha = state.globalAlpha; this.dash = state.dash; this.transformText = state.transform; this.clips = state.clips;
   }
-  scale(x: number, y: number): void { this.transform += ` scale(${n(x)} ${n(y)})`; }
-  translate(x: number, y: number): void { this.transform += ` translate(${n(x)} ${n(y)})`; }
+  scale(x: number, y: number): void { this.transformText += ` scale(${n(x)} ${n(y)})`; }
+  translate(x: number, y: number): void { this.transformText += ` translate(${n(x)} ${n(y)})`; }
+  /** Multiplies the current transform, as Canvas does (a background-map tile laid on the ground in 3D). */
+  transform(a: number, b: number, c: number, d: number, e: number, f: number): void { this.transformText += ` matrix(${n(a)} ${n(b)} ${n(c)} ${n(d)} ${n(e)} ${n(f)})`; }
   clearRect(): void {}
   /** A linear gradient in user space; it stands for itself as `url(#id)`, so it can be a fill or a stroke. */
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradient {
@@ -96,11 +98,23 @@ class SvgRecorder implements ChartContext {
   fill(): void { if (this.path) this.push(`<path d="${this.path.trim()}" ${this.paint('fill')}/>`); }
   stroke(): void { if (this.path) this.push(`<path d="${this.path.trim()}" ${this.paint('stroke')}/>`); }
   clip(): void {
-    if (!this.path) return; const id = `clip-${this.definitions.length + 1}`; const transform = this.transform ? ` transform="${escapeAttribute(this.transform.trim())}"` : '';
+    if (!this.path) return; const id = `clip-${this.definitions.length + 1}`; const transform = this.transformText ? ` transform="${escapeAttribute(this.transformText.trim())}"` : '';
     this.definitions.push(`<clipPath id="${id}"><path d="${this.path.trim()}"${transform}/></clipPath>`); this.clips.push(id);
   }
   fillRect(x: number, y: number, width: number, height: number): void { this.push(`<rect x="${n(x)}" y="${n(y)}" width="${n(width)}" height="${n(height)}" ${this.paint('fill')}/>`); }
   strokeRect(x: number, y: number, width: number, height: number): void { this.push(`<rect x="${n(x)}" y="${n(y)}" width="${n(width)}" height="${n(height)}" ${this.paint('stroke')}/>`); }
+  /**
+   * A picture (a background-map tile) as an embedded PNG: `(image, dx, dy, dw, dh)`, or with a source rectangle first,
+   * `(image, sx, sy, sw, sh, dx, dy, dw, dh)`, which keeps only that part of the picture.
+   */
+  drawImage(image: CanvasImageSource, ...numbers: number[]): void {
+    const width = 'width' in image ? Number(image.width) : 0; const height = 'height' in image ? Number(image.height) : 0;
+    const [sx, sy, sw, sh, dx, dy, dw, dh] = numbers.length >= 8 ? numbers : numbers.length >= 4 ? [0, 0, width, height, ...numbers] : [0, 0, width, height, numbers[0], numbers[1], width, height];
+    if (!(sw > 0) || !(sh > 0) || !(dw > 0) || !(dh > 0)) return;
+    const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(sw)); canvas.height = Math.max(1, Math.round(sh));
+    canvas.getContext('2d')?.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    this.push(`<image x="${n(dx)}" y="${n(dy)}" width="${n(dw)}" height="${n(dh)}" preserveAspectRatio="none" opacity="${n(this.globalAlpha)}" href="${canvas.toDataURL('image/png')}"/>`);
+  }
   setLineDash(values: number[]): void { this.dash = [...values]; }
   getLineDash(): number[] { return [...this.dash]; }
   measureText(text: string): TextMetrics { this.measurement.font = this.font; return this.measurement.measureText(text); }
@@ -127,7 +141,7 @@ class SvgRecorder implements ChartContext {
   }
   private at(x: number, y: number): void { this.pointX = x; this.pointY = y; this.hasPoint = true; }
   private push(element: string): void {
-    const transformed = this.transform ? `<g transform="${escapeAttribute(this.transform.trim())}">${element}</g>` : element;
+    const transformed = this.transformText ? `<g transform="${escapeAttribute(this.transformText.trim())}">${element}</g>` : element;
     this.elements.push(this.clips.reduceRight((content, id) => `<g clip-path="url(#${id})">${content}</g>`, transformed));
   }
 }

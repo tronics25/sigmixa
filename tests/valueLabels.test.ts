@@ -24,13 +24,13 @@ test('DBC VAL_ round trips signed values, multiline records, semicolons and quot
   assert.deepEqual(parseProjectJson(JSON.stringify(serializeProject(project))).frames[0].signals[0].valueLabels, imported.frames[0].signals[0].valueLabels);
 });
 
-test('state labels follow RAW integers even when integer shifting collapses physical values', () => {
+test('state labels follow RAW integers, not the physical values a power-of-two Scale gives them', () => {
   const definition = importDbc(dbc).frames[0]; const store = new InMemorySignalStore();
   const decoded = [32, 33].map((value, index) => {
     const result = decodeManualFrame({ id: `f${index}`, sourceId: 'test', canId: 256, extended: false, channel: 1, direction: 'Rx', timestamp: index, data: Uint8Array.of(value, 255, 0, 0, 0, 0, 0, 0), dlcCode: 8, dataLength: 8 }, definition);
     store.appendFrame(`f${index}`, index, result.decoded); return result.decoded;
   });
-  assert.equal(decoded[0][0].sample.value, 2); assert.equal(decoded[1][0].sample.value, 2);
+  assert.equal(decoded[0][0].sample.value, 2); assert.equal(decoded[1][0].sample.value, 2.0625);
   assert.equal(decoded[0][0].sample.valueLabel, '停止'); assert.equal(decoded[1][0].sample.valueLabel, '運転; "Ready"');
   assert.equal(decoded[0][1].sample.valueLabel, '負数'); assert.equal(decoded[0][1].sample.value, 3);
   assert.match(formatDecodedSignal(decoded[0][0]), /2 \(停止\)/);

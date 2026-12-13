@@ -24,7 +24,7 @@ test('packed rows keep every key of every row, and leave a missing key missing',
 test('a whole report is rebuilt exactly as it was before packing, and its file is much smaller', () => {
   const samples = Array.from({ length: 50_000 }, (_, index) => ({ timestamp: index / 100, value: Math.floor(index / 1000), quality: 'valid' as const }));
   const data = { formatVersion: 1, kind: 'log', title: 't', generatedAt: '', appVersion: '', source: [], notices: [], comparison: { id: 'c', name: 'c', targets: [], graphs: [] }, targets: [], definitions: [], groups: [], availability: {},
-    series: [{ targetId: 'log', items: [{ signalId: 's', series: { definition: { id: 's', name: 's', source: { type: 'manual-can', frameDefinitionId: 'f' } }, samples, events: [], totalSamplesInRange: samples.length, gaps: [] } }] }],
+    series: [{ targetId: 'log', items: [{ signalId: 's', trajectoryFrames: [0, 0.005, 0.01], series: { definition: { id: 's', name: 's', source: { type: 'manual-can', frameDefinitionId: 'f' } }, samples, events: [], totalSamplesInRange: samples.length, gaps: [] } }] }],
     table: { signalIds: ['s'], timestamps: samples.map((sample) => sample.timestamp), values: [samples.map((sample) => sample.value)], labels: {}, totalRows: samples.length } } as unknown as ReportData;
   const packed = JSON.stringify(packReportData(data));
   assert.deepEqual(unpackReportData(JSON.parse(packed)), throughJson(data));

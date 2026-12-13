@@ -7,14 +7,22 @@ import { TRAJECTORY_FIT_MARGIN, TRAJECTORY_ZOOM_LIMITS, defaultTrajectoryView, f
  */
 export class TrajectoryCamera {
   private drag?: { x: number; y: number; readonly pan: boolean; moved: boolean; changed: boolean };
+  private pitchLimits: TrajectoryPitchLimits = FREE_PITCH_LIMITS;
 
   /** `fitted`: zoom and pan follow the data, the drawing size and the angle until the user zooms or pans. */
   constructor(public view: TrajectoryViewTransform = defaultTrajectoryView(), public fitted = true) {}
 
-  /** Takes a saved camera as it is. */
-  restore(view: TrajectoryViewTransform, fitted: boolean): void { this.view = view; this.fitted = fitted; }
-  /** A preset or Reset View: this angle, fitted to the data again. */
-  reset(view: TrajectoryViewTransform): void { this.view = view; this.fitted = true; }
+  /**
+   * The angles the camera may look from, applied to the current camera at once and to every later drag, preset and saved
+   * camera: GNSS is seen from level to straight above, never from under the ground.
+   */
+  setPitchLimits(limits: TrajectoryPitchLimits): void { this.pitchLimits = limits; this.view = this.limited(this.view); }
+  private limited(view: TrajectoryViewTransform): TrajectoryViewTransform { const pitch = clamp(view.pitch, this.pitchLimits.minimum, this.pitchLimits.maximum); return pitch === view.pitch ? view : { ...view, pitch }; }
+
+  /** Takes a saved camera as it is, within the pitch limits. */
+  restore(view: TrajectoryViewTransform, fitted: boolean): void { this.view = this.limited(view); this.fitted = fitted; }
+  /** A preset or Reset View: this angle (within the pitch limits), fitted to the data again. */
+  reset(view: TrajectoryViewTransform): void { this.view = this.limited(view); this.fitted = true; }
 
   get dragging(): boolean { return this.drag !== undefined; }
   /** Starts a drag at this pointer position (client pixels); `pan` moves the scene instead of turning it. */
@@ -31,7 +39,7 @@ export class TrajectoryCamera {
     if (Math.abs(dx) + Math.abs(dy) > 1) drag.moved = true;
     if (dx || dy) { drag.changed = true; if (drag.pan) this.fitted = false; }
     if (drag.pan) { const unitsPerPixel = 1 / (options.pixelsPerUnit * this.view.zoom); this.view = { ...this.view, panX: this.view.panX + dx * unitsPerPixel, panY: this.view.panY - dy * unitsPerPixel }; }
-    else { const radiansPerPixel = 2 * Math.PI / Math.max(1, options.height); this.view = { ...this.view, yaw: this.view.yaw + (options.coordinateSystem === 'left' ? -dx : dx) * radiansPerPixel, pitch: clamp(this.view.pitch + dy * radiansPerPixel, -Math.PI / 2, Math.PI / 2) }; }
+    else { const radiansPerPixel = 2 * Math.PI / Math.max(1, options.height); this.view = { ...this.view, yaw: this.view.yaw + (options.coordinateSystem === 'left' ? -dx : dx) * radiansPerPixel, pitch: clamp(this.view.pitch + dy * radiansPerPixel, this.pitchLimits.minimum, this.pitchLimits.maximum) }; }
     return true;
   }
   /** Ends the drag. `moved`: it went further than a click's jitter; `changed`: the camera moved at all. Undefined when there was no drag. */
@@ -60,6 +68,14 @@ export class TrajectoryCamera {
   }
 }
 
+/** The range of the camera's pitch: 0 is level, π/2 straight above, negative from below. */
+export interface TrajectoryPitchLimits { readonly minimum: number; readonly maximum: number }
+/** XYZ: any angle from straight below to straight above. */
+export const FREE_PITCH_LIMITS: TrajectoryPitchLimits = { minimum: -Math.PI / 2, maximum: Math.PI / 2 };
+/** GNSS: from level to straight above; the ground is not seen from below. Yaw stays free. */
+export const GNSS_PITCH_LIMITS: TrajectoryPitchLimits = { minimum: 0, maximum: Math.PI / 2 };
+export function trajectoryPitchLimits(coordinates: 'xyz' | 'gnss'): TrajectoryPitchLimits { return coordinates === 'gnss' ? GNSS_PITCH_LIMITS : FREE_PITCH_LIMITS; }
+
 /** Screen pixels per data unit at zoom 1: the widest extent of the data (`span`) spans 68% of the shorter side. */
 export function trajectorySceneScale(span: number, width: number, height: number): number { return Math.max(1, Math.min(width, height)) * .68 / span; }
 
@@ -71,5 +87,8 @@ export function fitTrajectoryScene(view: TrajectoryViewTransform, points: readon
   const scene = points.map((point) => ({ x: point.x - center[0], y: point.y - center[1], z: (point.z ?? 0) - center[2] }));
   return fitTrajectoryView(view, scene, Math.max(1, width - 2 * TRAJECTORY_FIT_MARGIN) / pixelsPerUnit, Math.max(1, height - 2 * TRAJECTORY_FIT_MARGIN) / pixelsPerUnit, coordinateSystem);
 }
+
+/** The fitted 2D camera: the whole plot at zoom 1 and no pan. The angle is kept for the 3D scene a Z axis would bring. */
+export function fitTrajectoryPlot(view: TrajectoryViewTransform): TrajectoryViewTransform { return { ...view, zoom: 1, panX: 0, panY: 0 }; }
 
 function clamp(value: number, min: number, max: number): number { return Math.max(min, Math.min(max, value)); }

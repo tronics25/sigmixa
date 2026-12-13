@@ -269,10 +269,11 @@
             "trajectoryView": {
               "yaw": 5.374,
               "pitch": 0.419,
-              "zoom": 1.49,
-              "panX": -4.11,
-              "panY": 0.58
-            }
+              "zoom": 1,
+              "panX": 0,
+              "panY": 0
+            },
+            "trajectoryViewFit": true
           }
         },
         {
@@ -558,10 +559,11 @@
             "trajectoryView": {
               "yaw": 5.374,
               "pitch": 0.419,
-              "zoom": 1.49,
-              "panX": -4.11,
-              "panY": 0.58
-            }
+              "zoom": 1,
+              "panX": 0,
+              "panY": 0
+            },
+            "trajectoryViewFit": true
           }
         },
         {
@@ -722,6 +724,110 @@
       "viewStateScope": "file"
     },
     "log:sigmixa-basic.mf4": {
+      "activeTab": "visualize-view",
+      "visualizeViews": [
+        {
+          "id": "view-speed-check",
+          "kind": "graph",
+          "name": "CAN Speed and Stored Speed",
+          "height": 240,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-speed",
+              "mdf:Reference:Vehicle%20Speed"
+            ],
+            "chartColors": {
+              "sig-speed": "#2563eb",
+              "mdf:Reference:Vehicle%20Speed": "#93c5fd"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "family:speed"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        },
+        {
+          "id": "view-wheels",
+          "kind": "graph",
+          "name": "Wheel Speeds (Array)",
+          "height": 240,
+          "settings": {
+            "chartSelectedIds": [
+              "mdf:Chassis:WheelSpeed%5B0%5D",
+              "mdf:Chassis:WheelSpeed%5B1%5D",
+              "mdf:Chassis:WheelSpeed%5B2%5D",
+              "mdf:Chassis:WheelSpeed%5B3%5D"
+            ],
+            "chartColors": {
+              "mdf:Chassis:WheelSpeed%5B0%5D": "#2563eb",
+              "mdf:Chassis:WheelSpeed%5B1%5D": "#f97316",
+              "mdf:Chassis:WheelSpeed%5B2%5D": "#16a34a",
+              "mdf:Chassis:WheelSpeed%5B3%5D": "#dc2626"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "family:speed"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        },
+        {
+          "id": "view-position",
+          "kind": "trajectory",
+          "name": "Position (Structure)",
+          "height": 380,
+          "settings": {
+            "trajectorySeries": [
+              {
+                "id": "series-position",
+                "name": "Position",
+                "xId": "mdf:Chassis:Position.X",
+                "yId": "mdf:Chassis:Position.Y"
+              }
+            ],
+            "trajectoryXId": "mdf:Chassis:Position.X",
+            "trajectoryYId": "mdf:Chassis:Position.Y",
+            "trajectoryInvert": {
+              "x": false,
+              "y": false,
+              "z": false
+            },
+            "trajectoryEqualAspect": true,
+            "trajectoryConnectGaps": true,
+            "trajectoryShowGrid": true,
+            "trajectoryShowPoints": false,
+            "trajectoryTrail": "all",
+            "trajectoryTrailSeconds": 10
+          }
+        }
+      ],
+      "visualizeSelectedViewId": "view-speed-check",
+      "visualizeOptionsCollapsed": true,
+      "chartSignalGrouping": "frame",
+      "tableSignalGrouping": "frame",
+      "tableSelectedIds": [
+        "sig-speed",
+        "mdf:Reference:Vehicle%20Speed",
+        "mdf:Reference:Coolant%20Temperature"
+      ],
+      "viewStateScope": "file"
+    },
+    "log:sigmixa-basic.MFC": {
       "activeTab": "visualize-view",
       "visualizeViews": [
         {

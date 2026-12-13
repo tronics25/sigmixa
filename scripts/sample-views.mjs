@@ -32,10 +32,14 @@ export function trajectory(id, name, series, options = {}) {
   return {
     id, kind: 'trajectory', name, height: options.height ?? 380,
     settings: {
-      trajectorySeries: series, trajectoryXId: series[0].xId, trajectoryYId: series[0].yId, ...(series[0].zId ? { trajectoryZId: series[0].zId } : {}),
+      trajectorySeries: series, ...(series[0].xId ? { trajectoryXId: series[0].xId, trajectoryYId: series[0].yId } : {}), ...(series[0].zId ? { trajectoryZId: series[0].zId } : {}),
+      // GNSS: the series name latitudeId/longitudeId (and altitudeId); the background map stays off (it asks before it downloads).
+      ...(options.coordinates ? { trajectoryCoordinates: options.coordinates } : {}),
+      ...(options.color ? { trajectoryColor: options.color } : {}), ...(options.showLine === false ? { trajectoryShowLine: false } : {}),
       trajectoryInvert: { x: false, y: false, z: false }, trajectoryEqualAspect: options.equalAspect ?? true, trajectoryConnectGaps: options.connectGaps ?? true,
       trajectoryShowGrid: true, trajectoryShowPoints: options.showPoints ?? false, trajectoryTrail: options.trail ?? 'all', trajectoryTrailSeconds: 10,
-      ...(options.view ? { trajectoryView: options.view } : {}),
+      // A saved angle, fitted to the data (zoom and pan are worked out from the data, so they stay right as it changes).
+      ...(options.view ? { trajectoryView: options.view, trajectoryViewFit: true } : {}),
     },
   };
 }
