@@ -24,8 +24,11 @@ await fs.mkdir(path.join(output, 'media/codicons'), { recursive: true });
 for (const file of ['codicon.css', 'codicon.ttf']) await fs.copyFile(path.join('node_modules/@vscode/codicons/dist', file), path.join(output, 'media/codicons', file));
 await fs.writeFile(path.join(output, 'package.json'), await fs.readFile('package.json'));
 const only = process.argv.slice(2);
+// The extension reads files copied in Finder or Explorer from the OS clipboard; in the tests it reads only the test host's.
+const hostClipboard = path.resolve('tests/ui/clipboardFilesHost.ts');
+const testClipboard = { name: 'test-clipboard', setup(build) { build.onResolve({ filter: /platform\/clipboardFiles$/ }, (args) => args.importer === hostClipboard ? undefined : { path: hostClipboard }); } };
 const entries = (await fs.readdir('tests/ui')).filter((name) => name.endsWith('.ui.ts') && (!only.length || only.some((part) => name.includes(part)))).map((name) => `tests/ui/${name}`);
-await build({ entryPoints: entries, outdir: path.join(output, 'tests'), bundle: true, platform: 'node', format: 'cjs', target: 'node18', sourcemap: true, logLevel: 'silent', external: ['playwright', 'playwright-core', 'esbuild'], alias: { vscode: path.resolve('tests/ui/vscodeHost.ts') }, define: { 'process.env.SIGMIXA_UI_BUILD': JSON.stringify(output), 'process.env.SIGMIXA_REPOSITORY': JSON.stringify(process.cwd()) } });
+await build({ entryPoints: entries, outdir: path.join(output, 'tests'), bundle: true, platform: 'node', format: 'cjs', target: 'node18', sourcemap: true, logLevel: 'silent', external: ['playwright', 'playwright-core', 'esbuild'], plugins: [testClipboard], alias: { vscode: path.resolve('tests/ui/vscodeHost.ts') }, define: { 'process.env.SIGMIXA_UI_BUILD': JSON.stringify(output), 'process.env.SIGMIXA_REPOSITORY': JSON.stringify(process.cwd()) } });
 const files = (await fs.readdir(path.join(output, 'tests'))).filter((name) => name.endsWith('.ui.js')).map((name) => path.join(output, 'tests', name));
 // Each file runs in a process of its own, with its own copy of the sample workspace and its own browser: a few side by side.
 const concurrency = Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 2)));
