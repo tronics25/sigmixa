@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { expandHeatshrink, expandMfcFile, expandMfcToTemp, HeatshrinkDecoder, isMfcFileName, isMfeFileName, readMfcHeader, removeExpandedMfcFiles } from '../src/parsers/mdf/mfc';
+import { expandHeatshrink, expandMfcFile, expandMfcToTemp, HeatshrinkDecoder, isMfcFileName, isMfeFileName, readMfcHeader, removeExpandedMfcFiles, type MfcExpandCheck } from '../src/parsers/mdf/mfc';
 import { parseMdfFile } from '../src/parsers/mdf/parseMdf';
 import { isLogFileName } from '../src/core/project/folderLevels';
 import { RawLogDocument } from '../src/extension/editors/rawLogDocument';
@@ -122,6 +122,79 @@ test('an .MFC log opens in the RAW log as its MF4 content; the expanded copy goe
   const bad = path.join(root, 'bad.MFC'); writeFileSync(bad, Buffer.from('Generic File but nothing else here'));
   const failed = new RawLogDocument(vscode.Uri.file(bad), bad, emptyProject(), 1, new PluginRegistry());
   try { await failed.whenReady(); assert.match(failed.readError ?? '', /CANedge compressed log/); } finally { failed.dispose(); rmSync(root, { recursive: true, force: true }); }
+});
+
+/**
+ * A crafted .MFC file that expands far more than a CANedge log: an MF4 start, then `references` back references of the
+ * longest count (256 bytes with lookahead 8) to the byte before, 19 bits each (about 107 times).
+ */
+function bomb(references: number): Buffer {
+  const stream = bits((w) => {
+    for (const byte of Buffer.from('MDF     4.11    ', 'latin1')) literal(w, byte);
+    for (let index = 0; index < references; index++) reference(w, 1, 256, 10, 8);
+  });
+  return mfcFile(stream, { lookahead: 8, window: 1024 });
+}
+const newTempFolders = (before: ReadonlySet<string>) => readdirSync(tmpdir()).filter((name) => name.startsWith('sigmixa-mfc-') && !before.has(name));
+const plenty = async () => 1e15;
+
+test('MFC guard: past 50 times its size the expansion asks; cancelled leaves nothing, allowed goes on to the end', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'sigmixa-mfc-guard-'));
+  try {
+    // About 10 MB from about 95 KB, at the default limit.
+    const file = path.join(root, 'bomb.MFC'); writeFileSync(file, bomb(40_000));
+    const before = new Set(readdirSync(tmpdir()).filter((name) => name.startsWith('sigmixa-mfc-')));
+    const refused: MfcExpandCheck[] = [];
+    assert.equal(await expandMfcToTemp(file, { confirm: async (check) => { refused.push(check); return false; }, freeSpace: plenty }), undefined);
+    assert.equal(refused.length, 1); assert.equal(refused[0].reason, 'ratio');
+    assert.ok(refused[0].bytesWritten > 50 * refused[0].totalBytes && refused[0].bytesWritten < 40_000 * 256, 'stopped part way');
+    assert.deepEqual(newTempFolders(before), [], 'removed when cancelled');
+
+    const allowed: MfcExpandCheck[] = [];
+    const expanded = await expandMfcToTemp(file, { confirm: async (check) => { allowed.push(check); return true; }, freeSpace: plenty });
+    try {
+      assert.deepEqual(allowed.map((check) => check.reason), ['ratio'], 'asked once');
+      assert.equal(expanded!.bytesWritten, 16 + 40_000 * 256);
+    } finally { await expanded?.remove(); }
+
+    // Without `confirm` it stops at the check.
+    assert.equal(await expandMfcToTemp(file, { freeSpace: plenty }), undefined);
+    assert.deepEqual(newTempFolders(before), []);
+    // Cancelled while asking (the document closed): stopped even when the answer is to go on.
+    const controller = new AbortController();
+    const result = await expandMfcFile(file, path.join(root, 'out.mf4'), { signal: controller.signal, confirm: async () => { controller.abort(); return true; }, freeSpace: plenty });
+    assert.equal(result.cancelled, true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('MFC guard: with little free disk space the expansion asks, again only after it drops further', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'sigmixa-mfc-guard-'));
+  try {
+    const target = path.join(root, 'out.mf4');
+    const refused: MfcExpandCheck[] = [];
+    const cancelled = await expandMfcFile(FIXTURE, target, { confirm: async (check) => { refused.push(check); return false; }, freeSpace: async () => 100 << 20 });
+    assert.equal(cancelled.cancelled, true); assert.equal(cancelled.bytesWritten, 0, 'asked before the first write');
+    assert.deepEqual(refused.map(({ reason, freeBytes }) => ({ reason, freeBytes })), [{ reason: 'disk', freeBytes: 100 << 20 }]);
+
+    // Looked at again after each further MiB written (the output is written 4 MiB at a time): with a limit of 10 000
+    // free bytes, asked at 9000, not at 7000 (it has not dropped another half of the limit), again at 3000.
+    const file = path.join(root, 'bomb.MFC'); writeFileSync(file, bomb(40_000));
+    const free = [9000, 7000, 3000]; const asked: MfcExpandCheck[] = [];
+    const result = await expandMfcFile(file, target, { diskCheckBytes: 1 << 20, minFreeBytes: 10_000, freeSpace: async () => free.length > 1 ? free.shift() : free[0], confirm: async (check) => { asked.push(check); return true; } });
+    assert.equal(result.cancelled, false); assert.equal(result.bytesWritten, 16 + 40_000 * 256);
+    assert.deepEqual(asked.filter((check) => check.reason === 'disk').map((check) => check.freeBytes), [9000, 3000]);
+    // The free space not known: no disk check.
+    assert.equal((await expandMfcFile(FIXTURE, target, { freeSpace: async () => undefined })).cancelled, false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('MFC guard: a real CANedge-sized expansion is never asked about', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'sigmixa-mfc-guard-'));
+  try {
+    const asked: MfcExpandCheck[] = [];
+    const result = await expandMfcFile(FIXTURE, path.join(root, 'out.mf4'), { confirm: async (check) => { asked.push(check); return true; }, freeSpace: plenty });
+    assert.equal(result.cancelled, false); assert.deepEqual(asked, []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 // Real CANedge logs, when they are there (external-samples/ is not in the repository): each expands and reads in full.

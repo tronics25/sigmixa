@@ -34,7 +34,8 @@ import { parseAscFile, type AscParseSummary } from '../../parsers/asc/parseAscSt
 import { parseBlfFile, type BlfParseSummary } from '../../parsers/blf/parseBlf';
 import { isCsvLogFileName, parseCsvLogFile } from '../../parsers/csv/parseCsvLog';
 import { isMdfFileName, parseMdfFile, seriesLabel, type MdfParseSummary, type MdfSignalSeries } from '../../parsers/mdf/parseMdf';
-import { expandMfcToTemp, isMfcFileName, type ExpandedMfc } from '../../parsers/mdf/mfc';
+import { expandMfcToTemp, isMfcFileName, MFC_RATIO_LIMIT, type ExpandedMfc, type MfcExpandCheck } from '../../parsers/mdf/mfc';
+import { t } from '../i18n';
 import { canDecodeInParallel, canDecodeStoredInParallel, canLoadInParallel, decodeStoredInParallel, loadAscInParallel, loadBlfInParallel, loadMdfInParallel, parallelLoadSettings, type LoadedChunk, type ParallelLoadOptions } from '../../parsers/parallel/parallelLoad';
 import type { PackedSignals } from '../../parsers/parallel/packedFrames';
 import { ROW_DONE, ROW_SIGNALS, type DecodeSpec } from '../../parsers/parallel/chunkDecoder';
@@ -235,7 +236,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     };
     // A CANedge compressed log is expanded to a temporary MF4 file first, kept while the document is open.
     const parse: Promise<LogParseSummary> = isMfcFileName(filePath)
-      ? expandMfcToTemp(filePath, { signal: this.abortController.signal, onProgress: ({ bytesRead, totalBytes }) => common.onProgress({ framesParsed: 0, bytesRead, totalBytes }) }).then((expanded) => {
+      ? expandMfcToTemp(filePath, { signal: this.abortController.signal, onProgress: ({ bytesRead, totalBytes }) => common.onProgress({ framesParsed: 0, bytesRead, totalBytes }), confirm: (check) => confirmMfcExpand(path.basename(filePath), check) }).then((expanded) => {
         if (!expanded) return { bytesRead: 0, totalBytes: 0, linesRead: 0, framesParsed: 0, diagnostics: 0, cancelled: true } satisfies MdfParseSummary;
         this.expandedMfc = expanded;
         if (this.disposed) { void this.removeExpandedMfc(); return { bytesRead: 0, totalBytes: 0, linesRead: 0, framesParsed: 0, diagnostics: 0, cancelled: true } satisfies MdfParseSummary; }
@@ -1751,4 +1752,18 @@ function findResult(matches: FindMatches, rowCount: number, complete: boolean, f
   if (direction === 'count') { const index = matchIndexOf(matches, from, rowCount); return { total: matches.length, complete, ...(index === undefined ? {} : { index }) }; }
   const index = findTarget(matches, from, direction, complete);
   return { total: matches.length, complete, ...(index === undefined ? {} : { index, row: matchRow(matches, index, rowCount) }) };
+}
+
+/** Asks whether to go on expanding a .MFC log that has grown too large or is filling the disk (the load waits meanwhile). */
+async function confirmMfcExpand(name: string, check: MfcExpandCheck): Promise<boolean> {
+  const message = check.reason === 'ratio'
+    ? t(`${name} has expanded to more than ${MFC_RATIO_LIMIT} times its size (${byteSize(check.bytesWritten)}), far more than a CANedge log does. Continue expanding?`, `${name} は元のサイズの ${MFC_RATIO_LIMIT} 倍（${byteSize(check.bytesWritten)}）を超えて展開されています。CANedge のログとしては大きすぎます。展開を続けますか？`)
+    : t(`Only ${byteSize(check.freeBytes ?? 0)} of disk space is left. Continue expanding ${name}? (${byteSize(check.bytesWritten)} expanded)`, `空き容量が残り ${byteSize(check.freeBytes ?? 0)} です。${name} の展開を続けますか？（展開済み ${byteSize(check.bytesWritten)}）`);
+  const go = t('Continue', '続ける');
+  return await vscode.window.showWarningMessage(message, go, t('Cancel', '中止')) === go;
+}
+
+/** Bytes as GB with one decimal, or MB under 1 GB. */
+function byteSize(bytes: number): string {
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 }

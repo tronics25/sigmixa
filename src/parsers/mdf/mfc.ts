@@ -1,5 +1,5 @@
 import { closeSync, fstatSync, openSync, readSync, rmSync, writeSync } from 'fs';
-import { mkdtemp, rm } from 'fs/promises';
+import { mkdtemp, rm, statfs } from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { ReadBudget } from '../readBudget';
@@ -17,6 +17,10 @@ import { ReadBudget } from '../readBudget';
  * the window holds zeros. The stream ends where the input ends (a partial tag there is padding).
  *
  * Encrypted CANedge logs (.MFE) are not read.
+ *
+ * A small crafted file can expand to far more than any CANedge log (back references of zeros), enough to fill the disk.
+ * So the expansion stops and asks (`confirm`) when the output grows past `ratioLimit` times the file's size, and when the
+ * disk's free space falls under `minFreeBytes`; without `confirm` it stops there.
  */
 
 export const MFC_MAGIC = 'Generic File';
@@ -154,11 +158,42 @@ export function expandHeatshrink(data: Uint8Array, windowBits: number, lookahead
   return Buffer.concat(parts);
 }
 
+/** A CANedge log expands to a few times its size; past this many times it is asked whether to go on. */
+export const MFC_RATIO_LIMIT = 50;
+/** Under this much free disk space it is asked whether to go on. */
+export const MFC_MIN_FREE_BYTES = 1024 ** 3;
+/** The free space is looked at again after this many more bytes are written. */
+export const MFC_DISK_CHECK_BYTES = 64 << 20;
+
+/** Why the expansion stopped to ask: the output passed `ratioLimit` times the file's size, or the disk is nearly full. */
+export interface MfcExpandCheck {
+  readonly reason: 'ratio' | 'disk';
+  readonly bytesRead: number;
+  readonly totalBytes: number;
+  readonly bytesWritten: number;
+  /** For 'disk': the free space left. */
+  readonly freeBytes?: number;
+}
+
 export interface MfcExpandOptions {
   readonly signal?: AbortSignal;
-  /** Input bytes per read. */
+  /** Input bytes per read (made smaller when the header allows a high ratio, so the checks come often enough). */
   readonly pieceBytes?: number;
   onProgress?(progress: { readonly bytesRead: number; readonly totalBytes: number }): void;
+  /** Asked whether to go on (true) or cancel (false); without it the expansion is cancelled at the first check that fails. */
+  confirm?(check: MfcExpandCheck): Promise<boolean>;
+  /** Default MFC_RATIO_LIMIT. Asked once per file. */
+  readonly ratioLimit?: number;
+  /** Default MFC_MIN_FREE_BYTES. */
+  readonly minFreeBytes?: number;
+  /** Default MFC_DISK_CHECK_BYTES. */
+  readonly diskCheckBytes?: number;
+  /** The free bytes on the disk that holds `folder`; undefined when not known (the disk check is then skipped). */
+  freeSpace?(folder: string): Promise<number | undefined>;
+}
+
+async function freeSpaceOf(folder: string): Promise<number | undefined> {
+  try { const stats = await statfs(folder); return stats.bavail * stats.bsize; } catch { return undefined; }
 }
 
 export interface MfcExpandResult {
@@ -174,7 +209,11 @@ export interface MfcExpandResult {
  */
 export async function expandMfcFile(source: string, target: string, options: MfcExpandOptions = {}): Promise<MfcExpandResult> {
   const budget = new ReadBudget(options.signal);
-  const pieceBytes = options.pieceBytes ?? 1 << 20;
+  const ratioLimit = options.ratioLimit ?? MFC_RATIO_LIMIT;
+  const minFreeBytes = options.minFreeBytes ?? MFC_MIN_FREE_BYTES;
+  const diskCheckBytes = options.diskCheckBytes ?? MFC_DISK_CHECK_BYTES;
+  const freeSpace = options.freeSpace ?? freeSpaceOf;
+  const confirm = options.confirm ?? (async () => false);
   const input = openSync(source, 'r');
   let output: number | undefined;
   try {
@@ -182,6 +221,9 @@ export async function expandMfcFile(source: string, target: string, options: Mfc
     const headerBytes = Buffer.alloc(MFC_HEADER_BYTES);
     if (readSync(input, headerBytes, 0, MFC_HEADER_BYTES, 0) < MFC_HEADER_BYTES || totalBytes < MFC_HEADER_BYTES + MFC_FOOTER_BYTES) throw new Error('Not a CANedge compressed log (.MFC): the file is shorter than its header.');
     const header = readMfcHeader(headerBytes);
+    // One input byte expands to at most this many bytes (a back reference of the longest count per tag's bits).
+    const maxRatio = Math.ceil((2 ** header.lookaheadBits) * 8 / (1 + header.windowBits + header.lookaheadBits));
+    const pieceBytes = Math.min(options.pieceBytes ?? 1 << 20, Math.max(4096, Math.floor(diskCheckBytes / maxRatio)));
     output = openSync(target, 'w');
     const fd = output;
     let bytesWritten = 0;
@@ -193,13 +235,38 @@ export async function expandMfcFile(source: string, target: string, options: Mfc
     const end = totalBytes - MFC_FOOTER_BYTES;
     const piece = Buffer.alloc(pieceBytes);
     let position = MFC_HEADER_BYTES;
+    // The checks, before the first write and after each piece: false to cancel.
+    const folder = path.dirname(target);
+    let ratioAllowed = false;
+    let diskCheckedAt = -Infinity;
+    let diskAllowedAt: number | undefined; // the free space when going on was last allowed
+    const ask = async (check: MfcExpandCheck) => await confirm(check) && !options.signal?.aborted;
+    const guard = async (): Promise<boolean> => {
+      if (!ratioAllowed && bytesWritten > ratioLimit * totalBytes) {
+        if (!await ask({ reason: 'ratio', bytesRead: position, totalBytes, bytesWritten })) return false;
+        ratioAllowed = true;
+      }
+      if (bytesWritten - diskCheckedAt >= diskCheckBytes) {
+        diskCheckedAt = bytesWritten;
+        const freeBytes = await freeSpace(folder);
+        // Once allowed, asked again only after the free space drops by another half of the limit.
+        if (freeBytes !== undefined && freeBytes < minFreeBytes && (diskAllowedAt === undefined || freeBytes < diskAllowedAt - minFreeBytes / 2)) {
+          if (!await ask({ reason: 'disk', bytesRead: position, totalBytes, bytesWritten, freeBytes })) return false;
+          diskAllowedAt = freeBytes;
+        }
+      }
+      return true;
+    };
+    const cancelled = () => ({ header, bytesRead: position, bytesWritten, cancelled: true });
+    if (!await guard()) return cancelled();
     while (position < end) {
-      if (!await budget.pause()) return { header, bytesRead: position, bytesWritten, cancelled: true };
+      if (!await budget.pause()) return cancelled();
       const read = readSync(input, piece, 0, Math.min(pieceBytes, end - position), position);
       if (read <= 0) throw new Error('The CANedge compressed log (.MFC) ended while it was read.');
       decoder.push(piece.subarray(0, read));
       position += read;
       options.onProgress?.({ bytesRead: position, totalBytes });
+      if (!await guard()) return cancelled();
     }
     decoder.finish();
     if (bytesWritten === 0) throw new Error('The CANedge compressed log (.MFC) holds no data.');
