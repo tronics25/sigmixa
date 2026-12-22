@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { formatCanId, parseCanId } from '../../core/frame/canId';
+import { j1939MatchKey, j1939Pgn } from '../../core/frame/j1939';
 import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition, type ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import { reconcileFrameTableReferences } from '../../core/dbc/valueTableReferences';
 import { validNodeAttributes } from '../../core/dbc/attributeEditing';
@@ -178,6 +179,10 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     };
     const duplicate = this.frames(groupId).find((item) => item.id !== frameId && item.canId === frame.canId && item.extended === frame.extended);
     if (duplicate) diagnostics.push({ id: `definition:FRAME_CAN_ID_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_CAN_ID_DUPLICATE', severity: 'error', message: `CAN ID is already registered as “${duplicate.name}”.` });
+    // Two J1939 definitions of one PGN need different sources (one of them may match any source).
+    const pgnKey = j1939MatchKey(frame);
+    const samePgn = !duplicate && pgnKey ? this.frames(groupId).find((item) => item.id !== frameId && j1939MatchKey(item) === pgnKey) : undefined;
+    if (samePgn) diagnostics.push({ id: `definition:FRAME_PGN_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_PGN_DUPLICATE', severity: 'error', message: t(`PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} from this source is already registered as “${samePgn.name}”.`, `この送信元の PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} は「${samePgn.name}」として登録済みです。`) });
     const otherSignalIds = new Set(this.frames(groupId).filter((item) => item.id !== frameId).flatMap((item) => [...item.signals, ...(item.derivedSignals ?? [])].map((signal) => signal.id)));
     for (const signal of [...frame.signals, ...(frame.derivedSignals ?? [])]) if (otherSignalIds.has(signal.id)) diagnostics.push({ id: `definition:SIGNAL_ID_PROJECT_DUPLICATE:${signal.id}`, source: 'definition', code: 'SIGNAL_ID_PROJECT_DUPLICATE', severity: 'error', message: `Signal ID “${signal.id}” is already used by another frame.`, details: { signalId: signal.id } });
     // The same check over every place the Frame applies in: an override shares its Signal IDs with the definition it

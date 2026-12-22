@@ -39,7 +39,7 @@ import { ROW_DONE, ROW_SIGNALS, type DecodeSpec } from '../../parsers/parallel/c
 import type { BusEventRowDto, RawRowDto } from './rawLogProtocol';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { createManualDecodeContext, decodeManualDerived, decodeManualFrame, derivedBeforeFilter, formatDecodedSignal, type ManualDecodedSignal } from '../../core/manual/manualDecoder';
-import { lookupFrameDefinition, usesJ1939 } from '../../core/frame/j1939';
+import { j1939TemplateOf, lookupFrameDefinition, matchesByPgn, usesJ1939 } from '../../core/frame/j1939';
 import { frameActivation } from '../../core/manual/frameActivation';
 import type { CanFrame } from '../../core/frame/canFrame';
 import { formatCanId } from '../../core/frame/canId';
@@ -486,7 +486,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    */
   busEventList(): { readonly rows: readonly BusEventRowDto[]; readonly total: number } {
     const all = this.busEvents.all(); const rows: BusEventRowDto[] = []; let total = 0;
-    const neighbour = (frame: CanFrame | undefined, time: number) => frame && { canId: formatCanId(frame.canId, frame.extended), deltaMs: (frame.timestamp - time) * 1000, name: lookupFrameDefinition(this.definitions, frame.canId, frame.extended)?.name ?? '' };
+    const neighbour = (frame: CanFrame | undefined, time: number) => frame && { canId: formatCanId(frame.canId, frame.extended), deltaMs: (frame.timestamp - time) * 1000, name: this.frameName(lookupFrameDefinition(this.definitions, frame.canId, frame.extended), frame.canId) };
     for (let index = 0; index < all.length; index++) {
       const event = all[index];
       if (this.scope && (compareTimes(event.timestamp, this.scope.start, this.reference) < 0 || compareTimes(event.timestamp, this.scope.end, this.reference) > 0)) continue;
@@ -596,6 +596,8 @@ export class RawLogDocument implements vscode.CustomDocument {
     const result = index.at(timestamp, this.scope?.start, this.scope?.end, false).map((item) => ({ ...toTraceRow(item), multiplexerRows: branches.get(item.key) }));
     for (const definition of this.currentProject.frames) {
       if (result.some((item) => item.row.canIdValue === definition.canId && item.row.extended === definition.extended)) continue;
+      // A J1939 definition received with CAN IDs of its own is shown by those.
+      if (matchesByPgn(definition) && result.some((item) => item.row.definitionId === definition.id)) continue;
       const selector = definition.multiplexing ? definition.signals.find((signal) => signal.multiplexing?.type === 'multiplexer') : undefined;
       const missing: LastFrameDto = { key: `${definition.extended ? 'e' : 's'}:${definition.canId}:*:*`, row: this.unreceivedRow(definition.canId, definition.extended, -1, 'Rx', definition), count: 0, expectedPeriodMs: definition.expectedPeriodMs,
         signals: [...definition.signals, ...(definition.derivedSignals ?? [])].map((signal) => ({ id: signal.id, name: signal.name, unit: signal.unit })) };
@@ -604,7 +606,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     return result;
   }
   private unreceivedRow(canId: number, extended: boolean, channel: number, direction: 'Rx' | 'Tx', definition?: ManualFrameDefinition): RawRowDto {
-    return { id: '', time: 0, canId: formatCanId(canId, extended), canIdValue: canId, extended, channel, direction, name: definition?.name ?? '', definitionId: definition?.id,
+    return { id: '', time: 0, canId: formatCanId(canId, extended), canIdValue: canId, extended, channel, direction, name: this.frameName(definition, canId), definitionId: definition?.id,
       dlc: 0, length: 0, rawContent: '', decodedContent: '', decoded: !!definition, diagnostics: [] };
   }
 
@@ -651,6 +653,8 @@ export class RawLogDocument implements vscode.CustomDocument {
     const next = this.newSignalStore();
     this.registerSignalDefinitions(next, project.frames);
     const nextDefinitions = definitionMap(project.frames);
+    // The CAN IDs read so far that J1939 definitions match get their definitions now, so workers decode them too.
+    for (const ref of this.store.canRefs()) this.resolve(nextDefinitions, next, ref.canId, ref.extended);
     const nextContexts = new Map<string, ReturnType<typeof createManualDecodeContext>>();
     const nextPluginHost = new PluginHost(this.pluginRegistry, project.frames, project.plugins, project.pluginBindings);
     const nextPluginDisplay = new PluginFrameTags((frame) => next.pluginSamplesOfFrame(frame));
@@ -756,7 +760,49 @@ export class RawLogDocument implements vscode.CustomDocument {
     this.updates.fire({ type: 'analysisComplete', processed, cancelled });
   }
 
-  signalCatalog(): readonly SignalDefinition[] { return this.signalStore.catalog(); }
+  /**
+   * The Signals to list. A J1939 definition received with CAN IDs other than its own is listed by those (its own Signals
+   * only when the log has values for them).
+   */
+  signalCatalog(): readonly SignalDefinition[] {
+    const catalog = this.namedCatalog(); const frames = new Map(this.currentProject.frames.map((frame) => [frame.id, frame]));
+    const own = (definition: SignalDefinition) => { const frame = definition.source.type === 'manual-can' ? frames.get(definition.source.frameDefinitionId) : undefined; return !frame || !matchesByPgn(frame) || definition.frameRef?.canId === frame.canId; };
+    const split = new Set(catalog.flatMap((definition) => !own(definition) && definition.source.type === 'manual-can' ? [definition.source.frameDefinitionId] : []));
+    if (!split.size) return catalog;
+    const measured = new Set(this.signalStore.measuredSignalIds());
+    return catalog.filter((definition) => definition.source.type !== 'manual-can' || !split.has(definition.source.frameDefinitionId) || !own(definition) || measured.has(definition.id));
+  }
+
+  /**
+   * The names of J1939 Frames that more than one CAN ID of the log has (one definition matched by several CAN IDs).
+   * Kept until frames or definitions change.
+   */
+  private sharedNames?: { readonly key: string; readonly names: ReadonlySet<string> };
+  private sharedFrameNames(): ReadonlySet<string> {
+    const key = `${this.projectRevision}:${this.store.size}`;
+    if (this.sharedNames?.key === key) return this.sharedNames.names;
+    const seen = new Map<string, boolean>(); const names = new Set<string>();
+    for (const ref of this.store.canRefs()) {
+      const definition = lookupFrameDefinition(this.definitions, ref.canId, ref.extended); if (!definition || !matchesByPgn(definition)) continue;
+      if (seen.has(definition.name)) names.add(definition.name); else seen.set(definition.name, true);
+    }
+    this.sharedNames = { key, names };
+    return names;
+  }
+  /** A Frame's name, followed by its CAN ID where several CAN IDs of the log have that name: "EEC1 (0CF00421)". */
+  private frameName(definition: ManualFrameDefinition | undefined, canId: number): string {
+    if (!definition) return '';
+    return matchesByPgn(definition) && this.sharedFrameNames().has(definition.name) ? `${definition.name} (${canIdText(canId)})` : definition.name;
+  }
+  /** The Signal catalog, the Signals of a Frame name several CAN IDs share followed by their CAN ID: "EngineSpeed (0CF00421)". */
+  private namedCatalog(): readonly SignalDefinition[] {
+    const catalog = this.signalStore.catalog(); const shared = this.sharedFrameNames(); if (!shared.size) return catalog;
+    const frames = new Map(this.currentProject.frames.map((frame) => [frame.id, frame]));
+    return catalog.map((definition) => {
+      const frame = definition.source.type === 'manual-can' ? frames.get(definition.source.frameDefinitionId) : undefined;
+      return frame && definition.frameRef && matchesByPgn(frame) && shared.has(frame.name) ? { ...definition, name: `${definition.name} (${canIdText(definition.frameRef.canId)})` } : definition;
+    });
+  }
   measuredSignalIds(): string[] { return this.signalStore.measuredSignalIds(); }
   /** `find`: the find bar's search; `found` holds the rows of the page it matches. */
   signalTablePage(selectedIds: readonly string[], offset: number, limit: number, find?: string) {
@@ -912,7 +958,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       const full = this.timelineRange; if (!full) return { rows: [] };
       const span = range ? intersectRange(range, full) ?? full : full;
       const generation = `${this.signalStoreEpoch}:${this.signalStore.generation}:${this.signalStore.layout}`; if (generation !== this.stateRunGeneration) { this.stateRunCache.clear(); this.stateRunGeneration = generation; }
-      const catalog = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
+      const catalog = new Map(this.namedCatalog().map((definition) => [definition.id, definition]));
       const rows = [...new Set(selectedIds)].slice(0, 64).flatMap((id): StateRowDto[] => {
         const definition = catalog.get(id); if (!definition) return [];
         let runs = this.stateRunCache.get(id); if (!runs) { runs = this.signalStore.stateRuns(id); if (!runs) return []; this.stateRunCache.set(id, runs); }
@@ -935,7 +981,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   distribution(selectedIds: readonly string[], range: { start: number; end: number } | undefined, bins: number): { range?: { start: number; end: number }; rows: DistributionRowDto[] } {
     return this.serving(() => {
       const full = this.timelineRange; if (!full) return { rows: [] };
-      const span = range ? intersectRange(range, full) ?? full : full; const catalog = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
+      const span = range ? intersectRange(range, full) ?? full : full; const catalog = new Map(this.namedCatalog().map((definition) => [definition.id, definition]));
       const rows = [...new Set(selectedIds)].slice(0, 64).flatMap((id): DistributionRowDto[] => {
         const definition = catalog.get(id); const grid = definition && this.distributionGrid(id, span, 1, bins); if (!definition || !grid) return [];
         return [{ signalId: id, name: definition.name, unit: definition.unit, lo: grid.lo, hi: grid.hi, ...mergeDistribution(grid) }];
@@ -946,14 +992,14 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** The Signals a new state timeline (those with state names) or distribution view (measured values) shows; `limit` asks for more of the same. */
   newViewSignals(kind: 'stateTimeline' | 'distribution', limit = kind === 'stateTimeline' ? 8 : 4): string[] {
     const measured = new Set(this.signalStore.measuredSignalIds());
-    return this.signalStore.catalog().filter((definition) => Boolean(definition.hasValueLabels) === (kind === 'stateTimeline') && measured.has(definition.id)).slice(0, limit).map((definition) => definition.id);
+    return this.namedCatalog().filter((definition) => Boolean(definition.hasValueLabels) === (kind === 'stateTimeline') && measured.has(definition.id)).slice(0, limit).map((definition) => definition.id);
   }
   /**
    * Distribution for a report: each Signal's values over `range` in `slices` slices, so the report's statistics can follow
    * the time span it shows. Without `selectedIds`, the Signals a new view shows.
    */
   reportDistribution(selectedIds: readonly string[] | undefined, range: { start: number; end: number }, slices = 500, bins = 40): ReportDistributionRow[] {
-    const catalog = this.signalStore.catalog(); const byId = new Map(catalog.map((definition) => [definition.id, definition]));
+    const catalog = this.namedCatalog(); const byId = new Map(catalog.map((definition) => [definition.id, definition]));
     const ids = selectedIds ? [...new Set(selectedIds)].slice(0, 64) : this.newViewSignals('distribution');
     return ids.flatMap((id): ReportDistributionRow[] => { const definition = byId.get(id); const grid = definition && this.distributionGrid(id, range, slices, bins); return definition && grid ? [{ signalId: id, name: definition.name, unit: definition.unit, grid }] : []; });
   }
@@ -1089,7 +1135,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    * range. Without `selectedIds`, the Signals a new view shows.
    */
   reportStateTimeline(selectedIds: readonly string[] | undefined, range: { start: number; end: number }, budget = 1_000_000, bins = 4000): ReportStateRow[] {
-    const catalog = this.signalStore.catalog(); const byId = new Map(catalog.map((definition) => [definition.id, definition]));
+    const catalog = this.namedCatalog(); const byId = new Map(catalog.map((definition) => [definition.id, definition]));
     const ids = selectedIds ? [...new Set(selectedIds)].slice(0, 64) : this.newViewSignals('stateTimeline');
     const found = ids.flatMap((id) => { const definition = byId.get(id); const runs = definition && this.signalStore.stateRuns(id); return definition && runs ? [{ definition, runs, cut: runs.tooMany ? [] : sliceStateRuns(runs, range, Infinity, 1).runs ?? [] }] : []; });
     let left = Math.max(0, budget); const whole = new Set<string>();
@@ -1148,7 +1194,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   selectedSignalRowsText(ranges: readonly { readonly start: number; readonly end: number }[], selectedIds: readonly string[], includeHeader: boolean, timeDisplay?: TimeDisplayMode): { readonly text: string; readonly count: number } {
-    const definitions = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
+    const definitions = new Map(this.namedCatalog().map((definition) => [definition.id, definition]));
     const ids = [...new Set(selectedIds)].filter((id) => definitions.has(id));
     const normalized = normalizeRanges(ranges); const selectedCount = normalized.reduce((sum, range) => sum + range.end - range.start + 1, 0);
     if (selectedCount > 100_000) throw new Error('Select at most 100,000 Signal Table rows at once.');
@@ -1172,7 +1218,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   prepareSignalCsv(selectedIds: readonly string[], timeDisplay?: TimeDisplayMode, condition = this.tableCondition): (targetPath: string) => Promise<void> {
-    const definitions = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
+    const definitions = new Map(this.namedCatalog().map((definition) => [definition.id, definition]));
     const ids = [...new Set(selectedIds)].filter((id) => definitions.has(id));
     const rows = this.signalStore.tableEventRows(ids, this.scope, this.tablePositions(ids, condition));
     const reference = this.reference;
@@ -1259,6 +1305,17 @@ export class RawLogDocument implements vscode.CustomDocument {
     store.registerDefinitions(definitions.flatMap((frame) => [...frame.signals, ...(frame.derivedSignals ?? [])].map((signal) => signalDefinitionFor(frame, signal))));
   }
 
+  /**
+   * A frame's definition for decoding into `store`. A CAN ID a J1939 definition matches by PGN gets a definition of its
+   * own the first time (`lookupFrameDefinition`), whose Signals are registered here.
+   */
+  private resolve(definitions: Map<string, ManualFrameDefinition>, store: InMemorySignalStore, canId: number, extended: boolean): ManualFrameDefinition | undefined {
+    const size = definitions.size;
+    const definition = lookupFrameDefinition(definitions, canId, extended);
+    if (definition && definitions.size !== size) this.registerSignalDefinitions(store, [definition]);
+    return definition;
+  }
+
   private decodeInto(
     store: InMemorySignalStore,
     frames: readonly CanFrame[],
@@ -1272,7 +1329,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   ): void {
     for (let index = 0; index < frames.length; index++) {
       const frame = frames[index]; const ref = firstOrdinal === undefined ? this.frameRef(frame) : firstOrdinal + index;
-      const definition = lookupFrameDefinition(definitions, frame.canId, frame.extended);
+      const definition = this.resolve(definitions, store, frame.canId, frame.extended);
       const manual = definition ? decodeManualFrame(frame, definition, contextFor(contexts, definition, frame)) : { decoded: [], diagnostics: [] };
       if (manual.diagnostics.length) analysisDiagnostics.add(frame.timestamp, manual.diagnostics);
       const plugin = pluginHost.processFrame(frame);
@@ -1286,8 +1343,11 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** What workers decode for the current definitions and Plugins (made again when either changes). */
   private decodeSpec(): WorkerSpec {
     const current = this.workerSpec;
-    if (current && current.definitions === this.analysisDefinitions && current.pluginHost === this.pluginHost) return current;
-    this.workerSpec = workerSpec(this.analysisDefinitions, this.pluginHost);
+    const same = current && current.definitions === this.analysisDefinitions && current.pluginHost === this.pluginHost;
+    if (same && current.size === this.analysisDefinitions.size) return current;
+    // Only definitions for new J1939 CAN IDs were added: what workers decoded with the previous spec still holds (they
+    // left such frames to this thread), and its Signals keep their numbers, as new ones are numbered after them.
+    this.workerSpec = workerSpec(this.analysisDefinitions, this.pluginHost, undefined, same ? new Set([...current.accepts, current.owner]) : undefined);
     return this.workerSpec;
   }
 
@@ -1302,7 +1362,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     this.store.appendPacked(frames, this.uri.toString(), chunk.idPrefix, chunk.firstSequence);
     let channel = -1; for (let index = 0; index < frames.count; index++) if (frames.channels[index] !== channel) { channel = frames.channels[index]; this.channels.add(channel); }
     const spec = this.decodeSpec(); const signals = chunk.signals;
-    if (!signals || chunk.decodedWith !== spec.owner) {
+    if (!signals || (chunk.decodedWith !== spec.owner && !spec.accepts.has(chunk.decodedWith!))) {
       // Decoded with definitions that have changed since (or not at all): decode it here.
       const batch: CanFrame[] = [];
       for (let index = 0; index < frames.count; index++) batch.push(this.store.frame(first + index)!);
@@ -1378,13 +1438,13 @@ export class RawLogDocument implements vscode.CustomDocument {
   private decodeManualInto(
     store: InMemorySignalStore,
     frames: readonly CanFrame[],
-    definitions: ReadonlyMap<string, ManualFrameDefinition>,
+    definitions: Map<string, ManualFrameDefinition>,
     contexts: Map<string, ReturnType<typeof createManualDecodeContext>>,
     eligibleFrameIds: ReadonlySet<string>,
     analysisDiagnostics: DiagnosticTally,
   ): void {
     for (const frame of frames) {
-      const definition = lookupFrameDefinition(definitions, frame.canId, frame.extended);
+      const definition = this.resolve(definitions, store, frame.canId, frame.extended);
       if (!definition || !eligibleFrameIds.has(definition.id)) continue;
       const manual = decodeManualFrame(frame, definition, contextFor(contexts, definition, frame));
       if (manual.diagnostics.length) analysisDiagnostics.add(frame.timestamp, manual.diagnostics);
@@ -1585,7 +1645,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       extended: frame.extended,
       definitionId: display.definition?.id,
       decoded: display.tags.length > 0,
-      name: display.definition?.name ?? '',
+      name: this.frameName(display.definition, frame.canId),
       channel: frame.channel,
       dlc: frame.dlcCode,
       length: frame.dataLength,
@@ -1640,18 +1700,26 @@ function definitionMap(frames: readonly ManualFrameDefinition[]): Map<string, Ma
   return new Map(frames.map((definition) => [canKey(definition.canId, definition.extended), definition]));
 }
 function canKey(canId: number, extended: boolean): string { return `${extended ? 'e' : 's'}:${canId}`; }
+/** A 29-bit CAN ID as eight hexadecimal digits, as it follows a shared Frame name. */
+function canIdText(canId: number): string { return canId.toString(16).toUpperCase().padStart(8, '0'); }
 
 /** What worker threads decode: Frame definitions and Plugin routing, and how their Signals are numbered here. */
 interface WorkerSpec {
-  readonly owner: object; readonly definitions: ReadonlyMap<string, ManualFrameDefinition>; readonly pluginHost?: PluginHost;
+  readonly owner: object; readonly definitions: Map<string, ManualFrameDefinition>; readonly pluginHost?: PluginHost;
+  /** Older specs whose decoded pieces this one can store (it only adds definitions for J1939 CAN IDs, numbered after theirs). */
+  readonly accepts: ReadonlySet<object>;
+  /** How many definitions `definitions` held when this was made. */
+  readonly size: number;
   readonly spec: DecodeSpec; readonly series: readonly SignalDefinition[]; readonly names: readonly string[]; readonly numbers: WeakMap<InMemorySignalStore, Int32Array>;
 }
 /** `only`: the Frame definitions (by ID) to decode, with no Plugins (a rebuild of changed definitions). */
-function workerSpec(definitionMap: ReadonlyMap<string, ManualFrameDefinition>, pluginHost: PluginHost | undefined, only?: ReadonlySet<string>): WorkerSpec {
+function workerSpec(definitionMap: Map<string, ManualFrameDefinition>, pluginHost: PluginHost | undefined, only?: ReadonlySet<string>, accepts: ReadonlySet<object> = new Set()): WorkerSpec {
   const definitions = [...definitionMap.values()].filter((definition) => !only || only.has(definition.id));
   const signals = definitions.flatMap((frame) => [...frame.signals, ...(frame.derivedSignals ?? [])].map((signal) => ({ signal, definition: signalDefinitionFor(frame, signal) })));
   const series = signals.map((item) => item.definition);
-  return { owner: {}, definitions: definitionMap, pluginHost, series, names: signals.map((item) => item.signal.name), numbers: new WeakMap(), spec: { definitions, signalIds: series.map((item) => item.id), pluginKeys: pluginHost?.boundCanKeys() ?? [] } };
+  const concrete = definitions.flatMap((definition, index) => j1939TemplateOf(definition) ? [index] : []);
+  return { owner: {}, accepts, size: definitionMap.size, definitions: definitionMap, pluginHost, series, names: signals.map((item) => item.signal.name), numbers: new WeakMap(),
+    spec: { definitions, signalIds: series.map((item) => item.id), pluginKeys: pluginHost?.boundCanKeys() ?? [], ...(concrete.length ? { concrete } : {}) } };
 }
 /** The state a decode writes to (see `RawLogDocument.decodeInto`). */
 interface DecodeTarget {

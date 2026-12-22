@@ -61,6 +61,9 @@
 - `VFrameFormat` is read: a CAN FD Frame of 8 bytes or less is now known as CAN FD, and `ExtendedCAN` marks a Frame extended even without the extended-ID flag.
 - Decode and edit nested multiplexing with each Signal's direct selector. Compound ACTIVE WHEN conditions use values from the same received frame and round-trip through SigMixa's DBC attribute.
 - Match J1939 Frames by PGN when no exact CAN ID definition applies. Raw Log, Trace and worker-thread decoding use the same rules.
+- A J1939 Frame can match its PGN from one source address only, or from any source. A definition for the source is preferred; one PGN may have one definition for any source and one per source address. Priority is ignored.
+- When one J1939 definition matches several CAN IDs in a log (EEC1 from two engines), each CAN ID gets Signals of its own: the Signal ID is followed by `@<CAN ID>`, so saved views keep them. Where one Frame name has several CAN IDs, the RAW Log and Trace show it as `EEC1 (0CF00421)`, and Signal lists, graphs and exports as `EngineSpeed (0CF00421)`. A frame with the definition's own CAN ID keeps its Signal IDs.
+- Conditions can name a Signal by its Frame's CAN ID, as `[0CF00421].[EngineSpeed]`. A name several CAN IDs share is reported as ambiguous, and completion offers those Signals by CAN ID.
 - When a Frame uses extended multiplexing, DBC export now writes `SG_MUL_VAL_` for each of its multiplexed Signals, so tools such as cantools find every Signal's multiplexer.
 - Anything in a DBC that cannot be attached to what it refers to (such as a comment for an unknown Frame) is kept and listed in the diagnostics instead of being skipped.
 - Importing a second DBC merges its nodes, attribute definitions, value tables and environment variables with those already imported, following the same **Replace** / **Skip duplicates** choice as for Frames.

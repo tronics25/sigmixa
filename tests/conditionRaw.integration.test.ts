@@ -93,8 +93,10 @@ test('RAW Log and Table share PGN lookups and rebuild samples when the Frame tur
     assert.equal(table(), 1);
     const next = { ...project, frames: [{ ...frames[0], j1939: true }] };
     await doc.rebuildSignals(next, 2);
-    assert.deepEqual(doc.query(request, next, 2).rows.map(row => row.name), ['Engine', 'Engine', '']);
-    assert.equal(table(), 2);
+    assert.deepEqual(doc.query(request, next, 2).rows.map(row => row.name), ['Engine (18F00400)', 'Engine (0CF00455)', ''], 'one name for two CAN IDs is followed by the CAN ID');
+    assert.equal(table(), 1, 'the other CAN ID has Signals of its own');
+    assert.equal(doc.signalTablePage([`${frames[0].signals[0].id}@0CF00455`], 0, 10).total, 1);
+    assert.deepEqual(doc.signalCatalog().map((item) => item.name), ['Speed (18F00400)', 'Speed (0CF00455)']);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

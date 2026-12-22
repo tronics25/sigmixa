@@ -8,7 +8,7 @@ import { isSignalActive, signalDefinitionFor, valueLabelFor } from './manualDefi
 import type { ManualDerivedSignalDefinition } from './manualDefinition';
 import { compileExpression, type CompiledExpression } from '../calculation/expression';
 import { convertScaleOffset } from './scaleOffset';
-import { j1939Pgn, usesJ1939 } from '../frame/j1939';
+import { j1939Pgn, j1939SourceAddress, usesJ1939 } from '../frame/j1939';
 import { frameActivation } from './frameActivation';
 
 const derivedExpressionCache = new WeakMap<ManualDerivedSignalDefinition, { readonly source: string; readonly compiled: CompiledExpression }>();
@@ -32,7 +32,8 @@ export interface ManualDecodeResult {
 
 export function frameMatchesDefinition(frame: CanFrame, definition: ManualFrameDefinition): boolean {
   return frame.extended === definition.extended && (frame.canId === definition.canId ||
-    (frame.extended && usesJ1939(definition) && j1939Pgn(frame.canId) === j1939Pgn(definition.canId)));
+    (frame.extended && usesJ1939(definition) && j1939Pgn(frame.canId) === j1939Pgn(definition.canId)
+      && (definition.j1939Source === undefined || definition.j1939Source === j1939SourceAddress(frame.canId))));
 }
 
 export function decodeManualFrame(frame: CanFrame, definition: ManualFrameDefinition, context: ManualDecodeContext = createManualDecodeContext()): ManualDecodeResult {

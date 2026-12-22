@@ -1,7 +1,7 @@
 import type { CanFrame } from '../../core/frame/canFrame';
 import { createManualDecodeContext, decodeManualDerived, decodeManualFrame, decodeManualSignals, derivedBeforeFilter } from '../../core/manual/manualDecoder';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
-import { indexJ1939, j1939Pgn } from '../../core/frame/j1939';
+import { indexJ1939, matchJ1939, type J1939Index } from '../../core/frame/j1939';
 import { unpackFrame, type PackedFrames, type PackedSignals } from './packedFrames';
 
 /**
@@ -12,6 +12,8 @@ export interface DecodeSpec {
   readonly definitions: readonly ManualFrameDefinition[];
   readonly signalIds: readonly string[];
   readonly pluginKeys: readonly string[];
+  /** Definitions made for one CAN ID from a J1939 definition (by their place in `definitions`): not matched by PGN. */
+  readonly concrete?: readonly number[];
 }
 
 /** How far a worker decoded a row's frame (`PackedSignals.rowKinds`). */
@@ -28,7 +30,7 @@ export function decodesAlone(definition: ManualFrameDefinition): boolean {
 
 export class ChunkDecoder {
   private readonly definitions = new Map<number, ManualFrameDefinition>();
-  private readonly pgns: ReturnType<typeof indexJ1939>;
+  private readonly pgns: J1939Index;
   private readonly pluginKeys = new Set<number>();
   private readonly alone = new Map<ManualFrameDefinition, boolean>();
   private readonly signalNumbers = new Map<string, number>();
@@ -37,7 +39,8 @@ export class ChunkDecoder {
 
   constructor(spec: DecodeSpec) {
     for (const definition of spec.definitions) { this.definitions.set(key(definition.canId, definition.extended), definition); this.alone.set(definition, decodesAlone(definition)); }
-    this.pgns = indexJ1939(this.definitions.values());
+    const concrete = new Set(spec.concrete ?? []);
+    this.pgns = indexJ1939(spec.definitions.filter((_, index) => !concrete.has(index)));
     for (const text of spec.pluginKeys) this.pluginKeys.add(key(Number(text.slice(2)), text.startsWith('e')));
     spec.signalIds.forEach((id, index) => this.signalNumbers.set(id, index));
   }
@@ -58,7 +61,10 @@ export class ChunkDecoder {
       const canId = packed.canIds[index], extended = (packed.flags[index] & 1) !== 0;
       const frameKey = key(canId, extended);
       const plugin = this.pluginKeys.has(frameKey);
-      const definition = this.definitions.get(frameKey) ?? (extended && this.pgns.size ? this.pgns.get(j1939Pgn(canId)) : undefined);
+      const definition = this.definitions.get(frameKey);
+      // A CAN ID first met here that a J1939 definition matches by PGN gets a definition of its own on the main thread
+      // (its Signal IDs name the CAN ID); later pieces are decoded with it.
+      if (!definition && extended && this.pgns.size && matchJ1939(this.pgns, canId)) { mainFrames.push(index); continue; }
       if (!definition && !plugin) continue;
       const alone = !definition || this.alone.get(definition)!;
       const frame = unpackFrame(packed, index) as CanFrame;

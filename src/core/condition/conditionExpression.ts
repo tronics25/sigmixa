@@ -279,7 +279,8 @@ export function resolveSignal(operand: SignalOperand, names: readonly ConditionS
   const unique = [...new Map(found.map((item) => [item.id, item])).values()];
   if (unique.length === 1) return { id: unique[0].id };
   if (!unique.length) return { error: fail(`${label}: not in this log`, `${label}: このログにはありません`, operand.start, operand.end) };
-  const choices = unique.slice(0, 3).map((item) => `[${item.frame ?? ''}].[${item.name}]`).join(', ');
+  // Each written as offered (a shared Frame name by its CAN ID).
+  const choices = unique.slice(0, 3).map((item) => names.find((name) => name.id === item.id && !name.alias) ?? item).map((item) => `[${item.frame ?? ''}].[${item.name}]`).join(', ');
   return { error: fail(`${label}: several frames have it; write its frame, e.g. ${choices}`, `${label}: 複数のフレームにあります。フレームも書いてください（例 ${choices}）`, operand.start, operand.end) };
 }
 
