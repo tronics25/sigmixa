@@ -1,5 +1,5 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
-import { J1939_ANY_SOURCE_ADDRESS, j1939CanId, j1939Pgn, j1939Priority, matchesByPgn } from '../frame/j1939';
+import { j1939CanId, j1939Pgn, j1939Priority, matchesByPgn } from '../frame/j1939';
 import { parseValueLabelRaw, validateFrameDefinition, type DbcAttributes, type DbcAttributeValue, type ManualFrameDefinition, type ManualSignalDefinition } from '../manual/manualDefinition';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcDatabase } from './database';
 import { activationModel } from '../manual/frameActivation';
@@ -49,8 +49,8 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   for (const frame of frames) {
     const validation = validateFrameDefinition(frame);
     if (!validation.valid) { diagnostics.push(...validation.diagnostics); continue; }
-    // A J1939 Frame's identifier holds its source: J1939_ANY_SOURCE_ADDRESS (FE) when it matches any source.
-    const canId = matchesByPgn(frame) ? j1939CanId(j1939Priority(frame.canId), j1939Pgn(frame.canId), frame.j1939Source ?? J1939_ANY_SOURCE_ADDRESS, frame.canId) : frame.canId;
+    // A source-specific J1939 Frame carries its source in the CAN ID; any source keeps the CAN ID as it is.
+    const canId = matchesByPgn(frame) && frame.j1939Source !== undefined ? j1939CanId(j1939Priority(frame.canId), j1939Pgn(frame.canId), frame.j1939Source, frame.canId) : frame.canId;
     const dbcId = frame.extended ? canId + 0x80000000 : canId;
     const name = frameName(frame.name, `Frame_${frame.canId.toString(16).toUpperCase()}`);
     nameAttribute('BO_', `${dbcId}`, LONG_SYMBOL.frame, name);
@@ -139,7 +139,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   const sendType = sent.length || (exported.length && typeof defaultSendType === 'string' && sendModeOfDbc(defaultSendType)) ? definitionFor('BO_', 'GenMsgSendType', undefined, () => ({ name: 'GenMsgSendType', objectType: 'BO_', valueType: 'ENUM', values: [...SEND_TYPES], default: 'NoMsgSendType' })) : undefined;
 
   // Network: J1939 Frames make the protocol J1939 where none is given.
-  const networkAttributes = exported.some(({ frame }) => matchesByPgn(frame)) && !database.attributes?.ProtocolType ? { ...database.attributes, ProtocolType: 'J1939' } : database.attributes;
+  const networkAttributes = exported.some(({ frame }) => matchesByPgn(frame)) && database.attributes?.ProtocolType === undefined ? { ...database.attributes, ProtocolType: 'J1939' } : database.attributes;
   if (networkAttributes?.ProtocolType !== undefined && typeof networkAttributes.ProtocolType === 'string') {
     definitionFor('', 'ProtocolType', undefined, () => ({ name: 'ProtocolType', objectType: '', valueType: 'STRING', default: '' }));
   }

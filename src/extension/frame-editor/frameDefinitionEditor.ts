@@ -4,8 +4,8 @@ import { t } from '../i18n';
 import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
-import { formatCanId, parseCanId } from '../../core/frame/canId';
-import { j1939MatchKey, j1939Pgn } from '../../core/frame/j1939';
+import { formatCanId } from '../../core/frame/canId';
+import { j1939FrameLabel, j1939MatchKey, j1939Pgn, nodesBySourceAddress } from '../../core/frame/j1939';
 import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition, type ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import { reconcileFrameTableReferences } from '../../core/dbc/valueTableReferences';
 import { validNodeAttributes } from '../../core/dbc/attributeEditing';
@@ -48,32 +48,35 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     return { tables: valueTables, catalog: { attributeDefinitions, nodes }, identityRevision: this.identityChanges.length };
   }
 
+  /**
+   * Registers a Frame at once and opens it with its ID selected: "New Frame" on the first free standard CAN ID from 100
+   * at that level, or the CAN ID and length given (a CAN ID already registered opens that Frame). In a group, a CAN ID
+   * defined above starts from that definition.
+   */
   async create(prefill: NewFramePrefill = {}): Promise<void> {
     if (!this.store.requireWorkspace()) return;
-    const defaultId = prefill.canId === undefined ? '' : formatCanId(prefill.canId, prefill.extended === true);
-    const idText = await vscode.window.showInputBox({ title: t('Register CAN Frame', "フレームを登録"), prompt: 'CAN ID', value: defaultId, validateInput: (value) => parseCanId(value) ? undefined : t('Enter a valid CAN ID.', "有効なCAN IDを入力してください。") });
-    if (!idText) return;
-    const parsed = parseCanId(idText);
-    if (!parsed) return;
-    const existing = this.frames(prefill.groupId).find((frame) => frame.canId === parsed.canId && frame.extended === parsed.extended);
-    if (existing) { this.open(existing.id, undefined, prefill.groupId); return; }
-    // In a group, a CAN ID already defined above it starts from that definition (name, length, Signals).
+    const frames = this.frames(prefill.groupId);
+    if (prefill.canId !== undefined) {
+      const existing = frames.find((frame) => frame.canId === prefill.canId && frame.extended === (prefill.extended === true));
+      if (existing) { this.open(existing.id, undefined, prefill.groupId); return; }
+    }
+    const used = new Set(frames.filter((frame) => !frame.extended).map((frame) => frame.canId));
+    let free = 0x100; while (used.has(free) && free < 0x7ff) free++;
+    const canId = prefill.canId ?? free; const extended = prefill.canId !== undefined ? prefill.extended === true : false;
     const id = `frame-${randomUUID()}`;
-    const template = prefill.groupId ? overrideTemplate(this.store.current, prefill.groupId, parsed.canId, parsed.extended, id) : undefined;
-    const name = await vscode.window.showInputBox({ title: t('Register CAN Frame', "フレームを登録"), prompt: template ? t(`Frame name (starts from the definition above: ${template.name})`, `フレーム名（上の定義「${template.name}」を元に作成）`) : t('Frame name', "フレーム名"), value: template?.name ?? 'New Frame', validateInput: (value) => value.trim() ? undefined : t('Frame name is required.', "フレーム名を入力してください。") });
-    if (!name) return;
-    const frame: ManualFrameDefinition = template ? { ...template, name: name.trim() } : {
-      id,
-      canId: parsed.canId,
-      extended: parsed.extended,
-      name: name.trim(),
+    const template = prefill.groupId && prefill.canId !== undefined ? overrideTemplate(this.store.current, prefill.groupId, canId, extended, id) : undefined;
+    const frame: ManualFrameDefinition = template ?? {
+      id, canId, extended, name: 'New Frame',
       frameLength: Math.min(64, Math.max(0, prefill.frameLength ?? 8)),
-      signals: [],
-      derivedSignals: [],
-      origin: { type: 'manual' },
+      signals: [], derivedSignals: [], origin: { type: 'manual' },
     };
     await this.store.update((project) => prefill.groupId ? updateGroup(project, prefill.groupId, (group) => ({ ...group, frames: [...group.frames, frame] })) : ({ ...project, frames: [...project.frames, frame] }));
-    this.open(frame.id, undefined, prefill.groupId);
+    this.open(frame.id, undefined, prefill.groupId, false, true);
+  }
+
+  /** A J1939 Frame's tab is titled as its PGN ("PGN F004 EEC1"); other Frames by name. */
+  private panelTitle(frame: ManualFrameDefinition): string {
+    return j1939FrameLabel(frame, (address) => nodesBySourceAddress(this.store.current.database?.nodes).get(address)) ?? frame.name;
   }
 
   private readonly pendingFocus = new WeakMap<vscode.WebviewPanel,string>();
@@ -95,7 +98,8 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     return this.identityWrite;
   }
 
-  open(frameId: string, focusSignalId?: string, groupId?: string, preserveFocus = false): void {
+  /** `focusIdentity`: a Frame just registered, opened with its ID field focused and selected. */
+  open(frameId: string, focusSignalId?: string, groupId?: string, preserveFocus = false, focusIdentity = false): void {
     const frame = this.frames(groupId).find((item) => item.id === frameId);
     if (!frame) { void vscode.window.showErrorMessage(t('CAN frame definition was not found.', "フレーム定義が見つかりません。")); return; }
     const panelKey = `${groupId ?? 'common'}:${frameId}`;
@@ -108,7 +112,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       }
       return;
     }
-    const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', frame.name, { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
+    const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', this.panelTitle(frame), { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
     this.awaitingReady.set(panel, []);
@@ -118,7 +122,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     });
     panel.webview.onDidReceiveMessage((message: FrameEditorToExtension) => {
       if (message.type === 'ready') {
-        void this.send(panel, { type: 'init', ...this.properties(), frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
+        void this.send(panel, { type: 'init', ...this.properties(), frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths(), ...(focusIdentity ? { focusIdentity } : {}) });
         for (const signal of this.awaitingReady.get(panel) ?? []) void this.send(panel, { type: 'appendSignal', signal });
         this.awaitingReady.delete(panel);
         const focus = this.pendingFocus.get(panel);
@@ -153,7 +157,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   /** Shows a definition changed elsewhere (renamed in the sidebar) in its open page. */
   reload(frameId: string, groupId?: string): void {
     const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`); const frame = this.frames(groupId).find((item) => item.id === frameId); if (!panel || !frame) return;
-    panel.title = frame.name; void this.send(panel, { type: 'init', ...this.properties(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
+    panel.title = this.panelTitle(frame); void this.send(panel, { type: 'init', ...this.properties(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
   }
 
   close(frameId: string, groupId?: string): void { this.panels.get(`${groupId ?? 'common'}:${frameId}`)?.dispose(); }
@@ -166,6 +170,10 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     await this.identityWrite.catch(() => undefined);
     const current = this.frames(groupId).find((frame) => frame.id === frameId);
     if (!current) return;
+    // In a group, typing a CAN ID defined above into a Frame without Signals starts it from that definition.
+    const template = groupId && !current.signals.length && !current.derivedSignals?.length && !candidate.signals.length && !candidate.derivedSignals?.length
+      && (candidate.canId !== current.canId || candidate.extended !== current.extended) ? overrideTemplate(this.store.current, groupId, candidate.canId, candidate.extended, frameId) : undefined;
+    if (template) candidate = template;
     const currentIdentity = () => this.identityChanges.slice(identityRevision ?? 0).reduce(updateFrameIdentity, candidate);
     let frame = normalizeFrameDefinition({ ...currentIdentity(), id: frameId, origin: current.origin });
     const validation = validateFrameDefinition(frame);
@@ -216,8 +224,10 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const missing = added.filter(name => !nodes.some(node => node.name === name));
         return missing.length ? { ...next, database: { ...next.database, nodes: [...nodes, ...missing.map(name => ({ name }))] } } : next;
       });
-      panel.title = frame.name;
+      panel.title = this.panelTitle(frame);
       await this.send(panel, { type: 'saveResult', revision, identityRevision: this.identityChanges.length, saved: true, diagnostics: [], frame: this.frames(groupId).find(item => item.id === frameId) ?? frame });
+      // Started from the definition above: its Signals are shown at once.
+      if (template) this.reload(frameId, groupId);
     } catch (error) {
       await this.send(panel, { type: 'saveResult', revision, saved: false, diagnostics: [{ id: `storage:save:${frameId}`, source: 'storage', code: 'PROJECT_SAVE_FAILED', severity: 'error', message: (error as Error).message }] });
     }

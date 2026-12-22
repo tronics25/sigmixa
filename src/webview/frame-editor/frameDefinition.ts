@@ -4,7 +4,7 @@ import { FRAME_TABLE_STYLES, definitionTableHeading, DEFINITION_NAME_MIN_WIDTH, 
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
-import { j1939Pgn, usesJ1939 } from '../../core/frame/j1939';
+import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939FrameLabel, j1939Pgn, j1939Priority, j1939SourceAddress, nodesBySourceAddress, pgnText, sourceAddressText, usesJ1939 } from '../../core/frame/j1939';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
 import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
@@ -117,7 +117,7 @@ function propertySnapshot(): string {
   const direct = frame.signals.find(item => item.id === inspectedSignalId);
   if (direct) return JSON.stringify([direct, frame.multiplexing, frame.signals.map(item => [item.id, item.name])]);
   const derived = frame.derivedSignals?.find(item => item.id === inspectedSignalId);
-  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
+  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.j1939Source, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
 }
 function inspectSignal(id?: string, reveal = false): void {
   if (!frame) return;
@@ -176,22 +176,8 @@ function inspectSignal(id?: string, reveal = false): void {
   } else {
     const change = (patch: Partial<ManualFrameDefinition>, live = false) => { updateFrame(patch); if (live) renderedProperties = propertySnapshot(); else { inspectSignal(); render(); } };
     const senders = [...new Set([...(frame.transmitter ? [frame.transmitter] : []), ...(frame.extraTransmitters ?? [])])];
-    const matchPgn = el('input'); matchPgn.type = 'checkbox'; matchPgn.checked = usesJ1939(frame);
-    const shortFd = frame.canFd && frame.frameLength <= 8;
-    matchPgn.disabled = (!frame.extended || !!shortFd) && !matchPgn.checked;
-    matchPgn.title = shortFd ? t('DBC cannot preserve J1939PG and short CAN FD as one format.', 'DBCではJ1939PGと短いCAN FDを一つのフレーム形式に保存できません。')
-      : t('J1939 requires a 29-bit CAN ID.', 'J1939には29ビットのCAN IDが必要です。');
-    matchPgn.onchange = () => {
-      const attributes = frame!.attributes;
-      change({ j1939: matchPgn.checked || undefined,
-        attributes: usesJ1939(frame!) || matchPgn.checked ? withAttribute(attributes, 'VFrameFormat', undefined) : attributes });
-    };
-    const j1939 = el('span'); j1939.className = 'check-field';
-    j1939.append(matchPgn);
-    if (matchPgn.checked && frame.extended && Number.isInteger(frame.canId)) j1939.append(el('span', `0x${j1939Pgn(frame.canId).toString(16).toUpperCase()}`));
     propertiesBody.append(
       panelGroup(overview, nodeField(t('Sending nodes', '送信ノード'), senders, nodes, names => change({ transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined })),
-        field(t('Match by J1939 PGN', 'J1939 PGNで照合'), j1939),
         commentField(frame.comment, comment => change({ comment }, true))),
       panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
         attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute), editDefinition }),
@@ -681,20 +667,111 @@ function render(): void {
   requestAnimationFrame(() => { renderPending = false; renderNow(viewport); });
 }
 
+/** The source being typed in the Source field ("Enter SA…"), until it is a valid address or given up. */
+let enteringSource: { text: string } | undefined;
+/** Set by `init` for a Frame just registered: the next render focuses and selects its ID. */
+let focusIdentity = false;
+/** The fields that say which frames a Frame matches: its ID kind, then a CAN ID, or a PGN and its source. */
+function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement[] {
+  if (!frame) return [];
+  const current = frame;
+  const pgnKind = usesJ1939(current);
+  const invalid = (codes: readonly string[]) => validationDiagnostics().some((item) => codes.includes(item.code));
+  const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned;
+  for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgnKind; kind.appendChild(option); }
+  kind.addEventListener('change', () => { switchIdKind(kind.value === 'pgn', nodes); serverDiagnostics = []; render(); });
+  const kindField = field(t('ID kind', 'ID の種類'), kind);
+  if (!pgnKind) {
+    const canId = inputField('CAN ID', formatCanId(current.canId, current.extended), (value) => {
+      const parsed = parseCanId(value); updateFrame(parsed ?? { canId: Number.NaN, extended: false });
+    }, { width: '108px', disabled: pluginOwned });
+    const input = canId.querySelector('input')!; input.dataset.identityInput = '';
+    if (!Number.isInteger(current.canId) || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE'])) input.setAttribute('aria-invalid', 'true');
+    return [kindField, canId];
+  }
+  // A J1939 Frame: the PGN, and where it comes from. The priority stays in the CAN ID as it is.
+  const valid = Number.isInteger(current.canId) && current.extended;
+  const pgn = inputField('PGN', valid ? pgnText(j1939Pgn(current.canId)) : '', (value) => {
+    const text = value.trim().replace(/^0x/i, '');
+    const parsed = /^[0-9a-f]{1,5}$/i.test(text) ? Number.parseInt(text, 16) : Number.NaN;
+    if (!(parsed >= 0 && parsed <= 0x3ffff)) { updateFrame({ canId: Number.NaN }); return; }
+    const base = frame!.canId; const known = Number.isInteger(base) && frame!.extended;
+    updateFrame({ extended: true, canId: j1939CanId(known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY, parsed, frame!.j1939Source ?? (known ? j1939SourceAddress(base) : J1939_ANY_SOURCE_ADDRESS), known ? base : undefined) });
+  }, { width: '72px', disabled: pluginOwned });
+  const pgnInput = pgn.querySelector('input')!; pgnInput.dataset.identityInput = '';
+  if (!valid || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'])) pgnInput.setAttribute('aria-invalid', 'true');
+  return [kindField, pgn, sourceField(pluginOwned, nodes)];
+}
+/** Source: any source, a node that has a source address, or an address typed in place. */
+function sourceField(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement {
+  const caption = t('Source', '送信元');
+  if (enteringSource) {
+    const input = document.createElement('input'); input.value = enteringSource.text; input.placeholder = '00–FF'; input.style.width = '72px';
+    input.setAttribute('aria-label', caption); input.dataset.sourceInput = '';
+    const parse = (text: string) => { const value = text.trim().replace(/^0x/i, ''); return /^[0-9a-f]{1,2}$/i.test(value) ? Number.parseInt(value, 16) : undefined; };
+    const mark = () => { const ok = parse(input.value) !== undefined || !input.value.trim(); if (ok) input.removeAttribute('aria-invalid'); else input.setAttribute('aria-invalid', 'true'); };
+    if (enteringSource.text) mark();
+    input.addEventListener('input', () => { enteringSource = { text: input.value }; input.removeAttribute('aria-invalid'); });
+    input.addEventListener('change', () => {
+      const address = parse(input.value);
+      if (address === undefined) { mark(); return; }
+      enteringSource = undefined; setSource(address, nodes); serverDiagnostics = []; render();
+    });
+    input.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); enteringSource = undefined; render(); } });
+    input.addEventListener('blur', () => { if (!input.value.trim() && enteringSource) { enteringSource = undefined; render(); } });
+    requestAnimationFrame(() => { if (input.isConnected && document.activeElement !== input) input.focus(); });
+    return field(caption, input);
+  }
+  const source = frame?.j1939Source;
+  const select = document.createElement('select'); select.setAttribute('aria-label', caption); select.disabled = pluginOwned;
+  const add = (value: string, text: string, selected = false) => { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = selected; select.appendChild(option); };
+  add('any', t('Any', '指定なし'), source === undefined);
+  for (const [address, name] of [...nodes].sort((a, b) => a[0] - b[0])) add(`sa:${address}`, `${name} (${sourceAddressText(address)})`, source === address);
+  if (source !== undefined && !nodes.has(source)) add(`sa:${source}`, `SA ${sourceAddressText(source)}`, true);
+  add('enter', t('Enter SA…', 'SA を入力…'));
+  if (validationDiagnostics().some((item) => item.code === 'FRAME_J1939_SOURCE' || item.code === 'FRAME_PGN_DUPLICATE')) select.setAttribute('aria-invalid', 'true');
+  select.addEventListener('change', () => {
+    if (select.value === 'enter') { enteringSource = { text: '' }; render(); return; }
+    setSource(select.value === 'any' ? undefined : Number(select.value.slice(3)), nodes); serverDiagnostics = []; render();
+  });
+  return field(caption, select);
+}
+/** Sets the source a J1939 Frame matches (undefined: any), in its CAN ID too; a node's address makes it the sending node. */
+function setSource(address: number | undefined, nodes: ReadonlyMap<number, string>): void {
+  if (!frame) return;
+  const base = Number.isInteger(frame.canId) && frame.extended ? frame.canId : j1939CanId(J1939_DEFAULT_PRIORITY, 0xf000, J1939_ANY_SOURCE_ADDRESS);
+  const canId = ((base & ~0xff) | (address ?? J1939_ANY_SOURCE_ADDRESS)) >>> 0;
+  const node = address === undefined ? undefined : nodes.get(address);
+  updateFrame({ canId, extended: true, j1939Source: address, ...(node ? { transmitter: node } : {}) });
+}
+/**
+ * CAN ID → J1939 PGN takes the PGN and source from the CAN ID (FE: any source); J1939 PGN → CAN ID keeps the whole
+ * CAN ID. Either way the Frame format follows the kind.
+ */
+function switchIdKind(pgn: boolean, nodes: ReadonlyMap<number, string>): void {
+  if (!frame) return;
+  enteringSource = undefined;
+  const attributes = usesJ1939(frame) || pgn ? withAttribute(frame.attributes, 'VFrameFormat', undefined) : frame.attributes;
+  if (!pgn) { updateFrame({ j1939: undefined, j1939Source: undefined, attributes }); return; }
+  const id = Number.isInteger(frame.canId) ? frame.canId : 0;
+  const canId = frame.extended && Number.isInteger(frame.canId) ? id : j1939CanId(J1939_DEFAULT_PRIORITY, j1939Pgn(id), J1939_ANY_SOURCE_ADDRESS);
+  const address = j1939SourceAddress(canId); const source = address === J1939_ANY_SOURCE_ADDRESS ? undefined : address;
+  const node = source === undefined ? undefined : nodes.get(source);
+  updateFrame({ canId, extended: true, j1939: true, j1939Source: source, attributes, ...(node ? { transmitter: node } : {}) });
+}
+
 function renderFrameHeader(): void {
   if (!frame) return;
   const openList = (level: string) => () => vscode.postMessage({ type: 'openList', level });
   // Every step above the Frame links to a Frame definitions page: the workspace's, a group's, or the list this Frame is in.
-  const title = definitionPageTitle([...crumbs.map((crumb) => ({ label: crumb.label, open: crumb.level === undefined ? undefined : openList(crumb.level) })), { label: t('Frame Definitions', 'フレーム定義'), open: openList(listLevel) }, { label: `${formatCanId(frame.canId, frame.extended)} ${frame.name}` }]);
+  const nodes = nodesBySourceAddress(propertyCatalog.nodes);
+  const label = j1939FrameLabel(frame, (address) => nodes.get(address)) ?? `${formatCanId(frame.canId, frame.extended)} ${frame.name}`;
+  const title = definitionPageTitle([...crumbs.map((crumb) => ({ label: crumb.label, open: crumb.level === undefined ? undefined : openList(crumb.level) })), { label: t('Frame Definitions', 'フレーム定義'), open: openList(listLevel) }, { label }]);
   const fields = headerFields();
   const pluginOwned = frame.origin?.type === 'plugin';
-  fields.append(
-    inputField('CAN ID', formatCanId(frame.canId, frame.extended), (value) => {
-      const parsed = parseCanId(value); updateFrame(parsed ?? { canId: Number.NaN, extended: false });
-    }, { width: '108px', disabled: pluginOwned }),
-    inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%' })
-  );
-  fields.children[1].classList.add('frame-name-field');
+  const identity = identityFields(pluginOwned, nodes);
+  fields.append(...identity, inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%' }));
+  fields.children[identity.length].classList.add('frame-name-field');
   const lengthField = document.createElement('label'); lengthField.className = 'field'; lengthField.innerHTML = `<span>${t('Frame length', 'フレーム長')}</span>`;
   const length = document.createElement('select');
   lengthField.classList.add('frame-length-field');
@@ -803,6 +880,8 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
   content.querySelectorAll<HTMLSelectElement>('select[data-finite-choice]').forEach((select) => enhanceChoiceSelect(select));
   inspectSignal(inspectedSignalId);
   restoreRenderView(view);
+  // A Frame just registered: its ID is typed first.
+  if (focusIdentity) { focusIdentity = false; const input = content.querySelector<HTMLInputElement>('[data-identity-input]'); input?.focus(); input?.select(); }
   if (independent && initialSignal !== undefined) {
     const selection = initialSignal;
     initialSignal = undefined;
@@ -1529,7 +1608,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     identityRevision = message.identityRevision ?? 0;
     activationPreviewText = '';
     definitionVersion++;
-    crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? '';
+    crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; enteringSource = undefined; focusIdentity = message.focusIdentity === true;
     expandedDependencyId = undefined;
     inspectedSignalId = undefined; relationSelection.node = undefined; renderedProperties = ''; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? [];
     const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; resetHistory();

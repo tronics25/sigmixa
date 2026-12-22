@@ -164,17 +164,17 @@ test('DBC: SigMixaJ1939Source round-trips; without it the source is inferred fro
   const stored = importDbc(lines([...bo(0x0cf00400, 'A'), ...bo(0x0cf00421, 'B')], ['BA_DEF_ BO_ "SigMixaJ1939Source" INT -1 255;', 'BA_DEF_DEF_ "SigMixaJ1939Source" -1;', `BA_ "SigMixaJ1939Source" BO_ ${(0x0cf00421 | 0x80000000) >>> 0} -1;`, `BA_ "SigMixaJ1939Source" BO_ ${(0x0cf00400 | 0x80000000) >>> 0} 0;`])).frames;
   assert.deepEqual(stored.map((frame) => frame.j1939Source), [0, undefined]);
   assert.ok(!stored[0].attributes || !('SigMixaJ1939Source' in stored[0].attributes), 'kept as the field, not an attribute');
-  // Export: the source in the CAN ID (FE for any), the attribute only for a Frame with a source, ProtocolType J1939.
+  // Export: a source in the CAN ID (any source keeps the CAN ID as imported), the attribute only for a Frame with a source, ProtocolType J1939.
   const frames = [{ ...inferred[0] }, { ...inferred[2], canId: 0x18fef100 }, { ...inferred[1], j1939Source: 0x33 }];
   const text = exportDbc(frames, {}).text;
   assert.match(text, /BA_ "ProtocolType" "J1939";/);
   assert.match(text, new RegExp(`BO_ ${(0x0cf00400 | 0x80000000) >>> 0} EEC1_Engine`));
-  assert.match(text, new RegExp(`BO_ ${(0x18fef1fe | 0x80000000) >>> 0} CCVS1`));
+  assert.match(text, new RegExp(`BO_ ${(0x18fef100 | 0x80000000) >>> 0} CCVS1`));
   assert.match(text, new RegExp(`BO_ ${(0x0cf00433 | 0x80000000) >>> 0} EEC1_Retarder`));
   assert.match(text, /BA_DEF_ BO_ +"SigMixaJ1939Source" INT -1 255;/);
   assert.equal((text.match(/BA_ "SigMixaJ1939Source"/g) ?? []).length, 2);
   const again = importDbc(text).frames;
-  assert.deepEqual(again.map((frame) => [frame.name, frame.j1939, frame.j1939Source, frame.canId.toString(16)]), [['EEC1_Engine', true, 0, 'cf00400'], ['CCVS1', true, undefined, '18fef1fe'], ['EEC1_Retarder', true, 0x33, 'cf00433']]);
+  assert.deepEqual(again.map((frame) => [frame.name, frame.j1939, frame.j1939Source, frame.canId.toString(16)]), [['EEC1_Engine', true, 0, 'cf00400'], ['CCVS1', true, undefined, '18fef100'], ['EEC1_Retarder', true, 0x33, 'cf00433']]);
   assert.equal(importDbc(text).database.attributes?.ProtocolType, 'J1939');
   // A DBC without SigMixa Frames of a source writes no definition.
   assert.doesNotMatch(exportDbc([inferred[2]], {}).text, /SigMixaJ1939Source/);

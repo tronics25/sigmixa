@@ -1,3 +1,4 @@
+import { NODE_SOURCE_ADDRESS } from '../../core/frame/j1939';
 import { sameDefault } from '../../core/dbc/attributeDefinitionEdit';
 import { withAttribute } from '../../core/dbc/attributeEditing';
 import type { DbcAttributeDefinition, DbcAttributes, DbcNode } from '../../core/dbc/database';
@@ -12,7 +13,7 @@ import { emptyNote } from './commonList';
 import { el } from './valueLabelGrid';
 
 /** The node attribute J1939 DBCs keep a node's source address in (Vector's J1939 template). */
-export const SOURCE_ADDRESS = 'NmStationAddress';
+export const SOURCE_ADDRESS = NODE_SOURCE_ADDRESS;
 /** How the source address is defined when a DBC has no definition yet: a byte, 0xFE (no address) by default. */
 function sourceAddressDefinition(page: LabelPage): DbcAttributeDefinition {
   const shared = page.attributeDefinitions.find(def => sameDefault(def, { name: SOURCE_ADDRESS, objectType: 'BU_' }))?.default;

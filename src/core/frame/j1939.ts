@@ -121,3 +121,30 @@ export function pgnMatch(definitions: ReadonlyMap<string, ManualFrameDefinition>
   if (!pgn) { pgn = indexJ1939(definitions.values()); pgnIndexes.set(definitions, pgn); }
   return pgn.size ? matchJ1939(pgn, canId) : undefined;
 }
+
+/** Two hexadecimal digits of a source address. */
+export function sourceAddressText(address: number): string { return address.toString(16).toUpperCase().padStart(2, '0'); }
+/** A PGN as written in the editor: hexadecimal, at least four digits ("F004"). */
+export function pgnText(pgn: number): string { return pgn.toString(16).toUpperCase().padStart(4, '0'); }
+
+/**
+ * How a J1939 Frame is named in titles and lists: "PGN F004 EEC1", followed by its source where it has one
+ * (" · Engine" for a node that has the address, else " · SA 00"). Undefined for a Frame matched by CAN ID.
+ */
+export function j1939FrameLabel(frame: ManualFrameDefinition, nodeOfAddress?: (address: number) => string | undefined): string | undefined {
+  if (!matchesByPgn(frame) || !Number.isInteger(frame.canId)) return undefined;
+  const source = frame.j1939Source === undefined ? '' : ` · ${nodeOfAddress?.(frame.j1939Source) ?? `SA ${sourceAddressText(frame.j1939Source)}`}`;
+  return `PGN ${pgnText(j1939Pgn(frame.canId))}${frame.name ? ` ${frame.name}` : ''}${source}`;
+}
+
+/** The node attribute J1939 DBCs keep a node's source address in (Vector's J1939 template). */
+export const NODE_SOURCE_ADDRESS = 'NmStationAddress';
+/** The nodes that have a source address, by address (the first node of an address). */
+export function nodesBySourceAddress(nodes: readonly { readonly name: string; readonly attributes?: Readonly<Record<string, string | number>> }[] | undefined): ReadonlyMap<number, string> {
+  const result = new Map<number, string>();
+  for (const node of nodes ?? []) {
+    const value = node.attributes?.[NODE_SOURCE_ADDRESS]; const address = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN;
+    if (Number.isInteger(address) && address >= 0 && address <= 0xff && !result.has(address)) result.set(address, node.name);
+  }
+  return result;
+}

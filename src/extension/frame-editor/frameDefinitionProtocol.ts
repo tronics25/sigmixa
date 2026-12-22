@@ -20,7 +20,7 @@ export type FrameEditorToExtension =
 
 export type FrameEditorToWebview =
   | ClipboardText
-  | { readonly type: 'init'; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>> }
+  | { readonly type: 'init'; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>>; /** A Frame just registered: its ID field is focused and selected. */ readonly focusIdentity?: boolean }
   | { readonly type: 'valueTables'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
   | { readonly type: 'sortSignals'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
   | { readonly type: 'focusSignal'; readonly id: string }

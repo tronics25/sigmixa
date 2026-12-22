@@ -1,3 +1,4 @@
+import { j1939FrameLabel } from '../../core/frame/j1939';
 import { t } from '../i18n';
 import * as vscode from 'vscode';
 import type { FrameDefinitionStub, PluginRegistrationStub } from '../../core/project/schema';
@@ -10,7 +11,9 @@ export class FrameDefinitionsProvider implements vscode.TreeDataProvider<FrameEn
   private readonly changes = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.changes.event;
   private frames: readonly FrameDefinitionStub[] = [];
-  setItems(frames: readonly FrameDefinitionStub[]): void { this.frames = frames; this.changes.fire(); }
+  private nodes: ReadonlyMap<number, string> = new Map();
+  /** `nodes`: node names by J1939 source address, for J1939 Frames with a source. */
+  setItems(frames: readonly FrameDefinitionStub[], nodes: ReadonlyMap<number, string> = new Map()): void { this.frames = frames; this.nodes = nodes; this.changes.fire(); }
   getChildren(item?: FrameEntry): FrameEntry[] { return item ? [] : [common, ...this.frames]; }
   getTreeItem(frame: FrameEntry): vscode.TreeItem {
     if ('commonDefinitions' in frame) {
@@ -20,7 +23,7 @@ export class FrameDefinitionsProvider implements vscode.TreeDataProvider<FrameEn
       return item;
     }
     const id = formatCanId(frame.canId, frame.extended);
-    const item = new vscode.TreeItem(frame.name ? `${id}  ${frame.name}` : id);
+    const item = new vscode.TreeItem(j1939FrameLabel(frame, (address) => this.nodes.get(address)) ?? (frame.name ? `${id}  ${frame.name}` : id));
     // Layers: definitions overlay level by level (common → groups). Orange, like the other kinds' colours.
     item.iconPath = new vscode.ThemeIcon('layers', new vscode.ThemeColor('charts.orange'));
     item.contextValue = frame.origin?.type === 'plugin' ? 'sigmixa.pluginFrame' : 'sigmixa.manualFrame';

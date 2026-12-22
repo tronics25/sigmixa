@@ -1,3 +1,4 @@
+import { nodesBySourceAddress } from '../../core/frame/j1939';
 import { clipRangeLabel } from '../../core/project/schema';
 import * as vscode from 'vscode';
 import { t, errorText } from '../i18n';
@@ -192,7 +193,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   const dbcOutput = vscode.window.createOutputChannel('SigMixa DBC');
   const refreshProjectViews = () => {
-    frames.setItems(projectStore.current.frames);
+    frames.setItems(projectStore.current.frames, nodesBySourceAddress(projectStore.current.database?.nodes));
     logFiles.refresh();
     plugins.setItems(projectStore.current.plugins);
   };
