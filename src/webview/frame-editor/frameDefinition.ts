@@ -723,7 +723,7 @@ function sourceField(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): 
     return field(caption, input);
   }
   const source = frame?.j1939Source;
-  const select = document.createElement('select'); select.setAttribute('aria-label', caption); select.disabled = pluginOwned;
+  const select = document.createElement('select'); select.setAttribute('aria-label', caption); select.dataset.sourceSelect = ''; select.disabled = pluginOwned;
   const add = (value: string, text: string, selected = false) => { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = selected; select.appendChild(option); };
   add('any', t('Any', '指定なし'), source === undefined);
   for (const [address, name] of [...nodes].sort((a, b) => a[0] - b[0])) add(`sa:${address}`, `${name} (${sourceAddressText(address)})`, source === address);
@@ -1555,6 +1555,10 @@ function refreshValidation(): void {
     row.classList.toggle('invalid-row', errors.length > 0); row.title = errors.map((item) => diagnosticText(item.message, document.documentElement.lang)).join('\n');
   }
   if (diagnostics.length) content.appendChild(buildDiagnostics(diagnostics));
+  // An ID another Frame already has, as the save reports it: its field turns red too.
+  const codes = new Set(diagnostics.map((item) => item.code));
+  if (['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'].some((code) => codes.has(code))) content.querySelector('[data-identity-input]')?.setAttribute('aria-invalid', 'true');
+  if (codes.has('FRAME_PGN_DUPLICATE')) content.querySelector('select[data-source-select]')?.setAttribute('aria-invalid', 'true');
 }
 
 function sortSignalsForPageEntry(): void {
