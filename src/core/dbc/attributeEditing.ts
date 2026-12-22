@@ -1,9 +1,9 @@
-import { LONG_SYMBOL, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN } from './dbcText';
+import { J1939_SOURCE, LONG_SYMBOL, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN } from './dbcText';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcAttributes, DbcAttributeValue, DbcDatabase, DbcNodeAttributes, DbcRelationObjectType } from './database';
 
 /** Fields consumed by the editor or name conversion are reserved only on their own object type. */
 const fieldAttributes: Partial<Record<DbcAttributeObjectType, readonly string[]>> = {
-  '': ['ProtocolType'], BO_: ['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME],
+  '': ['ProtocolType'], BO_: ['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE],
   BU_: [LONG_SYMBOL.node, ORIGINAL_NAME], SG_: [LONG_SYMBOL.signal, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN], EV_: [LONG_SYMBOL.environmentVariable, ORIGINAL_NAME],
 };
 

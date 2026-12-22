@@ -152,3 +152,33 @@ test('a condition still finds a J1939 Signal by Frame name when one CAN ID has i
     assert.equal(conditionProblem('[0CF00400].[EngineSpeed] > 0', names), undefined);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('DBC: SigMixaJ1939Source round-trips; without it the source is inferred from Frames of one PGN', async () => {
+  const { importDbc, exportDbc } = await import('../src/core/dbc/dbc');
+  const lines = (frames: string[], extra: string[] = []) => ['BU_: E1 E2', ...frames, 'BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";', 'BA_DEF_DEF_ "VFrameFormat" "J1939PG";', ...extra].join('\n');
+  const bo = (canId: number, name: string) => [`BO_ ${(canId | 0x80000000) >>> 0} ${name}: 8 E1`, ' SG_ Speed : 24|16@1+ (0.125,0) [0|8031] "rpm" E2'];
+  // Two Frames of one PGN from two sources: each its own source. One alone: any source.
+  const inferred = importDbc(lines([...bo(0x0cf00400, 'EEC1_Engine'), ...bo(0x0cf00421, 'EEC1_Retarder'), ...bo(0x18fef1fe, 'CCVS1')])).frames;
+  assert.deepEqual(inferred.map((frame) => [frame.name, frame.j1939Source]), [['EEC1_Engine', 0], ['EEC1_Retarder', 0x21], ['CCVS1', undefined]]);
+  // The attribute wins: -1 is any source.
+  const stored = importDbc(lines([...bo(0x0cf00400, 'A'), ...bo(0x0cf00421, 'B')], ['BA_DEF_ BO_ "SigMixaJ1939Source" INT -1 255;', 'BA_DEF_DEF_ "SigMixaJ1939Source" -1;', `BA_ "SigMixaJ1939Source" BO_ ${(0x0cf00421 | 0x80000000) >>> 0} -1;`, `BA_ "SigMixaJ1939Source" BO_ ${(0x0cf00400 | 0x80000000) >>> 0} 0;`])).frames;
+  assert.deepEqual(stored.map((frame) => frame.j1939Source), [0, undefined]);
+  assert.ok(!stored[0].attributes || !('SigMixaJ1939Source' in stored[0].attributes), 'kept as the field, not an attribute');
+  // Export: the source in the CAN ID (FE for any), the attribute only for a Frame with a source, ProtocolType J1939.
+  const frames = [{ ...inferred[0] }, { ...inferred[2], canId: 0x18fef100 }, { ...inferred[1], j1939Source: 0x33 }];
+  const text = exportDbc(frames, {}).text;
+  assert.match(text, /BA_ "ProtocolType" "J1939";/);
+  assert.match(text, new RegExp(`BO_ ${(0x0cf00400 | 0x80000000) >>> 0} EEC1_Engine`));
+  assert.match(text, new RegExp(`BO_ ${(0x18fef1fe | 0x80000000) >>> 0} CCVS1`));
+  assert.match(text, new RegExp(`BO_ ${(0x0cf00433 | 0x80000000) >>> 0} EEC1_Retarder`));
+  assert.match(text, /BA_DEF_ BO_ +"SigMixaJ1939Source" INT -1 255;/);
+  assert.equal((text.match(/BA_ "SigMixaJ1939Source"/g) ?? []).length, 2);
+  const again = importDbc(text).frames;
+  assert.deepEqual(again.map((frame) => [frame.name, frame.j1939, frame.j1939Source, frame.canId.toString(16)]), [['EEC1_Engine', true, 0, 'cf00400'], ['CCVS1', true, undefined, '18fef1fe'], ['EEC1_Retarder', true, 0x33, 'cf00433']]);
+  assert.equal(importDbc(text).database.attributes?.ProtocolType, 'J1939');
+  // A DBC without SigMixa Frames of a source writes no definition.
+  assert.doesNotMatch(exportDbc([inferred[2]], {}).text, /SigMixaJ1939Source/);
+  // ProtocolType J1939 without Frame formats: extended Frames are J1939.
+  const network = importDbc(['BU_: E1', ...bo(0x18fef1fe, 'CCVS1'), 'BO_ 256 Std: 8 E1', 'BA_DEF_ "ProtocolType" STRING;', 'BA_ "ProtocolType" "J1939";'].join('\n')).frames;
+  assert.deepEqual(network.map((frame) => Boolean(frame.j1939)), [true, false]);
+});

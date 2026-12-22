@@ -1,9 +1,10 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
+import { J1939_ANY_SOURCE_ADDRESS, j1939CanId, j1939Pgn, j1939Priority, matchesByPgn } from '../frame/j1939';
 import { parseValueLabelRaw, validateFrameDefinition, type DbcAttributes, type DbcAttributeValue, type ManualFrameDefinition, type ManualSignalDefinition } from '../manual/manualDefinition';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcDatabase } from './database';
 import { activationModel } from '../manual/frameActivation';
 import {
-  DBC_NAME_LIMIT, FRAME_FORMATS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
+  DBC_NAME_LIMIT, FRAME_FORMATS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_SOURCE, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
 } from './dbcText';
 
 export interface DbcExportResult {
@@ -23,7 +24,7 @@ export interface DbcExportOptions {
 type Definition = { -readonly [K in keyof DbcAttributeDefinition]: DbcAttributeDefinition[K] } & { values?: string[] };
 const SOURCE = 'export.dbc';
 /** Attributes kept as Frame fields; written from those fields. */
-const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME]);
+const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE]);
 const NODE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.node, ORIGINAL_NAME]);
 const SIGNAL_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.signal, ORIGINAL_NAME]);
 const VARIABLE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.environmentVariable, ORIGINAL_NAME]);
@@ -48,7 +49,9 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   for (const frame of frames) {
     const validation = validateFrameDefinition(frame);
     if (!validation.valid) { diagnostics.push(...validation.diagnostics); continue; }
-    const dbcId = frame.extended ? frame.canId + 0x80000000 : frame.canId;
+    // A J1939 Frame's identifier holds its source: J1939_ANY_SOURCE_ADDRESS (FE) when it matches any source.
+    const canId = matchesByPgn(frame) ? j1939CanId(j1939Priority(frame.canId), j1939Pgn(frame.canId), frame.j1939Source ?? J1939_ANY_SOURCE_ADDRESS, frame.canId) : frame.canId;
+    const dbcId = frame.extended ? canId + 0x80000000 : canId;
     const name = frameName(frame.name, `Frame_${frame.canId.toString(16).toUpperCase()}`);
     nameAttribute('BO_', `${dbcId}`, LONG_SYMBOL.frame, name);
     const signalName = namer(frame.signals.map((signal) => signal.name)); const signalNames = new Map<string, string>();
@@ -135,14 +138,15 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   const defaultSendType = definitions.get('BO_ GenMsgSendType')?.default;
   const sendType = sent.length || (exported.length && typeof defaultSendType === 'string' && sendModeOfDbc(defaultSendType)) ? definitionFor('BO_', 'GenMsgSendType', undefined, () => ({ name: 'GenMsgSendType', objectType: 'BO_', valueType: 'ENUM', values: [...SEND_TYPES], default: 'NoMsgSendType' })) : undefined;
 
-  // Network
-  if (database.attributes?.ProtocolType !== undefined && typeof database.attributes.ProtocolType === 'string') {
+  // Network: J1939 Frames make the protocol J1939 where none is given.
+  const networkAttributes = exported.some(({ frame }) => matchesByPgn(frame)) && !database.attributes?.ProtocolType ? { ...database.attributes, ProtocolType: 'J1939' } : database.attributes;
+  if (networkAttributes?.ProtocolType !== undefined && typeof networkAttributes.ProtocolType === 'string') {
     definitionFor('', 'ProtocolType', undefined, () => ({ name: 'ProtocolType', objectType: '', valueType: 'STRING', default: '' }));
   }
-  if (full) attributeLines('', '', database.attributes);
+  if (full) attributeLines('', '', networkAttributes);
   else {
     if (fd && storedBusType !== undefined) attributeLine('', '', 'BusType', storedBusType);
-    if (database.attributes?.ProtocolType !== undefined) attributeLine('', '', 'ProtocolType', database.attributes.ProtocolType);
+    if (networkAttributes?.ProtocolType !== undefined) attributeLine('', '', 'ProtocolType', networkAttributes.ProtocolType);
     else if (definitions.has(' ProtocolType')) usedDefinitions.add(' ProtocolType');
   }
   if (fd && storedBusType === undefined) attributeLine('', '', 'BusType', 'CAN FD');
@@ -161,6 +165,8 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
       if (name !== undefined) attributeLine('BO_', `${dbcId}`, 'GenMsgSendType', name);
     }
     if (writeFormats) attributeLine('BO_', `${dbcId}`, 'VFrameFormat', dbcFrameFormat(frame));
+    if (matchesByPgn(frame) && frame.j1939Source !== undefined) attributeLine('BO_', `${dbcId}`, J1939_SOURCE, frame.j1939Source,
+      () => ({ name: J1939_SOURCE, objectType: 'BO_', valueType: 'INT', minimum: -1, maximum: 255, default: -1 }));
     for (const signal of frame.signals) {
       const target = `${dbcId} ${signalNames.get(signal.id)}`;
       attributeLines('SG_', target, signal.attributes, SIGNAL_NAME_ATTRIBUTES);

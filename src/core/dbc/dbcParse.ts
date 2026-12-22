@@ -3,8 +3,9 @@ import { normalizeFrameDefinition, validateFrameDefinition, type DbcAttributes, 
 import { compactDbcDatabase, type DbcAttributeDefinition, type DbcAttributeObjectType, type DbcAttributeValueType, type DbcDatabase, type DbcEnvironmentVariable, type DbcNode, type DbcSourceEncoding, type DbcValueTable } from './database';
 import { readDbcStatements, type DbcStatement } from './dbcStatements';
 import { activationModel, isMultiplexer } from '../manual/frameActivation';
+import { j1939Pgn, j1939SourceAddress, matchesByPgn } from '../frame/j1939';
 import {
-  CONSUMED_FRAME_FORMATS, frameFormatName, INDEPENDENT_SIGNALS_ID, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN, dbcDiagnostic, dbcStartToManual, decodeDbcMessageId, frameKey, sendModeOfDbc, slug, unescapeDbc,
+  CONSUMED_FRAME_FORMATS, frameFormatName, INDEPENDENT_SIGNALS_ID, J1939_SOURCE, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN, dbcDiagnostic, dbcStartToManual, decodeDbcMessageId, frameKey, sendModeOfDbc, slug, unescapeDbc,
 } from './dbcText';
 
 export interface DbcImportResult {
@@ -37,6 +38,8 @@ interface FrameBuilder {
   period?: number;
   sendType?: DbcAttributeValue;
   format?: string;
+  /** SigMixaJ1939Source: the source address; null: any source (written as -1). */
+  j1939Source?: number | null;
 }
 
 const NUMBER = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
@@ -317,6 +320,7 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
           if (!frame || frame === independent) { keep(statement, 'DBC_ATTRIBUTE_REFERENCE', `Attribute ${name} references an unknown Frame; it was kept as written.`); break; }
           if (name === 'GenMsgCycleTime') { frame.period = Number(value); break; }
           if (name === 'GenMsgSendType') { frame.sendType = value; if (typeof value !== 'string') undefinedAttribute(); break; }
+          if (name === J1939_SOURCE && definition) { const source = Number(value); frame.j1939Source = Number.isInteger(source) && source >= 0 && source <= 0xff ? source : null; break; }
           if (name === 'VFrameFormat') { const format = frameFormatName(value, definition); if (format && CONSUMED_FRAME_FORMATS[format]) { frame.format = format; break; } }
           if (isName(name, LONG_SYMBOL.frame, value)) { frameRenames.push([frame, value, name === ORIGINAL_NAME]); break; }
           undefinedAttribute(); (frame.frame.attributes ??= {})[name] = value;
@@ -425,7 +429,8 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
     if (!consumed && storedFormat === undefined && defaultFormat !== undefined) {
       (frame.attributes ??= {}).VFrameFormat = defaultFormat;
     }
-    if (format === 'J1939PG') frame.j1939 = true;
+    // A J1939 network (ProtocolType) makes its extended Frames J1939 unless a Frame format says otherwise.
+    if (format === 'J1939PG' || (format === undefined && networkAttributes.ProtocolType === 'J1939' && frame.extended)) frame.j1939 = true;
     if (consumed?.fd && frame.frameLength <= 8) frame.canFd = true;
     if ((consumed?.extended || frame.j1939) && !frame.extended) {
       const hex = frame.canId.toString(16); const before = `dbc-s-${hex}-`; frame.extended = true; frame.id = frameId(frame.canId, true);
@@ -451,6 +456,17 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
     if (builder.groups.length) frame.signalGroups = builder.groups.map((group) => ({ name: group.name, repetitions: group.repetitions, signalIds: group.signals.map((signal) => signal.id) }));
     if (builder.unsupported.length) frame.unsupportedStatements = [...builder.unsupported].sort((left, right) => sectionRank(left.keyword) - sectionRank(right.keyword) || left.index - right.index).map((statement) => statement.text);
     frames.push(normalizeFrameDefinition({ ...frame, signals }));
+  }
+  // The source of J1939 Frames: SigMixaJ1939Source, else each its own where Frames of one PGN come from different sources.
+  const byPgn = new Map<number, number[]>();
+  frames.forEach((frame, index) => { if (matchesByPgn(frame)) { const pgn = j1939Pgn(frame.canId); byPgn.set(pgn, [...byPgn.get(pgn) ?? [], index]); } });
+  for (const indexes of byPgn.values()) {
+    const several = new Set(indexes.map((index) => j1939SourceAddress(frames[index].canId))).size > 1;
+    for (const index of indexes) {
+      const stored = builders[index].j1939Source; const frame = frames[index];
+      const source = stored !== undefined ? stored ?? undefined : several ? j1939SourceAddress(frame.canId) : undefined;
+      if (source !== undefined) frames[index] = { ...frame, j1939Source: source };
+    }
   }
   const validFrames = frames.filter((frame) => {
     const validation = validateFrameDefinition(frame);

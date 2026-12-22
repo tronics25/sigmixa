@@ -14,6 +14,8 @@ export const DBC_NAME_LIMIT = 32;
 /** The name of an object whose name is no DBC identifier (such as a Japanese name): written by SigMixa next to an ASCII name, read back as the name. */
 export const ORIGINAL_NAME = 'SigMixaOriginalName';
 export const SIGNAL_ACTIVE_WHEN = 'SigMixaActiveWhen';
+/** BO_ INT -1..255: the source address a J1939 Frame matches its PGN from; -1 (the default): any source. */
+export const J1939_SOURCE = 'SigMixaJ1939Source';
 export const LONG_SYMBOL = { node: 'SystemNodeLongSymbol', frame: 'SystemMessageLongSymbol', signal: 'SystemSignalLongSymbol', environmentVariable: 'SystemEnvVarLongSymbol' } as const;
 
 /** The GenMsgSendType values written on export, in this order. */
