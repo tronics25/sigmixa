@@ -1,3 +1,5 @@
+import type { OsmMapReply, OsmMapRequest } from '../../core/map/osmTiles';
+import type { TrajectoryColorSettings, TrajectoryData, TrajectoryDataRequest } from '../../core/trajectory/trajectoryData';
 import type { DecodedExplanation } from '../../core/manual/decodedExplanation';
 import type { FrameFilter } from '../../core/frame/frameStore';
 import type { ConditionSignalName } from '../../core/condition/conditionExpression';
@@ -89,7 +91,8 @@ export interface FrameIntervalsDto {
   readonly buckets?: { readonly minMs: readonly (number | null)[]; readonly maxMs: readonly (number | null)[]; readonly meanMs: readonly (number | null)[] };
 }
 
-export interface TrajectorySeriesDefinition { readonly id: string; readonly name: string; readonly xId?: string; readonly yId?: string; readonly zId?: string; }
+/** A trajectory series: its X/Y/Z Signals, and for a GNSS trajectory its latitude/longitude/altitude Signals (each kept while the other kind is shown). */
+export interface TrajectorySeriesDefinition { readonly id: string; readonly name: string; readonly xId?: string; readonly yId?: string; readonly zId?: string; readonly latitudeId?: string; readonly longitudeId?: string; readonly altitudeId?: string; }
 
 export interface LogViewState {
   /** How times are shown, copied and exported; the date and time when undefined (and the log's start is known). */
@@ -144,10 +147,16 @@ export interface LogViewState {
   readonly trajectoryConnectGaps?: boolean;
   readonly trajectoryShowGrid?: boolean;
   readonly trajectoryShowPoints?: boolean;
+  readonly trajectoryShowLine?: boolean;
+  readonly trajectoryColor?: TrajectoryColorSettings;
   readonly trajectoryTrail?: 'all' | 'to-current' | 'last-seconds';
   readonly trajectoryTrailSeconds?: number;
   readonly trajectorySpeed?: 0.25 | 0.5 | 1 | 2 | 5;
   readonly trajectoryCoordinateSystem?: 'right' | 'left';
+  /** GNSS: the series are latitude/longitude/altitude, drawn in metres on the ground. XYZ when absent (older files). */
+  readonly trajectoryCoordinates?: 'xyz' | 'gnss';
+  /** GNSS 2D: the OpenStreetMap background is on. Off when absent. */
+  readonly trajectoryShowMap?: boolean;
   /** The 3D camera. Views saved by older versions may also hold `mirrorHorizontal`, which is ignored. */
   readonly trajectoryView?: { readonly yaw: number; readonly pitch: number; readonly zoom: number; readonly panX: number; readonly panY: number };
   /** The camera's zoom and pan follow the data and the view size (set by X/Y/Z and Reset view, cleared by zooming, panning or rotating). True when no camera is saved. */
@@ -266,6 +275,7 @@ export interface TraceDisplaySettings {
 }
 
 export type ToExtensionMessage =
+  | OsmMapRequest
   /** Text the Webview already has (Trace rows), opened in an untitled editor. */
   | { readonly type: 'openText'; readonly text: string }
   | { readonly type: 'ready' }
@@ -308,6 +318,7 @@ export type ToExtensionMessage =
   | { readonly type: 'distributionRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number }
   | { readonly type: 'stateTimelineRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number; readonly maxRuns: number }
   | { readonly type: 'signalSeriesRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly joined?: boolean; readonly range?: { readonly start: number; readonly end: number }; readonly maxPoints: number }
+  | { readonly type: 'trajectoryRequest'; readonly requestId: number; readonly viewId: string; readonly request: TrajectoryDataRequest }
   | { readonly type: 'timelineRangeRequest'; readonly requestId: number }
   | { readonly type: 'measuredSignalsRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly timestamp: number }
   | { readonly type: 'cancelAnalysis' }
@@ -328,6 +339,7 @@ export type ToExtensionMessage =
   | { readonly type: 'saveLogViewState'; readonly shown?: 'file' | 'group'; readonly state: LogViewState };
 
 export type ToWebviewMessage =
+  | OsmMapReply
   | { readonly type: 'timelineRange'; readonly requestId: number; readonly range?: { readonly start: number; readonly end: number } }
   | { readonly type: 'lastFrames'; readonly requestId: number; readonly timestamp: number; readonly values: readonly LastFrameDto[] }
   | { readonly type: 'measuredSignals'; readonly requestId: number; readonly samples: readonly MeasuredSignalDto[] }
@@ -374,4 +386,5 @@ export type ToWebviewMessage =
   | { readonly type: 'frameIntervals'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly data: FrameIntervalsDto; readonly items: readonly FrameIntervalsDto[] }
   | { readonly type: 'distribution'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly DistributionRowDto[] }
   | { readonly type: 'stateTimeline'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly StateRowDto[] }
-  | { readonly type: 'signalSeries'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly series: readonly SignalSeriesDto[] };
+  | { readonly type: 'signalSeries'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly series: readonly SignalSeriesDto[] }
+  | { readonly type: 'trajectoryData'; readonly requestId: number; readonly tracks: readonly TrajectoryData[] };

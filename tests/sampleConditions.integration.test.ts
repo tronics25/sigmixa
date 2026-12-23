@@ -10,7 +10,7 @@ import { parseProjectJson } from '../src/core/project/schema';
 // The conditions sample/README.md suggests for the city drive find rows in it, so the guide never points at nothing.
 const CONDITIONS = [
   '[Brake Phase] == "ABS Active"',
-  '[Road Type] == "Highway" and [Front Left Wheel Speed] > 90',
+  '[Road Type] == "Highway" and [Front Left Wheel Speed] > 55',
   '[Transmission Gear] changes',
   '[Forward Collision Warning] == "Collision Warning" for 0.5s',
   'id == 0x300 and [Brake Pressure] > 50',

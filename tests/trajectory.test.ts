@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advancePlayback, buildTrajectoryPoints, defaultTrajectoryView, measureTrajectory, presetTrajectoryView, projectPoint3d, trailAt, trajectoryAxisDisplayValue, trajectoryAxisEndpoints, trajectoryAxisScale, trajectoryViewFrom, fitTrajectoryView, trajectorySceneFrame, type TrajectoryViewTransform } from '../src/core/trajectory/trajectory';
+import { advancePlayback, buildTrajectoryPoints, defaultTrajectoryView, measureTrajectory, presetTrajectoryView, projectPoint3d, trailAt, trajectoryAxisDisplayValue, trajectoryAxisCorner, trajectoryAxisEndpoints, trajectoryAxisScale, trajectoryViewFrom, fitTrajectoryView, trajectorySceneFrame, type TrajectoryViewTransform } from '../src/core/trajectory/trajectory';
 
 const samples = (values: Array<[number, number]>) => values.map(([timestamp, value]) => ({ timestamp, value }));
 
@@ -116,8 +116,8 @@ test('Saved views keep only the camera; an old mirror flag is ignored', () => {
   assert.deepEqual(trajectoryViewFrom({ yaw: Number.NaN, pitch: .4 } as never), { ...defaultTrajectoryView(), pitch: .4 });
 });
 
-test('Trajectory axes use readable ticks and keep the coordinate origin visible', () => {
-  assert.deepEqual(trajectoryAxisScale([1.2, 8.7]), { minimum: 0, maximum: 10, ticks: [0, 2, 4, 6, 8, 10] });
+test('Trajectory axes use readable ticks around the data, without forcing the origin in', () => {
+  assert.deepEqual(trajectoryAxisScale([1.2, 8.7]), { minimum: 0, maximum: 10, ticks: [0, 2, 4, 6, 8, 10] }, 'rounded outwards to whole steps');
   assert.deepEqual(trajectoryAxisScale([-2.1, 2.1]).ticks, [-3, -2, -1, 0, 1, 2, 3]);
   const empty = trajectoryAxisScale([]); assert.ok(empty.minimum < 0); assert.ok(empty.maximum > 0);
   assert.deepEqual(trajectoryAxisEndpoints(-10, 20, false), { start: -10, end: 20 });
@@ -125,6 +125,25 @@ test('Trajectory axes use readable ticks and keep the coordinate origin visible'
   assert.equal(trajectoryAxisDisplayValue(-10, true), 10);
   assert.equal(trajectoryAxisDisplayValue(10, true), -10);
   assert.equal(Object.is(trajectoryAxisDisplayValue(0, true), -0), false);
+});
+
+test('Trajectory axes far from the origin span only the data', () => {
+  const near = trajectoryAxisScale([56, 56.004, 56.01]);
+  assert.ok(near.minimum <= 56 && near.maximum >= 56.01, 'the scale encloses the data');
+  assert.ok(near.minimum > 55.9 && near.maximum < 56.1, `a scale of the data's own size: ${near.minimum}..${near.maximum}`);
+  assert.ok(!near.ticks.includes(0)); assert.ok(near.ticks.length >= 3 && near.ticks.length <= 12);
+  assert.deepEqual(trajectoryAxisScale([-120, -100]), { minimum: -120, maximum: -100, ticks: [-120, -115, -110, -105, -100] });
+  const flat = trajectoryAxisScale([500, 500]); assert.ok(flat.minimum < 500 && flat.maximum > 500 && flat.minimum > 0, 'equal values are padded around themselves');
+  assert.deepEqual(trajectoryAxisScale([Number.NaN, 3, Infinity, 7]), trajectoryAxisScale([3, 7]), 'non-finite values are ignored');
+  const many = Array.from({ length: 300_000 }, (_, index) => 1000 + index % 7);
+  assert.equal(trajectoryAxisScale(many).minimum, 1000, 'a long series does not exceed the arguments of one call');
+});
+
+test('3D axes start at the corner of the data box, flipped by an inverted axis', () => {
+  const scales = { x: trajectoryAxisScale([56, 56.01]), y: trajectoryAxisScale([10, 20]), z: trajectoryAxisScale([-5, -1]) };
+  assert.deepEqual(trajectoryAxisCorner(scales, { x: false, y: false, z: false }), { x: scales.x.minimum, y: 10, z: -5 });
+  assert.deepEqual(trajectoryAxisCorner(scales, { x: true, y: false, z: true }), { x: scales.x.maximum, y: 10, z: -1 });
+  assert.notEqual(trajectoryAxisCorner(scales, { x: false, y: false, z: false }).x, 0, 'not the origin');
 });
 
 test('Trajectory measurement reports signed deltas, distance, path length, and average speed', () => {
@@ -141,7 +160,7 @@ test('Trajectory measurement reports signed deltas, distance, path length, and a
 
 test('trajectory axis ticks are decimal-exact', () => {
   const scale = trajectoryAxisScale([0.07, 0.29]);
-  assert.deepEqual(scale.ticks, [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3]);
+  assert.deepEqual(scale.ticks, [0.05, 0.1, 0.15, 0.2, 0.25, 0.3], 'from the data, not from 0');
   assert.equal(scale.maximum, 0.3);
   assert.ok(trajectoryAxisScale([7e-309]).ticks.every(Number.isFinite));
   assert.ok(Number.isFinite(trajectoryAxisScale([7e-309]).maximum));

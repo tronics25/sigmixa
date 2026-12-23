@@ -86,6 +86,10 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])
 .add-view,.add-graph{display:inline-flex;align-items:center;gap:var(--sm-space-xs)}.add-view .codicon,.add-graph .codicon{font-size:var(--sm-font-heading)}
 /* In toolbars a labelled choice reads inline, like the checkboxes beside it. */
 :is(.axis-mode,.chart-axis-mode).choice-field{flex-direction:row;align-items:center;gap:var(--sm-space-sm)}
+.trajectory-color-settings{display:grid;gap:var(--sm-space-xs);margin-block:var(--sm-space-sm)}
+.trajectory-color-settings label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--sm-space-sm)}
+.trajectory-color-settings select{min-width:0;width:100%}
+.trajectory-color-settings [hidden]{display:none}
 /* Icon buttons inside a joined group keep the standard hover shape. */
 .segmented>button.icon-button{border-radius:var(--sm-radius-control)}
 `;

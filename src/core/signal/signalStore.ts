@@ -10,6 +10,7 @@ import { compareTimes } from '../time/timeLiteral';
 import { watchedSteps } from '../storage/steps';
 import { Column, F64Column, I32Column, mergedOrder, stableOrder, U16Column, U32Column, U8Column } from '../storage/column';
 import { dropoutLimit, estimateSendMode } from '../timing/sendingPattern';
+import { canedgeValidityDefinition, trajectoryAnalysisSteps, type TrajectoryData, type TrajectoryDataRequest, type TrajectorySamples } from '../trajectory/trajectoryData';
 
 export interface SignalEventRow {
   readonly id: string;
@@ -58,6 +59,8 @@ export interface SignalStoreOptions {
    * Undefined for a Signal without a frame in the log; its own receive times are read instead.
    */
   readonly frameBreaks?: (definition: SignalDefinition) => SignalBreaks | undefined;
+  /** The receive times underlying an optionally absent, conditionally decoded Signal. */
+  readonly trajectoryFrames?: (definition: SignalDefinition) => { readonly length: number; at(index: number): number } | undefined;
 }
 
 /**
@@ -725,6 +728,63 @@ export class InMemorySignalStore {
         gaps: this.gaps(target, renderedFrom, renderedTo, item.rule, gapResolution(range, renderedTo > renderedFrom ? this.timeAt(target, renderedFrom) : undefined, renderedTo > renderedFrom ? this.timeAt(target, renderedTo - 1) : undefined, maxPoints)),
       };
     });
+  }
+
+  *trajectorySteps(request: TrajectoryDataRequest, limit: number, bounds?: TimeRange): Generator<void, readonly TrajectoryData[]> {
+    const catalog = this.catalog();
+    const sources = new Map<string, TrajectorySamples>();
+    const getSeries = (id: string): Series | undefined => {
+      const index = this.seriesIndex.get(id);
+      if (index === undefined) return undefined;
+      const series = this.seriesList[index]; this.ensureSeriesSorted(series); return series;
+    };
+    const get = (id: string): TrajectorySamples | undefined => {
+      const saved = sources.get(id); if (saved) return saved;
+      const series = getSeries(id); if (!series) return undefined;
+      const validity = canedgeValidityDefinition(series.definition, catalog);
+      const flag = validity ? getSeries(validity.id) : undefined;
+      const rule = this.breakRule(series);
+      const received = this.options.trajectoryFrames?.(series.definition);
+      let flagIndex = 0; let lastTime = -Infinity;
+      const source: TrajectorySamples = {
+        count: series.values.n, unit: series.definition.unit, guarded: validity !== undefined || received !== undefined,
+        ...(received ? { received: { count: received.length, time: index => received.at(index) } } : {}),
+        time: index => this.timeAt(series, index),
+        sample: index => {
+          const sample = this.sampleAt(series, index);
+          if (!validity) return sample;
+          if (!flag) return { ...sample, quality: 'invalid' };
+          if (lastTime === -Infinity || sample.timestamp < lastTime ||
+              flagIndex + 32 < flag.values.n && this.timeAt(flag, flagIndex + 32) < sample.timestamp) {
+            flagIndex = this.lowerBound(flag, sample.timestamp, 0, flag.values.n);
+          }
+          lastTime = sample.timestamp;
+          while (flagIndex < flag.values.n && this.timeAt(flag, flagIndex) < sample.timestamp) flagIndex++;
+          const sameRow = series.rows && flag.rows;
+          const row = sameRow ? series.rows!.a[index] : undefined;
+          for (let at = flagIndex; at < flag.values.n && this.timeAt(flag, at) === sample.timestamp; at++) {
+            if (row !== undefined && row !== NO_ROW && flag.rows!.a[at] !== row) continue;
+            return this.usable(flag, at) && flag.values.a[at] === 1 ? sample : { ...sample, quality: 'invalid' };
+          }
+          return { ...sample, quality: 'invalid' };
+        },
+        gap: (before, after) => {
+          if (after - before > rule.limit) return true;
+          if (!rule.starts?.length || !rule.ends) return false;
+          let low = 0; let high = rule.starts.length;
+          while (low < high) { const mid = (low + high) >>> 1; if (rule.starts[mid] < before - DROPOUT_EPSILON) low = mid + 1; else high = mid; }
+          return low < rule.ends.length && rule.ends[low] <= after + DROPOUT_EPSILON;
+        },
+      };
+      sources.set(id, source);
+      return source;
+    };
+    const tracks: TrajectoryData[] = [];
+    for (const axis of request.axes) {
+      if (tracks.length) yield;
+      tracks.push(yield* trajectoryAnalysisSteps(axis, request, get, limit, bounds));
+    }
+    return tracks;
   }
 
   nearest(selectedIds: readonly string[], timestamp: number, range?: TimeRange): readonly { definition: SignalDefinition; sample: SignalSample }[] {

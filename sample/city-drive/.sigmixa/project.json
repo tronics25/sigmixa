@@ -151,6 +151,104 @@
         }
       ],
       "canId": "1D0"
+    },
+    {
+      "id": "ff-1d8",
+      "name": "GNSS Position",
+      "frameLength": 12,
+      "origin": {
+        "type": "manual"
+      },
+      "expectedPeriodMs": 200,
+      "derivedSignals": [],
+      "signals": [
+        {
+          "id": "sig-gnss-latitude",
+          "name": "Latitude",
+          "unit": "deg",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 32,
+          "signedness": "signed",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1e-7,
+            "lsbText": "0.0000001",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-gnss-longitude",
+          "name": "Longitude",
+          "unit": "deg",
+          "byteOffset": 4,
+          "bitOffset": 0,
+          "lengthBits": 32,
+          "signedness": "signed",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1e-7,
+            "lsbText": "0.0000001",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-gnss-altitude",
+          "name": "Altitude",
+          "unit": "m",
+          "byteOffset": 8,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "signed",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.1,
+            "lsbText": "0.1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-gnss-fix",
+          "name": "Fix Type",
+          "unit": "",
+          "byteOffset": 10,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          },
+          "valueLabels": {
+            "0": "No Fix",
+            "2": "2D Fix",
+            "3": "3D Fix"
+          }
+        },
+        {
+          "id": "sig-gnss-satellites",
+          "name": "Satellites",
+          "unit": "",
+          "byteOffset": 11,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        }
+      ],
+      "canId": "1D8"
     }
   ],
   "plugins": [],
@@ -160,13 +258,13 @@
   "calculations": [],
   "clips": [
     {
-      "id": "clip-highway-merge",
-      "name": "Highway Merge",
+      "id": "clip-bridge-merge",
+      "name": "Bridge Merge",
       "sourcePath": "drive.asc",
       "sourceFileName": "drive.asc",
       "range": {
-        "start": 90,
-        "end": 128
+        "start": 109,
+        "end": 185
       }
     },
     {
@@ -175,8 +273,8 @@
       "sourcePath": "drive.asc",
       "sourceFileName": "drive.asc",
       "range": {
-        "start": 136,
-        "end": 152
+        "start": 215,
+        "end": 239
       }
     }
   ],
@@ -510,19 +608,22 @@
         {
           "id": "view-route",
           "kind": "trajectory",
-          "name": "Route from Above (2D)",
-          "height": 420,
+          "name": "Route on the Map (GNSS)",
+          "height": 460,
           "settings": {
             "trajectorySeries": [
               {
                 "id": "series-route",
                 "name": "Vehicle",
-                "xId": "sig-route-x",
-                "yId": "sig-route-y"
+                "latitudeId": "sig-gnss-latitude",
+                "longitudeId": "sig-gnss-longitude"
               }
             ],
-            "trajectoryXId": "sig-route-x",
-            "trajectoryYId": "sig-route-y",
+            "trajectoryCoordinates": "gnss",
+            "trajectoryColor": {
+              "mode": "value",
+              "signalId": "sig-speed"
+            },
             "trajectoryInvert": {
               "x": false,
               "y": false,

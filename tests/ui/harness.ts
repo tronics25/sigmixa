@@ -54,6 +54,8 @@ export class Harness {
       globalState: { get: <T>(_key: string, fallback?: T) => fallback, update: async () => undefined, keys: () => [], setKeysForSync: () => undefined },
       storageUri: undefined, globalStorageUri: Uri.file(path.join(workspacePath, '.global')), logUri: Uri.file(path.join(workspacePath, '.log')),
       asAbsolutePath: (relative: string) => path.join(options.buildPath, relative),
+      // As VS Code gives it: the extension's own package.json (its version names the map-tile requests).
+      extension: { packageJSON: JSON.parse(await fsp.readFile(path.join(options.buildPath, 'package.json'), 'utf8')) },
     };
     await activate(context as never);
     harness.disposables.push(...context.subscriptions);

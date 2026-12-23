@@ -2103,10 +2103,11 @@
             "trajectoryView": {
               "yaw": 5.374,
               "pitch": 0.419,
-              "zoom": 1.49,
-              "panX": -4.11,
-              "panY": 0.58
-            }
+              "zoom": 1,
+              "panX": 0,
+              "panY": 0
+            },
+            "trajectoryViewFit": true
           }
         }
       ],

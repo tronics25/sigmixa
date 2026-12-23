@@ -29,7 +29,7 @@ export interface LevelFile { readonly folder: string; readonly project: SigMixaP
 /** Names never searched for logs or levels. */
 export function isSkippedFolderName(name: string): boolean { return name.startsWith('.') || name === 'node_modules'; }
 /** Logs found by looking through the workspace's folders. */
-export function isLogFileName(name: string): boolean { return /\.(asc|blf|mf4|mdf)$/i.test(name); }
+export function isLogFileName(name: string): boolean { return /\.(asc|blf|mf4|mdf|mfc)$/i.test(name); }
 /** CSV files are logs only where added: a folder holds many CSV files that are not measurements. */
 export function isAddedOnlyLogFileName(name: string): boolean { return /\.csv$/i.test(name); }
 /** Every file that can be opened as a log. */

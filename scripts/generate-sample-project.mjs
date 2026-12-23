@@ -161,7 +161,7 @@ const basicViews = logView([
       graph('view-temperatures', 'Temperatures', ['sig-temp', 'sig-coolant-temp'], ['family:temperature']),
       stateTimeline('view-body-states', 'Body Control', ['sig-headlight', 'sig-turn-left', 'sig-turn-right', 'sig-horn', 'sig-driver-door', 'sig-passenger-door', 'sig-seatbelt']),
       distribution('view-distribution', 'Speed, Torque and Brake', ['sig-speed', 'sig-engine-speed', 'sig-engine-torque', 'sig-brake-pressure']),
-      trajectory('view-path-3d', 'Vehicle Path (3D)', [{ id: 'series-vehicle', name: 'Vehicle Position', xId: 'sig-position-x', yId: 'sig-position-y', zId: 'sig-position-z' }], { view: { yaw: 5.374, pitch: 0.419, zoom: 1.49, panX: -4.11, panY: 0.58 } }),
+      trajectory('view-path-3d', 'Vehicle Path (3D)', [{ id: 'series-vehicle', name: 'Vehicle Position', xId: 'sig-position-x', yId: 'sig-position-y', zId: 'sig-position-z' }], { view: { yaw: 5.374, pitch: 0.419, zoom: 1, panX: 0, panY: 0 } }),
     ], {
       tableSelectedIds: ['sig-speed', 'sig-engine-speed', 'sig-engine-torque', 'sig-mechanical-power', 'sig-brake-pressure', 'sig-wheel-speed-difference', 'sig-headlight', 'sig-gear-position', 'sig-object-distance', 'sig-time-to-collision', counterId, metricId,
         'sig-door-module-state', propertyRequestSignal('request'), propertyResponseSignal('p2-value'), propertyResponseSignal('p2-result'), propertyResponseSignal('p2-response-time')],
@@ -170,6 +170,12 @@ const basicViews = logView([
 
 // Measured signals are named mdf:<group>:<channel>; a CSV log's group is empty.
 const measured = (group, channel) => `mdf:${encodeURIComponent(group)}:${encodeURIComponent(channel)}`;
+// The MF4 log holds the CAN frames and the decoded values: the speed decoded from CAN and the stored one lie on each other.
+const mf4Views = { ...logView([
+    graph('view-speed-check', 'CAN Speed and Stored Speed', ['sig-speed', measured('Reference', 'Vehicle Speed')], ['family:speed']),
+    graph('view-wheels', 'Wheel Speeds (Array)', [0, 1, 2, 3].map((wheel) => measured('Chassis', `WheelSpeed[${wheel}]`)), ['family:speed']),
+    trajectory('view-position', 'Position (Structure)', [{ id: 'series-position', name: 'Position', xId: measured('Chassis', 'Position.X'), yId: measured('Chassis', 'Position.Y') }]),
+  ], { tableSelectedIds: ['sig-speed', measured('Reference', 'Vehicle Speed'), measured('Reference', 'Coolant Temperature')] }), viewStateScope: 'file' };
 const decodedViews = {
   'log:sigmixa-basic-decoded.csv': { ...logView([
     graph('view-decoded', 'Decoded Speed and Coolant Temperature', [measured('', 'Vehicle Speed'), measured('', 'Coolant Temperature')], ['family:speed', 'family:temperature']),
@@ -178,12 +184,9 @@ const decodedViews = {
     graph('view-decoded', 'Decoded Speed and Coolant Temperature', [measured('Reference', 'Vehicle Speed'), measured('Reference', 'Coolant Temperature')], ['family:speed', 'family:temperature']),
     graph('view-speed-band', 'Speed Band', [measured('Reference', 'Speed Band')], ['empty'], 200),
   ], { tableSelectedIds: [measured('Reference', 'Vehicle Speed'), measured('Reference', 'Coolant Temperature'), measured('Reference', 'Speed Band')] }), viewStateScope: 'file' },
-  // The MF4 log holds the CAN frames and the decoded values: the speed decoded from CAN and the stored one lie on each other.
-  'log:sigmixa-basic.mf4': { ...logView([
-    graph('view-speed-check', 'CAN Speed and Stored Speed', ['sig-speed', measured('Reference', 'Vehicle Speed')], ['family:speed']),
-    graph('view-wheels', 'Wheel Speeds (Array)', [0, 1, 2, 3].map((wheel) => measured('Chassis', `WheelSpeed[${wheel}]`)), ['family:speed']),
-    trajectory('view-position', 'Position (Structure)', [{ id: 'series-position', name: 'Position', xId: measured('Chassis', 'Position.X'), yId: measured('Chassis', 'Position.Y') }]),
-  ], { tableSelectedIds: ['sig-speed', measured('Reference', 'Vehicle Speed'), measured('Reference', 'Coolant Temperature')] }), viewStateScope: 'file' },
+  // The MF4 log's views, built once: the .MFC log (the same MF4, compressed by CANedge) opens with the same ones.
+  'log:sigmixa-basic.mf4': mf4Views,
+  'log:sigmixa-basic.MFC': mf4Views,
 };
 
 // The basic ASC log's own views ("This file", which it opens with): the CAN views, its Plugins and how its frames arrive.

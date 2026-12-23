@@ -393,10 +393,11 @@
             "trajectoryView": {
               "yaw": -2.3,
               "pitch": 0.45,
-              "zoom": 3,
-              "panX": -3.45,
-              "panY": 1.9
-            }
+              "zoom": 1,
+              "panX": 0,
+              "panY": 0
+            },
+            "trajectoryViewFit": true
           }
         },
         {
@@ -452,10 +453,11 @@
             "trajectoryView": {
               "yaw": -2.3,
               "pitch": 0.45,
-              "zoom": 3,
-              "panX": -3.45,
-              "panY": 1.9
-            }
+              "zoom": 1,
+              "panX": 0,
+              "panY": 0
+            },
+            "trajectoryViewFit": true
           }
         },
         {
