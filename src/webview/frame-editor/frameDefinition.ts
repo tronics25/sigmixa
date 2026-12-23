@@ -5,7 +5,7 @@ import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableR
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
 import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, nodesBySourceAddress, pgnText, sourceAddressText, usesJ1939 } from '../../core/frame/j1939';
-import { frameIdText } from '../../core/frame/frameTags';
+import { frameIdText, mergeTags, withTags } from '../../core/frame/frameTags';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
 import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
@@ -15,8 +15,9 @@ import { bitTile, BIT_TILE_STYLES } from './bitTile';
 import { field, headerFields, panelGroup } from '../shared/definitionField';
 import type { PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
 import { signalGroupFields } from './signalGroups';
-import { attributeFields, commentField, nodeField, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
+import { attributeFields, chipField, commentField, keepChipEntries, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
 import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
+import { FRAME_TAG_STYLES } from '../shared/frameTagChips';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { appendOrStop, asOneStep, bindDefinitionHistory, freeName, joinsOneStep, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
@@ -107,6 +108,16 @@ let inspectedSignalId: string | undefined;
 const relationSelection: { node?: string } = {};
 let valueTables: readonly DbcValueTable[] = [];
 let propertyCatalog: PropertyCatalog = {};
+let knownTags: readonly string[] = [];
+/** The Frame's tags as saved, and the ones the next edit starts from: as saved, or as in the save on its way. */
+let savedTags: readonly string[] = []; let baseTags: readonly string[] = [];
+/** Tags as saved now: what changed elsewhere (the list) is taken over, also into the undo history, and edits here not saved yet stay. */
+function takeTags(theirs: readonly string[]): void {
+  const base = baseTags; savedTags = baseTags = theirs; if (!frame) return;
+  const merge = (item: ManualFrameDefinition) => withTags(item, mergeTags(base, item.tags ?? [], theirs)); const next = merge(frame);
+  if (JSON.stringify(next.tags) === JSON.stringify(frame.tags)) return;
+  frame = next; history.map(merge); inspectSignal(inspectedSignalId);
+}
 let renderedProperties = '';
 let restoringCell = false;
 let lastCellKey: string | undefined;
@@ -118,11 +129,11 @@ function propertySnapshot(): string {
   const direct = frame.signals.find(item => item.id === inspectedSignalId);
   if (direct) return JSON.stringify([direct, frame.multiplexing, frame.signals.map(item => [item.id, item.name])]);
   const derived = frame.derivedSignals?.find(item => item.id === inspectedSignalId);
-  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.j1939Source, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
+  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.j1939Source, frame.transmitter, frame.extraTransmitters, frame.tags, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
 }
 function inspectSignal(id?: string, reveal = false): void {
   if (!frame) return;
-  if (id !== inspectedSignalId) relationSelection.node = undefined;
+  const same = id === inspectedSignalId; if (!same) relationSelection.node = undefined;
   inspectedSignalId = id;
   if (independent && !id) { propertiesPanel.close(); renderedProperties = ''; return; }
   if (reveal) propertiesPanel.open();
@@ -133,6 +144,7 @@ function inspectSignal(id?: string, reveal = false): void {
   if (snapshot === renderedProperties) return;
   renderedProperties = snapshot;
   const direct = frame.signals.find(item => item.id === id), derived = frame.derivedSignals?.find(item => item.id === id);
+  if (same) queueMicrotask(keepChipEntries(propertiesBody));
   propertiesBody.replaceChildren(el('h2', direct?.name ?? derived?.name ?? frame.name));
   const nodes = [...new Set([...(propertyCatalog.nodes ?? []).map(node => node.name), ...frame.signals.flatMap(signal => signal.receivers ?? []), ...(frame.extraTransmitters ?? []), ...(frame.transmitter ? [frame.transmitter] : [])])];
   const overview = t('Overview', '概要'), attrs = t('Attributes', '属性');
@@ -143,7 +155,7 @@ function inspectSignal(id?: string, reveal = false): void {
       else { inspectSignal(id); render(); }
     };
     propertiesBody.append(panelGroup(overview, commentField(direct.comment, comment => change({ comment }, true)),
-      nodeField(t('Receiving nodes', '受信ノード'), direct.receivers ?? [], nodes, receivers => change({ receivers: receivers.length ? receivers : undefined }))));
+      chipField('node', t('Receiving nodes', '受信ノード'), direct.receivers ?? [], () => nodes, receivers => change({ receivers: receivers.length ? receivers : undefined }))));
     const labels = el('div');
     renderSignalLabels(labels, direct, valueTables, edit => {
       const live = edit.source === 'individual' && !direct.labelSource;
@@ -178,7 +190,8 @@ function inspectSignal(id?: string, reveal = false): void {
     const change = (patch: Partial<ManualFrameDefinition>, live = false) => { updateFrame(patch); if (live) renderedProperties = propertySnapshot(); else { inspectSignal(); render(); } };
     const senders = [...new Set([...(frame.transmitter ? [frame.transmitter] : []), ...(frame.extraTransmitters ?? [])])];
     propertiesBody.append(
-      panelGroup(overview, nodeField(t('Sending nodes', '送信ノード'), senders, nodes, names => change({ transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined })),
+      panelGroup(overview, chipField('node', t('Sending nodes', '送信ノード'), senders, () => nodes, names => change({ transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined })),
+        chipField('tag', t('Tags', 'タグ'), frame.tags ?? [], () => knownTags, tags => change({ tags: tags.length ? tags : undefined })),
         commentField(frame.comment, comment => change({ comment }, true))),
       panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
         attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute), editDefinition }),
@@ -267,7 +280,7 @@ function derivedSummary(signal: ManualDerivedSignalDefinition): string {
   return `${signal.operation.input} · ${signal.operation.filter} · ${signal.operation.timeSeconds}s`;
 }
 
-app.innerHTML = `<style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}
+app.innerHTML = `<style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}${FRAME_TAG_STYLES}
 *{box-sizing:border-box}body{margin:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family)}.toolbar{display:flex;align-items:flex-end;gap:var(--sm-space-md);flex-wrap:wrap}
 input,select,button{min-width:0}button{cursor:pointer;background:var(--vscode-button-secondaryBackground)}button:hover{background:var(--vscode-button-secondaryHoverBackground)}.spacer{flex:1}.muted{color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}.error{color:var(--vscode-errorForeground);font-size:var(--sm-font-small)}.success{color:var(--vscode-testing-iconPassed);font-size:var(--sm-font-small)}
 .bit-heading{display:flex;align-items:center;gap:var(--sm-space-md);margin-top:var(--sm-space-xl)}.bit-heading h2{margin:0}.mux-preview{display:flex;align-items:center;gap:var(--sm-space-xs)}.mux-preview .icon{width:25px;height:25px}.mux-value{min-width:72px;text-align:center;font:var(--sm-font-small) var(--vscode-editor-font-family)}
@@ -1504,7 +1517,8 @@ function saveFrame(): void {
     return;
   }
   const revision = editRevision;
-  vscode.postMessage({ type: 'save', revision, identityRevision, frame: structuredClone(frame) });
+  vscode.postMessage({ type: 'save', revision, identityRevision, frame: structuredClone(frame), baseTags });
+  baseTags = frame.tags ?? [];
 }
 
 function signalDiagnostics(value: ManualFrameDefinition): readonly Diagnostic[] {
@@ -1616,7 +1630,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; enteringSource = undefined; focusIdentity = message.focusIdentity === true;
     expandedDependencyId = undefined;
     inspectedSignalId = undefined; relationSelection.node = undefined; renderedProperties = ''; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? [];
-    const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; resetHistory();
+    const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; savedTags = baseTags = frame.tags ?? []; knownTags = message.knownTags ?? []; resetHistory();
     widths = initialWidths(message.widths ?? saved.widths);
     fitTextColumnsOnEntry();
     editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; inspectSignal(undefined, true); render();
@@ -1649,15 +1663,17 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     frame = unlink(frame);
     history.map(unlink);
     renderedProperties = ''; inspectSignal(inspectedSignalId);
+  } else if (message.type === 'tags') {
+    knownTags = message.knownTags; takeTags(message.tags);
   } else if (message.type === 'valueTables') {
     propertyCatalog = message.catalog ?? {}; renderedProperties = ''; setValueTables(message.tables); inspectSignal(inspectedSignalId); render();
   } else if (message.type === 'sortSignals') {
     setValueTables(message.tables);
     sortSignalsForPageEntry(); inspectSignal(inspectedSignalId);
   }
-  else if (message.type === 'saveResult') { if (message.revision < editRevision ||
+  else if (message.type === 'saveResult') { if (!message.saved) baseTags = savedTags; if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
-      frame = structuredClone(message.frame); history.replaceCurrent(frame);
+      frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame);
       inspectSignal(inspectedSignalId);
     } refreshValidation(); }
 });

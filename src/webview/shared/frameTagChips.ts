@@ -23,9 +23,9 @@ export function tagChip<K extends 'span' | 'button' = 'span'>(type: FrameTagType
   return chip;
 }
 
-/** The chips of a Frame as HTML, for a page the extension renders. */
-export function frameTagsHtml(tags: FrameTags, t: (english: string, japanese: string) => string, escape: (text: string) => string): string {
-  return `<span class="frame-tags">${frameTagEntries(tags, t).map(({ type, text }) => `<span class="frame-tag is-${type}"><span class="frame-tag-text" title="${escape(text)}">${escape(text)}</span></span>`).join('')}</span>`;
+/** The chips of a Frame as HTML, for a page the extension renders; `beside` as they stand to the right of its name. */
+export function frameTagsHtml(tags: FrameTags, t: (english: string, japanese: string) => string, escape: (text: string) => string, beside = false): string {
+  return `<span class="frame-tags${beside ? ' is-beside' : ''}">${frameTagEntries(tags, t).map(({ type, text }) => `<span class="frame-tag is-${type}"><span class="frame-tag-text" title="${escape(text)}">${escape(text)}</span></span>`).join('')}</span>`;
 }
 
 const DARK = '--tag-standard:#1b4b45;--tag-standard-text:#a5efe0;--tag-extended:#6b4a10;--tag-extended-text:#ffe2a6;--tag-pgn:#5a3a78;--tag-pgn-text:#ecd9ff;--tag-node:#4d4d4d;--tag-node-text:#f0f0f0;--tag-own:#0b4a7d;--tag-own-text:#dcefff;--tag-border:transparent';
@@ -54,7 +54,7 @@ export const FRAME_TAG_STYLES = `
 .frame-tags.is-beside{justify-content:flex-end}
 .frame-tags.is-beside>:is(.is-standard,.is-extended,.is-pgn){order:3}
 .frame-tags.is-beside>.is-tag{order:0}
-.frame-tag>button.frame-tag-remove{display:inline-flex;align-items:center;justify-content:center;flex:0 0 14px;width:14px;height:14px;min-height:0;margin-right:-4px;padding:0;border:0;border-radius:var(--sm-radius-round);background:transparent;color:inherit;cursor:pointer}
+.frame-tag>button.frame-tag-remove{display:inline-flex;align-items:center;justify-content:center;flex:0 0 14px;width:14px;min-width:0;max-width:14px;height:14px;min-height:0;margin-right:-4px;padding:0;border:0;border-radius:var(--sm-radius-round);background:transparent;color:inherit;cursor:pointer}
 .frame-tag>button.frame-tag-remove:hover{background:color-mix(in srgb,currentColor 25%,transparent)}
 .frame-tag-remove .codicon{font-size:12px;line-height:1}
 `;

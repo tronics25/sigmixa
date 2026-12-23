@@ -180,3 +180,74 @@ test('right-click: tags are ticked for every selected Frame with the menu open, 
     await harness.waitFor(() => tagsOf(harness, 'ET1').includes('Drive') && tagsOf(harness, 'EEC1').includes('Drive'), 'the last press'); await harness.settle(); assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).getAttribute('aria-checked'), 'true');
   });
 });
+
+test('properties: tags are added and removed as the sending nodes are, and follow what the list changes meanwhile', async () => {
+  await withList(async (harness, _screen, list) => {
+    await row(list, 'EEC1').click(); const editor = await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.frameDefinition'), 'the Frame editor'); const page = editor.page;
+    const input = page.getByRole('combobox', { name: 'タグ', exact: true }); await input.waitFor(); const field = page.locator('.field', { has: input });
+    const shown = () => field.locator('.frame-tag-text').allTextContents(); const inFocus = () => input.evaluate((item) => item === document.activeElement);
+    assert.deepEqual(await shown(), ['Drive', '<b>bold</b>']); assert.equal(await field.locator('> span').textContent(), 'タグ');
+    // The caption, the chips, then the box, for the nodes too.
+    for (const name of ['送信ノード', 'タグ']) { const tops = await page.locator('.field', { has: page.getByRole('combobox', { name, exact: true }) }).evaluate((item) => ['span', '.frame-tags', '.property-row'].map((selector) => item.querySelector(selector)!.getBoundingClientRect().top)); assert.deepEqual([...tops].sort((left, right) => left - right), tops); }
+
+    // Known tags of every Frame are offered, not those it has. Enter adds, and the next can be typed at once.
+    await row(list, 'ET1').click({ button: 'right' }); await list.getByRole('menuitem', { name: 'タグ', exact: true }).click(); await list.getByRole('menuitem', { name: '新しいタグ…' }).click();
+    await list.getByRole('textbox', { name: '新しいタグ…' }).fill('Cooling'); await list.keyboard.press('Enter'); await harness.waitFor(() => tagsOf(harness, 'ET1').includes('Cooling'), 'Cooling saved'); await harness.settle();
+    await list.keyboard.press('Escape'); await list.keyboard.press('Escape');
+    await input.focus(); assert.deepEqual(await field.locator('datalist option').evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value)), ['Cooling']);
+    assert.equal(await page.locator('datalist').evaluateAll((items) => new Set(items.map((item) => item.id)).size === items.length), true);
+    await input.fill('検証中'); await input.press('Enter'); await until(async () => (await shown()).includes('検証中') && await inFocus(), 'the chip, with the box in focus');
+    await input.pressSequentially('Second'); await input.press('Enter'); await harness.waitFor(() => tagsOf(harness, 'EEC1').length === 4, 'both saved');
+    await input.fill('a,b'); await input.press('Enter'); assert.equal(await field.getByRole('status').textContent(), 'タグにカンマは使えません。'); await input.fill('');
+    await picture(page, 'properties');
+    await field.getByRole('button', { name: '検証中 を外す' }).click(); await harness.waitFor(() => !tagsOf(harness, 'EEC1').includes('検証中'), 'removed');
+    await until(async () => JSON.stringify(await chips(list, 'EEC1')) === JSON.stringify(['PGN', 'Engine', 'Drive', '<b>bold</b>', 'Second']), 'the list follows');
+
+    // Both at once: a tag typed in the editor and others changed in the list; what is being typed stays.
+    await input.fill('half'); await row(list, 'EEC1').click({ button: 'right' }); await list.getByRole('menuitem', { name: 'タグ', exact: true }).click(); await list.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).click();
+    await until(async () => !(await shown()).includes('Drive'), 'the editor follows'); assert.equal(await input.inputValue(), 'half');
+    await Promise.all([input.press('Enter'), list.getByRole('menuitemcheckbox', { name: 'Cooling', exact: true }).click()]);
+    await harness.waitFor(() => ['Cooling', 'Second', 'half'].every((tag) => tagsOf(harness, 'EEC1').includes(tag)) && !tagsOf(harness, 'EEC1').includes('Drive'), 'both changes kept');
+    await until(async () => { const tags = await shown(); return tags.includes('Cooling') && tags.includes('half'); }, 'both shown');
+    // Undo takes back what was done here, not what the list did.
+    await page.locator('h2').first().click(); await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await page.keyboard.press('ControlOrMeta+z');
+    await harness.waitFor(() => !tagsOf(harness, 'EEC1').includes('half') && tagsOf(harness, 'EEC1').includes('Cooling'), 'undone here only');
+    // Editing something else at the same time keeps the tags.
+    await page.getByRole('textbox', { name: 'コメント' }).first().fill('Engine speed and torque'); await list.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).click();
+    await harness.waitFor(() => (project(harness).frames.find((frame) => frame.name === 'EEC1') as { comment?: string }).comment === 'Engine speed and torque' && tagsOf(harness, 'EEC1').includes('Drive'), 'comment and tag');
+  });
+});
+
+test('the Frame definitions page has the tags in a column when wide and below the name when narrow', async () => {
+  await withList(async (harness) => {
+    await harness.execute('sigmixa.openDefinitionsPage', ''); const page = (await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.groupDefinitions'), 'the definitions page')).page; await page.locator('table').waitFor();
+    const heads = async () => (await page.locator('th[data-col]:visible').allInnerTexts()).map((text) => text.trim()); const line = page.locator('tbody tr', { hasText: 'EEC1' });
+    const visible = () => line.locator('.frame-tag:visible').evaluateAll((items) => items.map((item) => ({ text: item.textContent, box: item.getBoundingClientRect() })).sort((left, right) => left.box.top - right.box.top || left.box.left - right.box.left).map((item) => item.text));
+    await page.setViewportSize({ width: 1200, height: 800 });
+    assert.deepEqual(await heads(), ['ID', 'NAME', 'タグ', '長さ', 'Signal']); assert.equal((await line.locator('td').first().innerText()).trim(), 'F004'); assert.deepEqual(await visible(), ['Drive', '<b>bold</b>', 'Engine', 'PGN']);
+    assert.equal(new Set(await page.locator('td.table-tags .frame-tag:is(.is-standard,.is-extended,.is-pgn)').evaluateAll((items) => items.map((item) => item.getBoundingClientRect().right))).size, 1); await picture(page, 'definitions-wide');
+    await page.setViewportSize({ width: 560, height: 800 }); await until(async () => (await heads()).length === 4, 'the column gone'); assert.deepEqual(await visible(), ['PGN', 'Engine', 'Drive', '<b>bold</b>']); await picture(page, 'definitions-narrow');
+    assert.equal(await page.evaluate(() => { const box = document.querySelector('.table-scroll')!; return box.scrollWidth <= box.clientWidth; }), true, 'nothing cut off');
+  });
+});
+
+test('thousands of Frames: searching, tagging and moving stay quick', async () => {
+  const harness = await start('ja');
+  try {
+    const file = harness.file('many.dbc'); const count = 5000;
+    writeFileSync(file, ['BU_: ECU1 ECU2 ECU3', ...Array.from({ length: count }, (_, index) => `BO_ ${extended(0x10000000 + index)} Message_${index}: 8 ECU${index % 3 + 1}`), 'BA_DEF_ BO_ "SigMixaTags" STRING ;', ...Array.from({ length: count }, (_, index) => `BA_ "SigMixaTags" BO_ ${extended(0x10000000 + index)} "Group ${index % 20}";`), ''].join('\n'));
+    host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : question.kind === 'warning' ? 'Skip Duplicates' : undefined;
+    await harness.execute('sigmixa.importDbc'); await harness.waitFor(() => project(harness).frames.length > count, 'the imported Frames'); host.answer = undefined;
+    const { page } = await harness.openView('sigmixa.frames'); await until(async () => await page.locator('.frame-row').count() > count, 'every row');
+    // From the action until the browser has laid out and painted the result.
+    const measure = (action: string) => page.evaluate(async (kind) => {
+      const search = document.querySelector<HTMLInputElement>('.frame-search')!; const list = document.querySelector<HTMLElement>('.frame-list')!; const started = performance.now();
+      if (kind === 'key') { list.focus(); list.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })); } else { search.value = kind === 'clear' ? '' : 'message_49'; search.dispatchEvent(new Event('input')); }
+      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))); return performance.now() - started;
+    }, action);
+    const times = { search: await measure('search'), clear: await measure('clear'), key: await measure('key') }; console.log(JSON.stringify(times));
+    for (const [name, time] of Object.entries(times)) assert.ok(time < 1000, `${name}: ${Math.round(time)} ms`);
+    await row(page, 'Message_4999').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'タグ', exact: true }).click(); await page.getByRole('menuitemcheckbox', { name: 'Group 3', exact: true }).click();
+    await harness.waitFor(() => tagsOf(harness, 'Message_4999').includes('Group 3'), 'the tag saved'); assert.deepEqual(harness.screens.flatMap((item) => item.errors), []);
+  } finally { host.answer = undefined; await harness.close(); }
+});

@@ -11,7 +11,8 @@ export type PropertyCatalog = Pick<DbcDatabase, 'attributeDefinitions' | 'nodes'
 export type FrameEditorToExtension =
   | { readonly type: 'ready' }
   | ClipboardRequest
-  | { readonly type: 'save'; readonly revision: number; readonly identityRevision: number; readonly frame: ManualFrameDefinition }
+  | { readonly type: 'save'; readonly revision: number; readonly identityRevision: number; readonly frame: ManualFrameDefinition;
+    /** The Frame's tags as this page last had them from the extension: tags changed in the list since are kept. */ readonly baseTags: readonly string[] }
   | { readonly type: 'saveViewState'; readonly widths: Readonly<Record<string, number>> }
   /** A breadcrumb step: opens the Frame definitions page of that level ('' = the workspace). */
   | { readonly type: 'openList'; readonly level: string }
@@ -20,9 +21,11 @@ export type FrameEditorToExtension =
 
 export type FrameEditorToWebview =
   | ClipboardText
-  | { readonly type: 'init'; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>>; /** A Frame just registered: its ID field is focused and selected. */ readonly focusIdentity?: boolean }
+  | { readonly type: 'init'; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; /** Every tag in use, offered when one is typed. */ readonly knownTags?: readonly string[]; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>>; /** A Frame just registered: its ID field is focused and selected. */ readonly focusIdentity?: boolean }
   | { readonly type: 'valueTables'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
   | { readonly type: 'sortSignals'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
+  /** The Frame's tags as saved now (also from the list), and every tag in use. */
+  | { readonly type: 'tags'; readonly tags: readonly string[]; readonly knownTags: readonly string[] }
   | { readonly type: 'focusSignal'; readonly id: string }
   | { readonly type: 'tableRenamed'; readonly from: string; readonly to: string }
   | { readonly type: 'tableDeleted'; readonly name: string; readonly values: Readonly<Record<string, string>> }

@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { formatCanId } from '../../core/frame/canId';
+import { mergeTags, usedTags, withTags } from '../../core/frame/frameTags';
 import { j1939MatchKey, j1939Pgn } from '../../core/frame/j1939';
 import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition, type ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import { reconcileFrameTableReferences } from '../../core/dbc/valueTableReferences';
@@ -32,11 +33,14 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   /** A Frame registered in the workspace's own definitions, by its ID. */
   readonly onDidRegister = this.registered.event;
 
+  /** The Frame each panel shows, and the tags last sent to it. */
+  private readonly shown = new Map<vscode.WebviewPanel, { readonly frameId: string; readonly groupId?: string; tags: string }>();
   private readonly awaitingReady = new Map<vscode.WebviewPanel, ManualSignalDefinition[]>();
 
   constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore) {
     let signature = JSON.stringify(this.properties());
     this.changes = store.onDidChange(() => {
+      this.sendTags();
       const properties = this.properties();
       const next = JSON.stringify(properties);
       if (next === signature) return;
@@ -45,6 +49,18 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     });
   }
   private readonly changes: vscode.Disposable;
+
+  private knownTags(): string[] { const project = this.store.current; return usedTags([...project.frames, ...(project.analysisGroups ?? []).flatMap((group) => group.frames)]); }
+  /** Tags are also changed from the list: every open page follows, without being drawn again as a whole. */
+  private sendTags(): void {
+    if (!this.shown.size) return;
+    const knownTags = this.knownTags();
+    for (const [panel, item] of this.shown) {
+      const frame = this.awaitingReady.has(panel) ? undefined : this.frames(item.groupId).find((entry) => entry.id === item.frameId); if (!frame) continue;
+      const tags = frame.tags ?? []; const next = JSON.stringify([tags, knownTags]); if (next === item.tags) continue;
+      item.tags = next; void this.send(panel, { type: 'tags', tags, knownTags });
+    }
+  }
 
   private properties() {
     const { valueTables, attributeDefinitions, nodes } = this.store.current.database ?? {};
@@ -114,21 +130,21 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', frame.name, { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
-    this.awaitingReady.set(panel, []);
-    panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); });
+    this.awaitingReady.set(panel, []); this.shown.set(panel, { frameId, groupId, tags: '' });
+    panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); this.shown.delete(panel); });
     panel.onDidChangeViewState(({ webviewPanel }) => {
       if (webviewPanel.active) void this.send(webviewPanel, { type: 'sortSignals', ...this.properties() });
     });
     panel.webview.onDidReceiveMessage((message: FrameEditorToExtension) => {
       if (message.type === 'ready') {
-        void this.send(panel, { type: 'init', ...this.properties(), frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths(), ...(focusIdentity ? { focusIdentity } : {}) });
+        void this.send(panel, { type: 'init', ...this.properties(), knownTags: this.knownTags(), frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths(), ...(focusIdentity ? { focusIdentity } : {}) });
         for (const signal of this.awaitingReady.get(panel) ?? []) void this.send(panel, { type: 'appendSignal', signal });
         this.awaitingReady.delete(panel);
         const focus = this.pendingFocus.get(panel);
         if (focus) { void this.send(panel,{type:'focusSignal',id:focus}); this.pendingFocus.delete(panel); }
       }
       else if (message.type === 'clipboard') void answerClipboard(panel.webview, message);
-      else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, groupId);
+      else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, message.baseTags, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);
       else if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') void (async () => {
@@ -156,7 +172,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   /** Shows a definition changed elsewhere (renamed in the sidebar) in its open page. */
   reload(frameId: string, groupId?: string): void {
     const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`); const frame = this.frames(groupId).find((item) => item.id === frameId); if (!panel || !frame) return;
-    panel.title = frame.name; void this.send(panel, { type: 'init', ...this.properties(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
+    panel.title = frame.name; void this.send(panel, { type: 'init', ...this.properties(), knownTags: this.knownTags(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
   }
 
   close(frameId: string, groupId?: string): void { this.panels.get(`${groupId ?? 'common'}:${frameId}`)?.dispose(); }
@@ -165,7 +181,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
 
   dispose(): void { this.changes.dispose(); this.registered.dispose(); for (const panel of this.panels.values()) panel.dispose(); this.panels.clear(); }
 
-  private async save(panel: vscode.WebviewPanel, frameId: string, revision: number, identityRevision: number, candidate: ManualFrameDefinition, groupId?: string): Promise<void> {
+  private async save(panel: vscode.WebviewPanel, frameId: string, revision: number, identityRevision: number, candidate: ManualFrameDefinition, baseTags: readonly string[], groupId?: string): Promise<void> {
     await this.identityWrite.catch(() => undefined);
     const current = this.frames(groupId).find((frame) => frame.id === frameId);
     if (!current) return;
@@ -211,6 +227,8 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const latest = (groupId ? project.analysisGroups?.find(group => group.id === groupId)?.frames : project.frames)
           ?.find(item => item.id === frameId);
         frame = normalizeFrameDefinition({ ...currentIdentity(), id: frameId, origin: latest?.origin ?? current.origin });
+        // Tags put on or taken off in the list since the page last had them are kept.
+        frame = withTags(frame, mergeTags(template ? [] : baseTags, frame.tags ?? [], latest?.tags ?? []));
         const previous = new Set(nodesOf(latest ?? current));
         const added = [...new Set(nodesOf(frame))].filter((name): name is string => !!name && !previous.has(name));
         const oldSignals = new Map(latest?.signals.map(signal => [signal.id, signal]));

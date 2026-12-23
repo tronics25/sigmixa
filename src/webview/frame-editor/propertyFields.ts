@@ -8,6 +8,8 @@ import type { PropertyCatalog } from '../../extension/frame-editor/frameDefiniti
 import { iconButton } from '../shared/iconButton';
 import { addRowButton } from './frameTable';
 import { t } from '../shared/i18n';
+import { tagChip } from '../shared/frameTagChips';
+import { parseTag, TAG_LENGTH_LIMIT, TAGS_PER_FRAME_LIMIT } from '../../core/frame/frameTags';
 import { button, el } from './valueLabelGrid';
 import { definitionPanel } from './definitionPanel';
 import { definitionKey } from './attributeDefinitionFields';
@@ -19,21 +21,44 @@ export function commentField(value: string | undefined, update: (text: string | 
   return field(t('Comment', 'コメント'), input);
 }
 
-export function nodeField(caption: string, names: readonly string[], available: readonly string[], update: (names: string[]) => void): HTMLElement {
-  const group = el('div'), chips = el('div');
+let listId = 0;
+/** Names as chips (sending or receiving nodes, or the Frame's own tags), each with a ✕, and a text box that adds one. */
+export function chipField(type: 'node' | 'tag', caption: string, names: readonly string[], available: () => readonly string[], update: (names: string[]) => void): HTMLElement {
+  const group = el('div'); group.className = 'field'; const chips = el('div'); chips.className = 'frame-tags'; chips.hidden = !names.length;
+  const entry = el('input'); entry.setAttribute('aria-label', caption); entry.dataset.chipEntry = caption;
+  // The box keeps the keyboard, also when the panel is drawn again (keepChipEntries): several are added in a row.
+  const change = (next: string[]) => { entry.focus({ preventScroll: true }); update(next); };
   for (const name of names) {
-    const remove = iconButton(button('', () => update(names.filter(item => item !== name))), 'close', t('Remove ' + name, name + ' を外す'));
-    const chip = el('span', name); chip.className = 'property-chip'; chip.append(remove); chips.append(chip);
+    const chip = tagChip(type, name);
+    const remove = iconButton(button('', () => change(names.filter(item => item !== name))), 'close', t('Remove ' + name, name + ' を外す'));
+    remove.classList.add('frame-tag-remove'); chip.append(remove); chips.append(chip);
   }
-  const list = el('datalist'); list.id = 'frame-node-choices';
-  for (const name of available) if (!names.includes(name)) list.append(new Option(name));
-  const entry = el('input'); entry.setAttribute('list', list.id);
-  const add = () => { const name = entry.value.trim(); if (name && !names.includes(name)) update([...names, name]); };
-  entry.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); add(); } };
+  const list = el('datalist'); list.id = 'chip-choices-' + ++listId; entry.setAttribute('list', list.id);
+  const offer = () => list.replaceChildren(...available().filter(name => !names.includes(name)).map(name => new Option(name)));
+  offer(); entry.onfocus = offer;
+  const status = el('small'); status.setAttribute('role', 'status'); status.className = 'new-attribute-status'; status.hidden = true;
+  const problem = (text?: string) => { status.textContent = text ?? ''; status.hidden = !text; if (text) entry.setAttribute('aria-invalid', 'true'); else entry.removeAttribute('aria-invalid'); };
+  entry.oninput = () => problem();
+  const add = () => {
+    const typed = entry.value.trim(); if (!typed) return;
+    if (type === 'tag' && typed.includes(',')) { problem(t('A tag cannot contain a comma.', 'タグにカンマは使えません。')); return; }
+    const name = type === 'tag' ? parseTag(typed) : typed;
+    if (!name) { problem(t('This cannot be used as a tag.', 'タグに使えない文字です。')); return; }
+    entry.value = ''; if (!names.includes(name)) change([...names, name]);
+  };
+  // Enter while an IME converts only confirms the conversion.
+  entry.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); add(); } };
   const action = button(t('Add', '追加'), add);
-  const row = el('div'); row.className = 'property-row';
-  row.append(field(caption, entry), action); group.append(chips, row, list);
+  if (type === 'tag') { entry.maxLength = TAG_LENGTH_LIMIT; entry.disabled = action.disabled = names.length >= TAGS_PER_FRAME_LIMIT; }
+  const row = el('div'); row.className = 'property-row'; row.append(entry, action);
+  group.append(el('span', caption), chips, row, status, list);
   return group;
+}
+/** Remembers what is typed in the chip fields and which has the keyboard; the result puts both back after a redraw. */
+export function keepChipEntries(host: HTMLElement): () => void {
+  const entries = () => Array.from(host.querySelectorAll<HTMLInputElement>('[data-chip-entry]'));
+  const kept = entries().filter(entry => entry.value || entry === document.activeElement).map(entry => ({ name: entry.dataset.chipEntry, value: entry.value, focused: entry === document.activeElement }));
+  return () => { for (const item of kept) { const entry = entries().find(next => next.dataset.chipEntry === item.name); if (entry) { entry.value = item.value; if (item.focused) entry.focus({ preventScroll: true }); } } };
 }
 
 /**
@@ -128,7 +153,6 @@ export function parseChoices(text: string): string[] | undefined {
   return entries.length && entries.every(([raw], index) => raw === BigInt(index)) ? entries.map(([, label]) => label) : undefined;
 }
 
-let listId = 0;
 /** What the add row gives back: a defined attribute with its value, or a new one to define. */
 type AddedAttribute = { readonly definition: DbcAttributeDefinition; readonly value: DbcAttributeValue } | { readonly define: NewAttribute };
 /**
