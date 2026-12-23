@@ -123,10 +123,11 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
 
     // An ID that cannot be is red on the card of either colour, and is not saved.
     const red = () => id.evaluate((item) => [item.getAttribute('aria-invalid'), getComputedStyle(item).boxShadow !== 'none']);
+    const right = async () => { await id.fill('18FF1234'); await id.press('Enter'); await until(async () => (await red())[0] === null, 'a right ID is not red'); };
     await id.fill('1B0'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'a used ID is red'); assert.deepEqual(await red(), ['true', true]); await picture(page, 'header-error-standard');
-    await id.fill('18FF50E5'); await id.press('Enter'); await until(async () => (await state()).card === 'extended' && (await red())[0] === 'true', 'a used extended ID is red'); assert.deepEqual(await red(), ['true', true]); await picture(page, 'header-error-extended');
-    await id.fill('FFFFFFFFF'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'an impossible ID is red'); assert.equal(saved(), '18FF1234');
-    await id.fill('18FF1234'); await id.press('Enter'); await until(async () => (await red())[0] === null, 'right again');
+    await right(); await id.fill('18FF50E5'); await id.press('Enter'); await until(async () => (await state()).card === 'extended' && (await red())[0] === 'true', 'a used extended ID is red'); assert.deepEqual(await red(), ['true', true]); await picture(page, 'header-error-extended');
+    await right(); await id.fill('FFFFFFFFF'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'an impossible ID is red'); assert.equal(saved(), '18FF1234');
+    await right();
 
     // The arrow keys switch the kind, and the keyboard focus stays on it.
     await kinds.getByRole('button', { name: 'CAN ID' }).focus(); await page.keyboard.press('ArrowRight'); await until(async () => (await state()).card === 'pgn', 'PGN');
@@ -139,7 +140,7 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
 
     // Wide, Multiplexing ends the row; narrow, the fields wrap inside the card.
     const edges = () => card.evaluate((item) => { const own = item.getBoundingClientRect(); const fields = [...item.children].map((field) => field.getBoundingClientRect()); return { right: own.right - fields.at(-1)!.right, inside: fields.every((field) => field.left >= own.left && field.right <= own.right && field.bottom <= own.bottom), lines: new Set(fields.map((field) => Math.round(field.bottom))).size, heights: [...item.querySelectorAll('input:not([type=checkbox]),select')].map((control) => control.getBoundingClientRect().height) }; });
-    await page.setViewportSize({ width: 1700, height: 620 }); const wide = await edges(); assert.equal(wide.lines, 1); assert.equal(await captionTops(), 1, 'the captions in line'); assert.ok(Math.abs(wide.right - 13) < 1, `${wide.right}`); assert.deepEqual([...new Set(wide.heights)], [26]);
+    await page.setViewportSize({ width: 1700, height: 620 }); const wide = await edges(); assert.equal(wide.lines, 1); assert.equal(await captionTops(), 1, 'the captions in line'); assert.ok(Math.abs(wide.right - 13) < 1, `${wide.right}`); assert.deepEqual([...new Set(wide.heights)], [28]);
     await page.setViewportSize({ width: 520, height: 760 }); const narrow = await edges(); assert.ok(narrow.lines > 1 && narrow.inside, JSON.stringify(narrow)); await picture(page, 'header-narrow');
 
     // High contrast: no tint, the outline and the shapes remain.
@@ -151,6 +152,32 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
     const before = harness.screens.length; await row(list, 'Property Request').click(); const own = (await harness.waitFor(() => harness.screens[before], 'its editor')).page; await own.locator('.frame-card').waitFor();
     assert.deepEqual(await own.getByRole('group', { name: 'ID の種類' }).getByRole('button').evaluateAll((items) => items.map((item) => (item as HTMLButtonElement).disabled)), [true, true]); assert.equal(await own.getByRole('textbox', { name: 'CAN ID', exact: true }).isDisabled(), true); assert.equal(await own.locator('.frame-card').getByText('が提供').isVisible(), true);
   });
+});
+
+test('Frame editor: every field of the card is a little larger alike, and no value or choice is cut off', async () => {
+  for (const language of ['ja', 'en'] as const) await withList(async (harness, _screen, list) => {
+    await row(list, 'Environmental Status').click(); const { page } = await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.frameDefinition'), 'the Frame editor'); await page.locator('.frame-card').waitFor();
+    await page.setViewportSize({ width: 1700, height: 620 }); await page.addStyleTag({ content: `html{${THEMES.dark}} body{font-family:var(--vscode-font-family)}` });
+    const sizes = () => page.evaluate(() => {
+      const card = document.querySelector('.frame-card')!; const pen = document.createElement('canvas').getContext('2d')!;
+      const controls = [...card.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input:not([type=checkbox]),select')]; const size = (item: Element) => `${getComputedStyle(item).fontSize} ${item.getBoundingClientRect().height}`;
+      const cut = controls.filter((item) => {
+        const width = item.getBoundingClientRect().width;
+        // A select wants the width of its longest choice; an ID its most and widest digits.
+        if (item instanceof HTMLSelectElement) { const copy = item.cloneNode(true) as HTMLElement; copy.style.cssText = 'position:absolute;width:auto'; item.after(copy); const needed = copy.getBoundingClientRect().width; copy.remove(); return needed > width + .5; }
+        const style = getComputedStyle(item); pen.font = style.font; const text = 'identityInput' in item.dataset ? (document.querySelector('.frame-card.is-pgn') ? '3DDDD' : '1DDDDDDD') : item.value;
+        return pen.measureText(text).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 2 > width;
+      }).map((item) => item.closest('.field')!.textContent);
+      const captions = [...card.querySelectorAll('.field > span:first-child')];
+      return { controls: [...new Set([...controls, card.querySelector('.check-field')!].map(size))], captions: [...new Set(captions.map((item) => getComputedStyle(item).fontSize))], twoLines: captions.some((item) => item.getBoundingClientRect().height > 17), cut, others: [size(document.querySelector('.frame-kind-switch button')!)] };
+    });
+    // The narrowest card that holds the fields in one line, about as wide as with type of 13 px (English: up to 6 px more).
+    const least = () => page.evaluate(() => { const card = document.querySelector<HTMLElement>('.frame-card')!; for (let width = 1200; width > 300; width--) { card.style.width = `${width}px`; if (new Set([...card.children].map((item) => Math.round(item.getBoundingClientRect().bottom))).size > 1) { card.style.width = ''; return width + 1; } } return 0; });
+    const expected = { controls: ['14px 28'], captions: ['12px'], twoLines: false, cut: [], others: ['13px 26'] };
+    const widths: number[] = [];
+    assert.deepEqual(await sizes(), expected); widths.push(await least()); await page.locator('[data-choice-value=pgn]').click(); await page.locator('.frame-card.is-pgn').waitFor(); await page.locator('select[data-source-select]').selectOption('any'); await harness.settle(200); assert.deepEqual(await sizes(), expected); widths.push(await least());
+    console.log(`${language}: one line from ${widths.join(' / ')} px`); const limits = language === 'ja' ? [862, 938] : [955, 1029]; widths.forEach((width, index) => assert.ok(width <= limits[index], `${language}: ${width} > ${limits[index]}`));
+  }, language);
 });
 
 test('search and filters: any of a kind of tag, all kinds together; closed, the chosen chips and the count stay', async () => {
