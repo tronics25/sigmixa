@@ -7,6 +7,7 @@ html,body{height:100%}
 body{padding:0;overflow:hidden;background:var(--vscode-sideBar-background,var(--vscode-editor-background));color:var(--vscode-sideBar-foreground,var(--vscode-foreground));font-size:var(--vscode-font-size,13px)}
 #app{display:flex;flex-direction:column;height:100%}
 [hidden]{display:none!important}
+.visualize-context-menu{box-sizing:border-box;min-width:min(220px,calc(100vw - 8px))}
 input.frame-search{flex:none;margin:var(--sm-space-2xs) 8px 0 18px}
 .frame-search::-webkit-search-cancel-button{cursor:pointer}
 .filter-toggle{flex:none;display:flex;justify-content:flex-end;padding:var(--sm-space-2xs) 8px;--sm-icon-button-size:18px}

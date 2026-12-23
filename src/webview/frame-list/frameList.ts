@@ -4,7 +4,7 @@
  */
 import { FRAME_KINDS, normalizeTags, parseTag, sortedNames, TAG_LENGTH_LIMIT, TAGS_PER_FRAME_LIMIT, type FrameKind } from '../../core/frame/frameTags';
 import type { FrameListRow, FrameListToExtension, FrameListToWebview } from '../../extension/sidebar/frameListProtocol';
-import { limitDefaultContextMenu, showActionMenu } from '../shared/contextMenu';
+import { limitDefaultContextMenu, showActionMenu, type ActionMenuSection } from '../shared/contextMenu';
 import { CONTEXT_MENU_STYLES } from '../shared/contextMenuStyles';
 import { COMPONENT_STYLES, DESIGN_TOKENS } from '../shared/designTokens';
 import { frameKindIcon, frameKindLabel } from '../shared/frameKindIcon';
@@ -253,35 +253,38 @@ function applyTag(ids: readonly string[], tag: string, on: boolean): void {
   rows = rows.map((row) => !targets.has(row.id) || row.tags.includes(tag) === on ? row : { ...row, tags: on ? normalizeTags([...row.tags, tag]) : row.tags.filter((item) => item !== tag) });
   post({ type: 'tag', request: lastRequest, ids, tag, on }); update();
 }
-function tagItems(ids: readonly string[], offered: Set<string>): (ViewContextAction | null)[] {
-  const targets = new Set(ids); const chosen = rows.filter((row) => targets.has(row.id));
-  // A tag taken off its last Frame stays in the open menu, so it can be put back.
-  for (const tag of [...knownTags, ...rows.flatMap((row) => row.tags)]) offered.add(tag);
-  const full = (tag?: string) => chosen.some((row) => row.tags.length >= TAGS_PER_FRAME_LIMIT && (tag === undefined || !row.tags.includes(tag)));
-  const items = sortedNames(offered).map((tag): ViewContextAction => {
-    const having = chosen.filter((row) => row.tags.includes(tag)).length; const all = having > 0 && having === chosen.length;
-    return { label: tag, icon: 'blank', checked: all ? true : having ? 'mixed' : false, keepOpen: true, enabled: all || !full(tag), run: () => applyTag(ids, tag, !all) };
-  });
-  return [...items, ...(items.length ? [null] : []), {
+/** The tags in the menu of the Frames `ids`, and the way to add one. */
+function tagSection(ids: readonly string[]): ActionMenuSection {
+  const offered = new Set<string>(); const targets = new Set(ids); const chosen = () => rows.filter((row) => targets.has(row.id));
+  const full = (tag?: string) => chosen().some((row) => row.tags.length >= TAGS_PER_FRAME_LIMIT && (tag === undefined || !row.tags.includes(tag)));
+  const items = () => {
+    // A tag taken off its last Frame stays in the open menu, so it can be put back.
+    for (const tag of [...knownTags, ...rows.flatMap((row) => row.tags)]) offered.add(tag);
+    const frames = chosen();
+    return sortedNames(offered).map((tag): ViewContextAction => {
+      const having = frames.filter((row) => row.tags.includes(tag)).length; const all = having > 0 && having === frames.length;
+      return { label: tag, icon: 'blank', checked: all ? true : having ? 'mixed' : false, keepOpen: true, enabled: all || !full(tag), run: () => applyTag(ids, tag, !all) };
+    });
+  };
+  const last = (): ViewContextAction => ({
     label: t('New Tag…', '新しいタグ…'), icon: 'add', enabled: !full(), run: () => undefined,
     input: { maxLength: TAG_LENGTH_LIMIT, submit: (text) => {
       if (text.includes(',')) return t('A tag cannot contain a comma.', 'タグにカンマは使えません。');
       const tag = parseTag(text); if (!tag) return t('This cannot be used as a tag.', 'タグに使えない文字です。');
       applyTag(ids, tag, true); return undefined;
     } },
-  }];
+  });
+  return { title: t('Tags', 'タグ'), items, last };
 }
 function openMenu(id: string, x: number, y: number): void {
   const row = rows.find((item) => item.id === id); const targets = targetsOf(id);
   const actions: (ViewContextAction | null)[] = [{ label: t('Export Frame Definitions to DBC', 'フレーム定義をDBCへエクスポート'), icon: 'export', run: () => post(row ? { type: 'export', id } : { type: 'export' }) }];
   if (row) {
-    const offered = new Set<string>();
-    actions.push({ label: t('Tags', 'タグ'), icon: 'tag', submenu: () => tagItems(targets, offered), run: () => undefined });
     if (!row.plugin) actions.push(null, ...(targets.length === 1 ? [{ label: t('Rename…', '名前を変更…'), icon: 'edit', run: () => post({ type: 'rename', id }) }] : []),
       { label: t('Delete CAN Frame', 'CANフレームを削除'), icon: 'trash', run: () => post({ type: 'delete', ids: targets }) });
   }
   focusRow(id, false); list.classList.add('has-menu');
-  showActionMenu(actions, row ? labelOf(row) : t('Common Definitions', '共通定義'), x, y, list, { onClose: () => list.classList.remove('has-menu') });
+  showActionMenu(actions, row ? labelOf(row) : t('Common Definitions', '共通定義'), x, y, list, { onClose: () => list.classList.remove('has-menu'), ...(row ? { section: tagSection(targets) } : {}) });
 }
 list.addEventListener('contextmenu', (event) => {
   event.preventDefault(); let id = rowOf(event.target); let { clientX: x, clientY: y } = event;

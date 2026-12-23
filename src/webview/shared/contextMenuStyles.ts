@@ -9,6 +9,9 @@ export const CONTEXT_MENU_STYLES = `
 .visualize-context-menu button:disabled:not(.is-full){color:inherit}
 .visualize-context-menu button:disabled{opacity:.4;background:transparent;cursor:default}
 .visualize-context-menu button.is-kept-open>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.visualize-context-menu.is-by-key button:hover:not(:focus){background:transparent;color:inherit}
+.context-menu-heading{padding:var(--sm-space-2xs) var(--sm-space-md);font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground)}
+.context-menu-entries{overflow:hidden auto;overscroll-behavior:contain}.context-menu-entries>button{box-sizing:border-box;height:28px}
 .context-menu-input{box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--sm-space-md);min-height:28px;padding:0 var(--sm-space-md)}
 .context-menu-input>.codicon{flex:0 0 16px;font-size:var(--sm-font-heading)}
 .context-menu-input>input{flex:1 1 0;min-width:0;height:var(--sm-control-height-compact)!important;padding:0 var(--sm-space-xs);font-size:var(--sm-font-small)!important;border:1px solid var(--vscode-focusBorder);outline:none!important}

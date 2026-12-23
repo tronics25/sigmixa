@@ -5,9 +5,9 @@ export interface ViewContextAction {
   readonly enabled?: boolean;
   /** 'mixed': true of only some of what the menu acts on. */
   readonly checked?: boolean | 'mixed';
-  /** Choosing it leaves the menu open, with the items of its submenu shown as they are now. */
+  /** In a section of a menu: choosing it leaves the menu open, with the section shown as it is now. */
   readonly keepOpen?: boolean;
-  /** Choosing it turns the item into a text box. `submit` takes what was typed on Enter, or says why it cannot. */
+  /** In a section of a menu: choosing it turns the item into a text box. `submit` takes what was typed on Enter, or says why it cannot. */
   readonly input?: { readonly maxLength?: number; readonly submit: (text: string) => string | undefined };
   /** Shown in red with this explanation: the action goes past a limit (a Frame without free bits) and still runs. */
   readonly warning?: string;
