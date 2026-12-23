@@ -69,6 +69,15 @@
 - Large DBC files import faster: value labels were looked up in time growing with the square of the file size.
 - Projects without DBC data are saved exactly as before.
 
+## 2.7.0 - 2026-12-13
+
+- Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.
+- Draw GNSS routes as trajectories, in Visualize and on the comparison screen. Set **Coordinates** to **GNSS** and choose latitude and longitude Signals of one frame for a 2D route; add an altitude Signal for 3D. The route is drawn to scale in metres east and north, with a scale bar, and **Z** looks at it from above. In 3D the camera stays between level and straight above. Positions outside ±90° latitude or ±180° longitude are left out, and a ⚠ on the series' legend entry says how many. CANedge logs decoded with the CAN9 DBC use its position, altitude and IMU validity flags.
+- Show an OpenStreetMap background under a GNSS route with **Background map (OpenStreetMap)** in the drawing settings. It is off by default. The first time you turn it on, SigMixa asks before it downloads map tiles, because the area you view is sent to OpenStreetMap. In 2D the map fills the plot; in 3D it lies on the ground under the route. Saved images and HTML reports carry the map's attribution.
+- Trajectory axes now cover the data's own range instead of always reaching 0, so a route far from the origin, such as 56.00 to 56.01, gets a scale of its own. 2D trajectories can be zoomed and panned like 3D ones, and the axis values follow what is in view.
+- Color a trajectory by elapsed time, a Signal's value or state, point density or speed, and turn its line and its data points on or off separately. Parts without a color value, or where a multiplexed color Signal is not sent, are drawn in gray, also in HTML reports. A route breaks where a multiplexed position Signal is not sent.
+- Fixed power-of-two Scale values dropping the fraction: RAW 5 with Scale 0.5 now gives 2.5, not 2. The value is RAW × Scale + Offset, rounded once at the end.
+
 ## 2.6.0 - 2026-12-01
 
 - Added **condition search**. Write a condition such as `[Engine].[Speed] > 3000 and [Gear] == "D"` to find the moments it holds. Name a Signal as `[Frame].[Signal]` (or `[Signal]` when only one Frame has that name), compare with `>` `>=` `<` `<=` `==` `!=`, test for a change with `changes`, combine with `and`, `or` and `not`, and add `for 3s` to require that it lasts. Frame fields such as `id`, `ch`, `dir`, `dlc`, `data[n]` and `time` can be used too. While you type, the box offers Signal names, comparisons and values, and a condition that cannot be used is marked with the reason. A form under the box builds the same condition without typing.

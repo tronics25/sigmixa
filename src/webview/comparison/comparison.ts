@@ -1,3 +1,4 @@
+import { receiveMapConsent } from '../shared/osmTileLayer';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { bindSidePanelResizer } from '../shared/sidePanelResizer';
 import { isTextEditing } from '../shared/keyboard';
@@ -104,13 +105,14 @@ const addGraphButton = app.querySelector<HTMLButtonElement>('.add-graph')!;
 addGraphButton.setAttribute('aria-haspopup', 'menu');
 addGraphButton.addEventListener('click', () => {
   const rect = addGraphButton.getBoundingClientRect();
-  showActionMenu([...(['graph', 'trajectory'] as const).map((kind) => ({ label: kind === 'graph' ? t('Time series', '時系列') : t('Trajectory', '軌跡'), icon: kind === 'graph' ? 'graph-line' : 'compass', run: () => addGraph(kind) })), ...comparisonParts.moreViews.map((view) => ({ label: view.label, icon: view.icon, run: () => addGraph(view.kind, view) }))], t('Add view', 'ビューを追加'), rect.left, rect.bottom + 4, addGraphButton, { trigger: addGraphButton });
+  // A trajectory is offered by the coordinates it starts with (XYZ or GNSS); its graph settings switch between them later.
+  showActionMenu([{ label: t('Time series', '時系列'), icon: 'graph-line', run: () => addGraph('graph') }, { label: t('Trajectory (XYZ)', '軌跡（XYZ）'), icon: 'compass', run: () => addGraph('trajectory') }, { label: t('Trajectory (GNSS)', '軌跡（GNSS）'), icon: 'globe', run: () => addGraph('trajectory', undefined, true) }, ...comparisonParts.moreViews.map((view) => ({ label: view.label, icon: view.icon, run: () => addGraph(view.kind, view) }))], t('Add view', 'ビューを追加'), rect.left, rect.bottom + 4, addGraphButton, { trigger: addGraphButton });
 });
-function addGraph(kind: NonNullable<ComparisonGraphDefinition['kind']>, more?: MoreView): void {
+function addGraph(kind: NonNullable<ComparisonGraphDefinition['kind']>, more?: MoreView, gnss = false): void {
   if (!comparison) return;
-  const base = more?.label ?? (kind === 'graph' ? t('Graph', 'グラフ') : t('Trajectory', '軌跡'));
+  const base = more?.label ?? (kind === 'graph' ? t('Graph', 'グラフ') : gnss ? t('Trajectory (GNSS)', '軌跡（GNSS）') : t('Trajectory', '軌跡'));
   let index = comparison.graphs.filter((graph) => (graph.kind ?? 'graph') === kind).length + 1; while (comparison.graphs.some((graph) => graph.name === `${base} ${index}`)) index++;
-  const definition: ComparisonGraphDefinition = { id: crypto.randomUUID(), kind, name: `${base} ${index}`, signalIds: [], ...more?.settings() };
+  const definition: ComparisonGraphDefinition = { id: crypto.randomUUID(), kind, name: `${base} ${index}`, signalIds: [], ...(gnss ? { trajectoryCoordinates: 'gnss' as const } : {}), ...more?.settings() };
   comparison = { ...comparison, graphs: [...comparison.graphs, definition] }; persist();
   const card = addCard(definition); selectGraph(card, true); card.element.scrollIntoView({ block: 'nearest' }); card.focusHeader();
 }
@@ -137,7 +139,13 @@ const host: GraphHost = {
   refreshMeasured: () => measured.update(cards.flatMap((card) => card.markerQueries())),
   hoverTime: () => hoverTime,
   setHoverTime: (time) => { if (time === hoverTime) return; hoverTime = time; cards.forEach((card) => card.scheduleDraw()); },
-  requestSeries: (graphId, signalIds, maxPoints, joined, ranges) => { const requestId = ++requestCounter; pendingSeries.set(requestId, graphId); post({ type: 'seriesRequest', requestId, graphId, signalIds, maxPoints, joined, ranges }); return requestId; },
+  requestSeries: (graphId, signalIds, maxPoints, joined, ranges, trajectory) => {
+    if (trajectory) for (const [id, pendingGraph] of pendingSeries) if (pendingGraph === graphId) pendingSeries.delete(id);
+    const requestId = ++requestCounter;
+    pendingSeries.set(requestId, graphId);
+    post({ type: 'seriesRequest', requestId, graphId, signalIds, maxPoints, joined, ranges, trajectory });
+    return requestId;
+  },
   changed: (card) => { if (!comparison) return; comparison = { ...comparison, graphs: comparison.graphs.map((graph) => graph.id === card.id ? card.definition : graph) }; persist(); if (card.id === selectedGraphId) updateOptionsHeading(); },
   colorsChanged: () => { persist(); cards.forEach((card) => card.draw()); },
   select: (card, reveal) => selectGraph(card, reveal),
@@ -149,6 +157,8 @@ const host: GraphHost = {
   insertAfter: (card, next) => insertGraphs(card, next),
   showMenu: (actions: readonly (ViewContextAction | null)[], label, x, y, returnFocus) => showActionMenu(actions, label, x, y, returnFocus, { scroller: list }),
   saveImage: (pngDataUrl, svg) => post({ type: 'saveComparisonImage', pngDataUrl, svg }),
+  // A saved HTML report has no extension to fetch map tiles from: its GNSS trajectories are drawn without a map.
+  postMap: document.body.dataset.report ? undefined : (message) => post(message),
   highlight: (signalId) => { if (highlightedSignal === signalId) return; highlightedSignal = signalId; cards.forEach((card) => card.highlight()); },
   highlighted: () => highlightedSignal,
   isFirst: (card) => cards[0] === card,
@@ -343,6 +353,8 @@ window.addEventListener('message', (event: MessageEvent<ComparisonToWebview>) =>
       return;
     case 'series': { const graphId = pendingSeries.get(message.requestId); pendingSeries.delete(message.requestId); cards.find((card) => card.id === graphId)?.receive(message.requestId, message.seriesByTarget); return; }
     case 'measuredSignals': measured.receive(message.requestId, message.samples); return;
+    case 'osmTile': for (const card of cards) card.receiveMap?.(message); return;
+    case 'osmConsent': receiveMapConsent(message); return;
     case 'reload': measured.invalidate(); cards.forEach((card) => card.request()); renderTargets(); return;
   }
 });

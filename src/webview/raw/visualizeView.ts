@@ -39,7 +39,7 @@ export class VisualizeView {
   private readonly timeline = new TimelineController();
   private readonly entries: Entry[] = [];
   private updateTimeControls: () => void = () => undefined;
-  private readonly requests = new Map<number, { id: string; requestId: number }>();
+  private readonly requests = new Map<number, { id: string; requestId: number; type: ToExtensionMessage['type'] }>();
   /** The request that moves an edge of the selected range, when no graph is there to do it. */
   private rangeRequest = 0;
   private noGraphs: () => boolean = () => true;
@@ -387,11 +387,16 @@ export class VisualizeView {
     this.select(this.selectedId === entry.definition.id ? this.entries[0]?.definition.id : this.selectedId, false, false); this.persist();
   }
   private showAddViewMenu(trigger: HTMLButtonElement): void {
-    const actions: ViewContextAction[] = (['graph', 'trajectory', 'frameTiming', 'frameInterval', 'stateTimeline', 'distribution'] as const).map((kind) => ({
-      label: VIEW_KINDS[kind].label(),
-      icon: VIEW_KINDS[kind].icon,
+    // A trajectory is offered twice, by the coordinates it starts with: the same view, which can switch between them later.
+    type Item = { kind: VisualizeViewDefinition['kind']; label: string; icon: string; settings: LogViewState };
+    const items = (['graph', 'trajectory', 'frameTiming', 'frameInterval', 'stateTimeline', 'distribution'] as const).flatMap((kind): Item[] => kind === 'trajectory'
+      ? [{ kind, label: t('Trajectory (XYZ)', '軌跡（XYZ）'), icon: VIEW_KINDS[kind].icon, settings: {} }, { kind, label: t('Trajectory (GNSS)', '軌跡（GNSS）'), icon: 'globe', settings: { trajectoryCoordinates: 'gnss' as const } }]
+      : [{ kind, label: VIEW_KINDS[kind].label(), icon: VIEW_KINDS[kind].icon, settings: {} }]);
+    const actions: ViewContextAction[] = items.map(({ kind, label, icon, settings }) => ({
+      label,
+      icon,
       run: () => {
-        const added = this.add({ id: crypto.randomUUID(), kind, name: VIEW_KINDS[kind].label(), settings: {} });
+        const added = this.add({ id: crypto.randomUUID(), kind, name: label, settings });
         this.select(added.definition.id);
         added.element.scrollIntoView({ block: 'nearest' });
         added.element.querySelector<HTMLElement>('.visualize-card-header')!.focus({ preventScroll: true });
@@ -464,8 +469,11 @@ export class VisualizeView {
     const controls = document.createElement('div'); controls.className = 'view-settings'; options.appendChild(controls);
     const send = (message: ToExtensionMessage) => {
       if ('requestId' in message) {
+        if (message.type === 'trajectoryRequest') for (const [id, route] of this.requests) {
+          if (route.id === definition.id && route.type === message.type) this.requests.delete(id);
+        }
         const requestId = ++this.nextRequest;
-        this.requests.set(requestId, { id: definition.id, requestId: message.requestId });
+        this.requests.set(requestId, { id: definition.id, requestId: message.requestId, type: message.type });
         this.post({ ...message, requestId });
       } else this.post(message);
     };

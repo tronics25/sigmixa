@@ -288,7 +288,7 @@ test('the car park log climbs a helix in 3D, and each wheel runs on its own radi
 });
 const mean = (list: readonly number[]) => list.reduce((sum, value) => sum + value, 0) / list.length;
 
-test('the city drive merges onto the highway, brakes hard behind the car ahead and stops, without diagnostics', async () => {
+test('the city drive turns right and left, takes the ramp onto the bridge, brakes hard behind the car ahead and stops, without diagnostics', async () => {
   const project = composeWorkspace(['', 'city-drive'].map((folder) => ({ folder, project: readLevel(folder) })), []);
   const resolved = resolveGroupProject(project, 'city-drive');
   const definitions = new Map(resolved.frames.map((frame) => [frame.canId, frame]));
@@ -299,10 +299,10 @@ test('the city drive merges onto the highway, brakes hard behind the car ahead a
   });
   assert.deepEqual(diagnostics, []);
   const series = (id: string, from = 0, to = Infinity) => values.get(id)!.filter((sample) => sample.time >= from && sample.time <= to).map((sample) => sample.value);
-  assert.ok(Math.abs(Math.max(...series('sig-speed', 108, 140)) - 100) < 2, 'about 100 km/h on the highway');
-  assert.ok(Math.max(...series('sig-brake-pressure', 140, 144)) > 60, 'hard braking');
-  assert.ok(Math.min(...series('sig-object-distance', 112, 170)) > 5, 'the car ahead is not hit');
-  assert.deepEqual(series('sig-speed', 170), series('sig-speed', 170).map(() => 0), 'stopped at the end');
+  assert.ok(Math.abs(Math.max(...series('sig-speed', 166, 217)) - 60) < 2, 'about 60 km/h on the bridge');
+  assert.ok(Math.max(...series('sig-brake-pressure', 219, 223)) > 60, 'hard braking');
+  assert.ok(Math.min(...series('sig-object-distance', 171, 239)) > 5, 'the car ahead is not hit');
+  assert.deepEqual(series('sig-speed', 239), series('sig-speed', 239).map(() => 0), 'stopped at the end');
   const rpm = series('sig-engine-speed', 0, 110); const drops = rpm.slice(1).filter((value, index) => rpm[index] - value > 150).length;
   assert.ok(drops >= 6, `the engine speed drops at each upshift (${drops})`);
   assert.ok(Math.max(...series('sig-route-x')) - Math.min(...series('sig-route-x')) > 500, 'the route leaves the ±327 m of the common position frames');

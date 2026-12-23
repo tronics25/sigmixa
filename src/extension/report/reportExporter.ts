@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import type { ComparisonGraphDefinition } from '../../core/project/comparison';
 import type { SignalDefinition } from '../../core/signal/signal';
 import type { ComparisonSeriesDto } from '../comparison/comparisonProtocol';
+import { canedgeValidityDefinition } from '../../core/trajectory/trajectoryData';
 import type { RawLogDocument } from '../editors/rawLogDocument';
 import type { LogViewState, SignalGroupDto } from '../editors/rawLogProtocol';
 import { t } from '../i18n';
@@ -20,9 +21,31 @@ import { reportTableCells, reportTableColumns, reportTableRows } from './reportT
 const ALL = 50_000_000;
 
 /** Samples of one target, every one of them. */
-export function reportSeries(document: RawLogDocument, signalIds: readonly string[], range: { start: number; end: number } | undefined, map: (id: string) => string = (id) => id): ComparisonSeriesDto[] {
+export function reportSeries(document: RawLogDocument, signalIds: readonly string[], range: { start: number; end: number } | undefined, trajectorySignals: ReadonlySet<string>): ComparisonSeriesDto[] {
   if (!signalIds.length) return [];
-  return document.reportSeries(signalIds, range, ALL).map((item) => ({ signalId: map(item.definition.id), series: { ...item, events: item.events ?? [] } }));
+  const catalog = document.signalCatalog();
+  const requested = new Set(signalIds);
+  for (const definition of catalog) if (requested.has(definition.id)) {
+    const flag = canedgeValidityDefinition(definition, catalog);
+    if (flag) requested.add(flag.id);
+  }
+  return document.reportSeries([...requested], range, ALL).map(item => {
+    const received = trajectorySignals.has(item.definition.id) ? document.trajectoryFrameTimes(item.definition) : undefined;
+    let trajectoryFrames: number[] | undefined;
+    if (received) {
+      const first = item.samples[0]?.timestamp;
+      const last = item.samples.at(-1)?.timestamp;
+      const lowerBound = (time: number) => {
+        let low = 0; let high = received.length;
+        while (low < high) { const middle = Math.floor((low + high) / 2); if (received.at(middle) < time) low = middle + 1; else high = middle; }
+        return low;
+      };
+      const from = first !== undefined ? Math.max(0, lowerBound(first) - 1) : 0;
+      const to = last !== undefined ? Math.min(received.length, lowerBound(last) + 2) : 0;
+      trajectoryFrames = Array.from({ length: Math.max(0, to - from) }, (_, index) => received.at(from + index));
+    }
+    return { signalId: item.definition.id, series: { ...item, events: item.events ?? [] }, ...(trajectoryFrames ? { trajectoryFrames } : {}) };
+  });
 }
 
 /**
