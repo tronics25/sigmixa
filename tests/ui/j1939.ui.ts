@@ -58,7 +58,7 @@ test('＋ registers a Frame at once; its ID kind, PGN and Source are edited in t
     await picture(page, 'can-id-kind.png');
 
     // ID kind J1939 PGN: PGN and Source; a node as Source is the sending node too.
-    await page.getByRole('combobox', { name: 'ID kind', exact: true }).selectOption('pgn');
+    await page.getByRole('group', { name: 'ID kind', exact: true }).getByRole('button', { name: 'J1939 PGN', exact: true }).click();
     const pgn = page.getByRole('textbox', { name: 'PGN', exact: true });
     await pgn.fill('F004'); await pgn.press('Enter');
     const source = page.getByRole('combobox', { name: 'Source', exact: true });
@@ -91,7 +91,7 @@ test('＋ registers a Frame at once; its ID kind, PGN and Source are edited in t
     assert.equal(await source.locator('option:checked').innerText(), 'SA 21');
 
     // Back to CAN ID: the whole CAN ID stays.
-    await page.getByRole('combobox', { name: 'ID kind', exact: true }).selectOption('can');
+    await page.getByRole('group', { name: 'ID kind', exact: true }).getByRole('button', { name: 'CAN ID', exact: true }).click();
     const back = await harness.waitFor(() => project().frames.find((frame) => frame.name === 'New Frame' && !frame.j1939), 'CAN ID kind saved');
     assert.equal(back.canId, '18F00421'); assert.equal(back.j1939Source, undefined);
   } finally { host.answer = undefined; await harness.close(); }

@@ -5,7 +5,7 @@ import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableR
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
 import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, nodesBySourceAddress, pgnText, sourceAddressText, usesJ1939 } from '../../core/frame/j1939';
-import { frameIdText, mergeTags, withTags } from '../../core/frame/frameTags';
+import { frameIdText, frameKind, mergeTags, withTags, type FrameKind } from '../../core/frame/frameTags';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
 import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
@@ -17,6 +17,7 @@ import type { PropertyCatalog } from '../../extension/frame-editor/frameDefiniti
 import { signalGroupFields } from './signalGroups';
 import { attributeFields, chipField, commentField, keepChipEntries, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
 import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
+import { frameKindIcon, frameKindLabel, setFrameKindIcon } from '../shared/frameKindIcon';
 import { FRAME_TAG_STYLES } from '../shared/frameTagChips';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
@@ -294,7 +295,18 @@ input,select,button{min-width:0}button{cursor:pointer;background:var(--vscode-bu
 .bit.owned{cursor:pointer}.bit.owned:hover{background:color-mix(in srgb,var(--signal-color) 40%,var(--vscode-editor-background))}.bit.is-hovered{outline:1px solid var(--signal-color,var(--vscode-focusBorder));outline-offset:-1px}.bit.is-editing,.bit.is-selected{box-shadow:inset 0 0 0 2px var(--signal-color,var(--vscode-focusBorder))}.bit.is-msb{border-top:3px solid var(--vscode-foreground)}.bit.is-lsb{border-bottom:3px solid var(--vscode-foreground)}.bit-detail{min-height:23px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--sm-font-small) var(--vscode-editor-font-family);color:var(--vscode-descriptionForeground);padding:var(--sm-space-xs) 0 0}.bit.overlap{background:var(--vscode-inputValidation-errorBackground)!important;border-color:var(--vscode-inputValidation-errorBorder)!important}.bit:disabled{opacity:1}.definition-summary{cursor:pointer;min-height:29px;line-height:29px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.definition-details[open]>.definition-summary{color:var(--vscode-descriptionForeground)}
 .definition-visual{--definition-column-min:180px;--definition-column-gap:var(--sm-space-md)}.definition-preview{min-width:0}.definition-preview svg{display:block;width:100%;height:150px;overflow:visible}.definition-preview text{font:var(--sm-font-caption) var(--vscode-editor-font-family);fill:var(--vscode-descriptionForeground)}.preview-grid{stroke:var(--vscode-panel-border);stroke-width:.6;fill:none}.preview-output,.preview-extension{stroke:var(--vscode-charts-blue);stroke-width:1.7;fill:none}.preview-input{stroke:var(--vscode-descriptionForeground);stroke-dasharray:4 3;stroke-width:1.2;fill:none}.preview-extension{stroke-dasharray:3 3;opacity:.65}.preview-point{fill:var(--vscode-charts-blue);stroke:var(--vscode-editor-background);stroke-width:1;cursor:pointer}.preview-caption{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);margin:0 0 var(--sm-space-xs)}
 body{font-size:var(--vscode-font-size,13px)}
-.header-fields>.field{flex:0 0 auto;min-width:0}.header-fields>.frame-name-field{flex:1 1 240px;min-width:180px}.e2e-fields{margin-top:var(--sm-space-md)}.header-fields>.e2e-data-id-list{flex:1 1 360px}.e2e-summary{font-size:var(--sm-font-small)}.e2e-details[open] .e2e-summary{display:none}.frame-name-field>input{width:100%!important}.frame-length-field select{width:160px}.header-fields .check-field{height:29px;min-width:90px}
+.header-fields>.field{flex:0 0 auto;min-width:0}.header-fields>.frame-name-field{flex:1 1 180px;min-width:180px}.e2e-fields{margin-top:var(--sm-space-md)}.header-fields>.e2e-data-id-list{flex:1 1 360px}.e2e-summary{font-size:var(--sm-font-small)}.e2e-details[open] .e2e-summary{display:none}.frame-name-field>input{width:100%!important}.frame-length-field select{width:160px}.header-fields .check-field{height:29px;min-width:90px}
+.frame-kind-switch{margin-bottom:var(--sm-space-md)}
+.frame-kind-switch .choice-group{gap:var(--sm-space-2xs);padding:var(--sm-space-2xs);border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-legacy-5)}
+.frame-kind-switch .choice-group>button{display:inline-flex;align-items:center;gap:var(--sm-space-sm);border:1px solid transparent;border-radius:var(--sm-radius-control);background:transparent}
+.frame-kind-switch .choice-group>button:hover:not(:disabled){background:var(--vscode-toolbar-hoverBackground,var(--vscode-list-hoverBackground))}
+.frame-kind-switch .choice-group>button[aria-pressed=true]{color:var(--vscode-foreground);background:color-mix(in srgb,var(--frame-kind) var(--kind-fill-chosen),var(--vscode-editor-background));border-color:var(--kind-chosen-line);font-weight:var(--sm-weight-semibold)}
+.frame-kind-switch .frame-kind-icon.is-unused{color:var(--vscode-descriptionForeground)}
+.frame-card{padding:var(--sm-space-lg);border:1px solid color-mix(in srgb,var(--frame-kind) var(--kind-line),var(--vscode-editor-background));border-radius:var(--sm-radius-card);background:color-mix(in srgb,var(--frame-kind) var(--kind-fill),var(--vscode-editor-background))}
+.frame-card .check-field{height:var(--sm-control-height);min-width:0}.frame-card>.frame-multiplexing-field{margin-left:auto}.frame-card>.field>span:first-child{line-height:var(--sm-space-xl)}
+.frame-card :is(input,select)[aria-invalid=true]{box-shadow:0 0 0 1px var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground))}
+.frame-kind-name{margin-left:var(--sm-space-xs);color:var(--frame-kind);font-weight:var(--sm-weight-semibold)}
+.definition-page-title>.frame-kind-icon{margin-right:var(--sm-space-xs);vertical-align:-2px}
 .signal-header,.signal-row,.derived-header,.derived-row{width:100%;min-width:var(--definition-min-width)}
 .cell{min-width:0}.head{padding:var(--sm-space-md) var(--sm-space-xs)}.cell input,.cell select{padding:var(--sm-space-xs) var(--sm-space-xs);font-size:var(--sm-font-small);height:29px}.cell:first-child input,.expression-wrap>input{font-size:inherit}
 .cell input[type=number]{font-variant-numeric:tabular-nums}
@@ -332,7 +344,7 @@ const propertiesBody = propertiesPanel.element.querySelector<HTMLElement>('.prop
 
 content.addEventListener('focusin', event => {
   const target = event.target as HTMLElement;
-  if (!restoringCell && !target.closest('[data-signal-id]') && target.closest('.header-fields')) inspectSignal(undefined, true);
+  if (!restoringCell && !target.closest('[data-signal-id]') && target.closest('.header-fields,.frame-kind-switch')) inspectSignal(undefined, true);
 });
 content.addEventListener('click', event => {
   const target = event.target as HTMLElement;
@@ -685,23 +697,32 @@ function render(): void {
 let enteringSource: { text: string } | undefined;
 /** Set by `init` for a Frame just registered: the next render focuses and selects its ID. */
 let focusIdentity = false;
-/** The fields that say which frames a Frame matches: its ID kind, then a CAN ID, or a PGN and its source. */
+/** CAN ID or J1939 PGN: chosen before the rest, which follows from it. The button of the kind the Frame has is in its colour. */
+function idKindSwitch(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement {
+  const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned; kind.dataset.controlKey = 'frame:kind';
+  const pgn = !!frame && usesJ1939(frame);
+  for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgn; kind.appendChild(option); }
+  kind.addEventListener('change', () => { switchIdKind(kind.value === 'pgn', nodes); serverDiagnostics = []; render(); });
+  const host = document.createElement('div'); host.append(kind); enhanceChoiceSelect(kind);
+  host.querySelectorAll('button').forEach((button) => button.prepend(frameKindIcon(button.dataset.choiceValue === 'pgn' ? 'pgn' : 'standard')));
+  return host;
+}
+/** The fields that say which frames a Frame matches: a CAN ID, or a PGN and its source. */
 function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement[] {
   if (!frame) return [];
   const current = frame;
   const pgnKind = usesJ1939(current);
   const invalid = (codes: readonly string[]) => validationDiagnostics().some((item) => codes.includes(item.code));
-  const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned;
-  for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgnKind; kind.appendChild(option); }
-  kind.addEventListener('change', () => { switchIdKind(kind.value === 'pgn', nodes); serverDiagnostics = []; render(); });
-  const kindField = field(t('ID kind', 'ID の種類'), kind);
   if (!pgnKind) {
     const canId = inputField('CAN ID', formatCanId(current.canId, current.extended), (value) => {
       const parsed = parseCanId(value); updateFrame(parsed ?? { canId: Number.NaN, extended: false });
     }, { width: '108px', disabled: pluginOwned });
     const input = canId.querySelector('input')!; input.dataset.identityInput = '';
     if (!Number.isInteger(current.canId) || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE'])) input.setAttribute('aria-invalid', 'true');
-    return [kindField, canId];
+    // Standard or Extended beside the caption: what the ID as written makes of the Frame.
+    const name = document.createElement('span'); name.className = 'frame-kind-name'; name.id = 'frame-kind-name'; canId.querySelector('span')!.append(name);
+    input.setAttribute('aria-label', 'CAN ID'); input.setAttribute('aria-describedby', name.id);
+    return [canId];
   }
   // A J1939 Frame: the PGN, and where it comes from. The priority stays in the CAN ID as it is.
   const valid = Number.isInteger(current.canId) && current.extended;
@@ -714,7 +735,7 @@ function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>
   }, { width: '72px', disabled: pluginOwned });
   const pgnInput = pgn.querySelector('input')!; pgnInput.dataset.identityInput = '';
   if (!valid || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'])) pgnInput.setAttribute('aria-invalid', 'true');
-  return [kindField, pgn, sourceField(pluginOwned, nodes)];
+  return [pgn, sourceField(pluginOwned, nodes)];
 }
 /** Source: any source, a node that has a source address, or an address typed in place. */
 function sourceField(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement {
@@ -781,7 +802,8 @@ function renderFrameHeader(): void {
   const nodes = nodesBySourceAddress(propertyCatalog.nodes);
   const label = `${frameIdText(frame)} ${frame.name}`;
   const title = definitionPageTitle([...crumbs.map((crumb) => ({ label: crumb.label, open: crumb.level === undefined ? undefined : openList(crumb.level) })), { label: t('Frame Definitions', 'フレーム定義'), open: openList(listLevel) }, { label }]);
-  const fields = headerFields();
+  const fields = headerFields(); fields.classList.add('frame-card');
+  const titleIcon = document.createElement('span'); title.lastChild!.before(titleIcon);
   const pluginOwned = frame.origin?.type === 'plugin';
   const identity = identityFields(pluginOwned, nodes);
   fields.append(...identity, inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%' }));
@@ -791,13 +813,13 @@ function renderFrameHeader(): void {
   lengthField.classList.add('frame-length-field');
   for (const value of [0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]) { const option = document.createElement('option'); option.value = String(value); option.textContent = `${value} bytes${value > 8 ? ' (CAN FD)' : ''}`; option.selected = frame.frameLength === value; length.appendChild(option); }
   length.addEventListener('change', () => { updateFrame({ frameLength: Number(length.value) }); serverDiagnostics = []; render(); }); lengthField.appendChild(length); fields.appendChild(lengthField);
-  const multiplexingField = document.createElement('label'); multiplexingField.className = 'field';
+  const multiplexingField = document.createElement('label'); multiplexingField.className = 'field frame-multiplexing-field';
   const multiplexingCaption = document.createElement('span'); multiplexingCaption.textContent = 'Multiplexing';
   const multiplexingControl = document.createElement('span'); multiplexingControl.className = 'check-field';
   const multiplexing = document.createElement('input'); multiplexing.type = 'checkbox'; multiplexing.checked = frame.multiplexing === true;
   const multiplexingText = document.createElement('span'); multiplexingText.textContent = multiplexing.checked ? 'ON' : 'OFF';
   multiplexing.addEventListener('change', () => { updateFrame({ multiplexing: multiplexing.checked || undefined, ...(!multiplexing.checked ? { signals: frame?.signals.map((signal) => ({ ...signal, multiplexing: undefined, activeWhen: undefined })) } : {}) }); multiplexerPreview = 0; activationPreviewText = ''; render(); });
-  multiplexingControl.append(multiplexing, multiplexingText); multiplexingField.append(multiplexingCaption, multiplexingControl); fields.appendChild(multiplexingField);
+  multiplexingControl.append(multiplexing, multiplexingText); multiplexingField.append(multiplexingCaption, multiplexingControl);
   if (pluginOwned) { const ownership = document.createElement('div'); ownership.className = 'muted'; const pluginId = frame.origin?.type === 'plugin' ? frame.origin.pluginId : ''; ownership.textContent = t(`Provided by ${pluginId}`, `${pluginId} が提供`); fields.appendChild(ownership); }
   fields.appendChild(inputField(t('Expected period (ms)', '期待周期 (ms)'), frame.expectedPeriodMs === undefined ? '' : String(frame.expectedPeriodMs), (value) => updateFrame({ expectedPeriodMs: value.trim() ? Number(value) : undefined }), { width: '120px' }));
   // How the Frame is sent; left automatic, each log estimates it (shown in its frame timing).
@@ -805,8 +827,19 @@ function renderFrameHeader(): void {
   const sendMode = document.createElement('select'); sendMode.setAttribute('aria-label', t('Send mode', '送信モード'));
   for (const [value, label] of [['', t('Automatic (estimated from each log)', '自動（ログから推定）')], ['periodic', t('Periodic', '周期')], ['event', t('On events', 'イベント')], ['mixed', t('Periodic + events', '周期＋イベント')]] as const) { const option = document.createElement('option'); option.value = value; option.textContent = label; option.selected = (frame.sendMode ?? '') === value; sendMode.appendChild(option); }
   sendMode.addEventListener('change', () => updateFrame({ sendMode: sendMode.value === 'periodic' || sendMode.value === 'event' || sendMode.value === 'mixed' ? sendMode.value : undefined }));
-  sendModeField.appendChild(sendMode); fields.appendChild(sendModeField);
-  content.append(title, fields);
+  sendModeField.appendChild(sendMode); fields.append(sendModeField, multiplexingField);
+  const kindSwitch = idKindSwitch(pluginOwned, nodes);
+  const showKind = (kind: FrameKind) => {
+    setFrameKindIcon(titleIcon, kind, t); kindSwitch.className = `frame-kind-switch is-${kind}`;
+    fields.classList.remove('is-standard', 'is-extended', 'is-pgn'); fields.classList.add(`is-${kind}`);
+    const canIcon = kindSwitch.querySelector<HTMLElement>('[data-choice-value=can]>.frame-kind-icon')!; setFrameKindIcon(canIcon, kind === 'extended' ? 'extended' : 'standard'); canIcon.classList.toggle('is-unused', kind === 'pgn');
+    const name = fields.querySelector('.frame-kind-name'); if (name) name.textContent = frameKindLabel(kind, t);
+  };
+  // Marked as J1939, the Frame is edited as a PGN, whatever its ID is meanwhile.
+  showKind(usesJ1939(frame) ? 'pgn' : frameKind(frame));
+  // The kind follows a CAN ID while it is typed; the Frame itself changes when it is entered.
+  if (!usesJ1939(frame)) fields.querySelector<HTMLInputElement>('[data-identity-input]')?.addEventListener('input', (event) => { const parsed = parseCanId((event.target as HTMLInputElement).value); if (frame && parsed) showKind(frameKind({ ...frame, ...parsed })); });
+  content.append(title, kindSwitch, fields);
 
   const bitHeading = document.createElement('div'); bitHeading.className = 'bit-heading';
   if (frame.multiplexing && hasAdvancedActivation(frame)) {

@@ -13,8 +13,8 @@ const shots = path.join(repository, 'work', 'frame-tags-ui');
 /** The colors VS Code gives a webview (Dark Modern and Light Modern), for the pictures only: the harness has no theme. */
 const COMMON = '--vscode-font-family:-apple-system,BlinkMacSystemFont,sans-serif;--vscode-font-size:13px;--vscode-editor-font-family:Menlo,monospace;';
 const THEMES = {
-  dark: `${COMMON}--vscode-foreground:#cccccc;--vscode-descriptionForeground:#9d9d9d;--vscode-editor-background:#1f1f1f;--vscode-sideBar-background:#181818;--vscode-panel-border:#2b2b2b;--vscode-focusBorder:#0078d4;--vscode-errorForeground:#f85149;--vscode-input-background:#313131;--vscode-input-foreground:#cccccc;--vscode-input-border:#3c3c3c;--vscode-list-hoverBackground:#2a2d2e;--vscode-list-activeSelectionBackground:#04395e;--vscode-list-activeSelectionForeground:#ffffff;--vscode-list-inactiveSelectionBackground:#37373d;--vscode-textLink-foreground:#4daafc;--vscode-button-secondaryBackground:#313131;--vscode-widget-shadow:rgba(0,0,0,.36);--vscode-menu-background:#1f1f1f;--vscode-menu-foreground:#cccccc;--vscode-menu-border:#454545;--vscode-menu-selectionBackground:#0078d4;--vscode-menu-selectionForeground:#ffffff;--vscode-dropdown-background:#313131;--vscode-dropdown-border:#3c3c3c;--vscode-dropdown-foreground:#cccccc;--vscode-charts-blue:#3794ff;--vscode-charts-green:#89d185;--vscode-charts-orange:#d18616;`,
-  light: `${COMMON}--vscode-foreground:#3b3b3b;--vscode-descriptionForeground:#3b3b3b;--vscode-editor-background:#ffffff;--vscode-sideBar-background:#f8f8f8;--vscode-panel-border:#e5e5e5;--vscode-focusBorder:#005fb8;--vscode-errorForeground:#f85149;--vscode-input-background:#ffffff;--vscode-input-foreground:#3b3b3b;--vscode-input-border:#cecece;--vscode-list-hoverBackground:#f2f2f2;--vscode-list-activeSelectionBackground:#e8e8e8;--vscode-list-activeSelectionForeground:#000000;--vscode-list-inactiveSelectionBackground:#e4e6f1;--vscode-textLink-foreground:#005fb8;--vscode-button-secondaryBackground:#e5e5e5;--vscode-widget-shadow:rgba(0,0,0,.16);--vscode-menu-background:#ffffff;--vscode-menu-foreground:#3b3b3b;--vscode-menu-border:#cecece;--vscode-menu-selectionBackground:#005fb8;--vscode-menu-selectionForeground:#ffffff;--vscode-dropdown-background:#ffffff;--vscode-dropdown-border:#cecece;--vscode-dropdown-foreground:#3b3b3b;--vscode-charts-blue:#1a85ff;--vscode-charts-green:#388a34;--vscode-charts-orange:#d18616;`,
+  dark: `${COMMON}--vscode-foreground:#cccccc;--vscode-descriptionForeground:#9d9d9d;--vscode-editor-background:#1f1f1f;--vscode-sideBar-background:#181818;--vscode-panel-border:#2b2b2b;--vscode-focusBorder:#0078d4;--vscode-errorForeground:#f85149;--vscode-inputValidation-errorBorder:#be1100;--vscode-inputValidation-errorBackground:#5a1d1d;--vscode-toolbar-hoverBackground:#5a5d5e50;--vscode-input-background:#313131;--vscode-input-foreground:#cccccc;--vscode-input-border:#3c3c3c;--vscode-list-hoverBackground:#2a2d2e;--vscode-list-activeSelectionBackground:#04395e;--vscode-list-activeSelectionForeground:#ffffff;--vscode-list-inactiveSelectionBackground:#37373d;--vscode-textLink-foreground:#4daafc;--vscode-button-secondaryBackground:#313131;--vscode-widget-shadow:rgba(0,0,0,.36);--vscode-menu-background:#1f1f1f;--vscode-menu-foreground:#cccccc;--vscode-menu-border:#454545;--vscode-menu-selectionBackground:#0078d4;--vscode-menu-selectionForeground:#ffffff;--vscode-dropdown-background:#313131;--vscode-dropdown-border:#3c3c3c;--vscode-dropdown-foreground:#cccccc;--vscode-charts-blue:#3794ff;--vscode-charts-green:#89d185;--vscode-charts-orange:#d18616;`,
+  light: `${COMMON}--vscode-foreground:#3b3b3b;--vscode-descriptionForeground:#3b3b3b;--vscode-editor-background:#ffffff;--vscode-sideBar-background:#f8f8f8;--vscode-panel-border:#e5e5e5;--vscode-focusBorder:#005fb8;--vscode-errorForeground:#f85149;--vscode-inputValidation-errorBorder:#be1100;--vscode-inputValidation-errorBackground:#f2dede;--vscode-toolbar-hoverBackground:#b8b8b850;--vscode-input-background:#ffffff;--vscode-input-foreground:#3b3b3b;--vscode-input-border:#cecece;--vscode-list-hoverBackground:#f2f2f2;--vscode-list-activeSelectionBackground:#e8e8e8;--vscode-list-activeSelectionForeground:#000000;--vscode-list-inactiveSelectionBackground:#e4e6f1;--vscode-textLink-foreground:#005fb8;--vscode-button-secondaryBackground:#e5e5e5;--vscode-widget-shadow:rgba(0,0,0,.16);--vscode-menu-background:#ffffff;--vscode-menu-foreground:#3b3b3b;--vscode-menu-border:#cecece;--vscode-menu-selectionBackground:#005fb8;--vscode-menu-selectionForeground:#ffffff;--vscode-dropdown-background:#ffffff;--vscode-dropdown-border:#cecece;--vscode-dropdown-foreground:#3b3b3b;--vscode-charts-blue:#1a85ff;--vscode-charts-green:#388a34;--vscode-charts-orange:#d18616;`,
 };
 /** Twice the pixels, for the pictures. The page takes the change as a resize, which closes a menu: called before one opens. */
 async function sharpen(page: Page): Promise<void> {
@@ -66,26 +66,89 @@ async function withList(run: (harness: Harness, screen: Screen, page: Page) => P
   finally { host.answer = undefined; await harness.close(); }
 }
 
-test('the list shows ID, name and tags: below the name when narrow, right-aligned beside it when wide', async () => {
+/** The kind of a row, by the name of its icon. */
+const kindOf = (page: Page, name: string) => row(page, name).locator('.frame-kind-icon').getAttribute('aria-label');
+
+test('the list shows the kind as an icon; each row has its chips beside the name where they fit, else below, to the right', async () => {
   await withList(async (_harness, _screen, page) => {
     assert.equal((await names(page))[0], '共通定義');
     assert.ok((await names(page)).includes('F004  EEC1')); assert.ok((await names(page)).includes('2A0  Vehicle Powertrain Status'));
-    assert.deepEqual(await chips(page, 'EEC1'), ['PGN', 'Engine', 'Drive', '<b>bold</b>']);
-    assert.deepEqual(await chips(page, 'Vehicle Powertrain Status'), ['標準']); assert.deepEqual(await chips(page, 'Environmental Status'), ['拡張']);
-    const box = async (selector: string) => (await row(page, 'EEC1').locator(selector).first().boundingBox())!;
-    const [name, kind] = [await box('.frame-name'), await box('.frame-tag.is-pgn')];
-    assert.equal(name.x, 40); assert.equal(kind.x, 40); assert.ok(kind.y >= name.y + name.height - 3, 'below the name'); assert.equal(kind.width, 42);
-    assert.equal((await row(page, 'Vehicle Powertrain Status').boundingBox())!.height, 43);
-    await row(page, 'EBC1').hover(); await picture(page, 'list-narrow');
+    assert.deepEqual([await kindOf(page, 'Vehicle Powertrain Status'), await kindOf(page, 'Environmental Status'), await kindOf(page, 'EEC1')], ['標準', '拡張', 'PGN']);
+    assert.equal(new Set(await page.locator('.frame-row .frame-kind-icon').evaluateAll((items) => items.map((item) => item.innerHTML))).size, 3, 'three shapes');
+    assert.match((await row(page, 'EEC1').getAttribute('aria-label'))!, /^F004  EEC1, PGN, Drive, /);
+    assert.deepEqual(await chips(page, 'EEC1'), ['Drive', '<b>bold</b>', 'Engine']); assert.deepEqual(await chips(page, 'Vehicle Powertrain Status'), []);
+    assert.equal((await row(page, 'Vehicle Powertrain Status').boundingBox())!.height, 22, 'no chips, one line');
 
-    await page.setViewportSize({ width: 760, height: 760 });
-    assert.deepEqual(await chips(page, 'EEC1'), ['Drive', '<b>bold</b>', 'Engine', 'PGN']);
-    const kinds = await page.locator('.frame-tag:is(.is-standard,.is-extended,.is-pgn)').evaluateAll((items) => items.map((item) => item.getBoundingClientRect()).map((rect) => `${rect.right} ${rect.width}`));
-    assert.deepEqual([...new Set(kinds)], ['752 42'], 'the kinds line up at the right edge');
-    assert.equal((await row(page, 'EEC1').boundingBox())!.height, 22);
-    await row(page, 'EBC1').hover(); await picture(page, 'list-wide');
-    // The whole list changes at one width.
-    for (const [width, beside] of [[527, false], [528, true]] as const) { await page.setViewportSize({ width, height: 760 }); const tops = await page.locator('.frame-row').evaluateAll((items) => items.slice(1).map((item) => { const chip = item.querySelector('.frame-tag')!.getBoundingClientRect(); return chip.top - item.getBoundingClientRect().top < 10; })); assert.deepEqual([...new Set(tops)], [beside], `at ${width}px`); }
+    // Every width: beside exactly where the name and the chips fit whole, never with the name cut short for them.
+    const layout = () => page.locator('.frame-row:has(.frame-tags)').evaluateAll((items) => items.map((item) => {
+      const box = (selector: string) => item.querySelector(selector)!.getBoundingClientRect(); const own = item.getBoundingClientRect(); const name = item.querySelector<HTMLElement>('.frame-name')!;
+      const tags = [...item.querySelectorAll('.frame-tag')].map((chip) => chip.getBoundingClientRect()); const last = Math.max(...tags.map((tag) => tag.right));
+      // What the row needs on one line: itself, as wide as it wants to be.
+      const probe = item.cloneNode(true) as HTMLElement; probe.style.cssText = 'position:absolute;visibility:hidden;width:max-content;flex-wrap:nowrap;content-visibility:visible'; item.parentElement!.append(probe); const needed = probe.getBoundingClientRect().width; probe.remove();
+      return { beside: box('.frame-tags').top - own.top < 10, needed, width: own.width, cut: name.scrollWidth > name.clientWidth, right: own.right - last, oneLine: own.height === 22 };
+    }));
+    const seen = new Set<string>();
+    for (const width of [200, 260, 300, 320, 360, 420, 760]) {
+      await page.setViewportSize({ width, height: 1040 }); const all = await layout();
+      for (const item of all) { assert.equal(item.beside, item.needed <= item.width, `at ${width}px ${JSON.stringify(item)}`); if (item.beside) assert.equal(item.cut, false); assert.equal(item.oneLine, item.beside); assert.ok(Math.abs(item.right - 8) < 1, `right-aligned at ${width}px: ${item.right}`); }
+      seen.add([...new Set(all.map((item) => item.beside))].sort().join());
+    }
+    assert.ok(seen.has('false,true'), 'some rows beside and some below at one width'); assert.ok(seen.has('true'), 'all beside when wide');
+    for (const [width, name] of [[300, 'list-narrow'], [760, 'list-wide']] as const) { await page.setViewportSize({ width, height: 760 }); await row(page, 'EBC1').hover(); await picture(page, name); }
+  });
+});
+
+test('Frame editor: the ID kind stands apart, and the card below it is in the colour of the kind', async () => {
+  await withList(async (harness, _screen, list) => {
+    await row(list, 'Vehicle Powertrain Status').click();
+    const { page } = await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.frameDefinition'), 'the Frame editor'); await page.locator('.frame-card').waitFor(); const kinds = page.getByRole('group', { name: 'ID の種類' }); const card = page.locator('.frame-card');
+    const state = () => page.evaluate(() => {
+      const icon = (host: string) => document.querySelector(`${host} .frame-kind-icon`)!; const kind = (item: Element) => /is-(standard|extended|pgn)/.exec(item.className)![1];
+      const can = icon('[data-choice-value=can]');
+      return { title: icon('h1').getAttribute('aria-label'), card: kind(document.querySelector('.frame-card')!), can: kind(can), grey: can.classList.contains('is-unused'), pgn: kind(icon('[data-choice-value=pgn]')), word: document.querySelector('.frame-kind-name')?.textContent ?? '' };
+    });
+    const captionTops = () => card.locator('> .field > span:first-child').evaluateAll((items) => new Set(items.map((item) => Math.round(item.getBoundingClientRect().top * 2))).size);
+    const captions = () => card.locator('> .field').evaluateAll((items) => items.map((item) => item.firstElementChild!.firstChild!.textContent));
+    const fill = () => card.evaluate((item) => getComputedStyle(item).backgroundColor);
+    const size = { width: 1280, height: 620 }; await page.setViewportSize(size); await page.addStyleTag({ content: `html{${THEMES.dark}}` });
+    assert.deepEqual(await state(), { title: '標準', card: 'standard', can: 'standard', grey: false, pgn: 'pgn', word: '標準' }); assert.equal(await page.getByText('ID の種類', { exact: true }).filter({ visible: true }).count(), 0);
+    assert.deepEqual(await captions(), ['CAN ID', 'フレーム名', 'フレーム長', '期待周期 (ms)', '送信モード', 'Multiplexing']); const fills = [await fill()];
+    await picture(page, 'header-standard');
+
+    // The colour, the icons and the word follow the ID while it is typed; the Frame is saved when it is entered.
+    const saved = () => project(harness).frames.find((frame) => frame.name === 'Vehicle Powertrain Status')!.canId; const id = page.getByRole('textbox', { name: 'CAN ID', exact: true });
+    await id.fill('18FF1234'); assert.deepEqual(await state(), { title: '拡張', card: 'extended', can: 'extended', grey: false, pgn: 'pgn', word: '拡張' }); assert.equal(saved(), '2A0');
+    await id.fill('2A0'); assert.equal((await state()).card, 'standard'); await id.fill('18FF1234'); await id.press('Enter'); await harness.waitFor(() => saved() === '18FF1234', 'the ID saved'); assert.equal((await state()).card, 'extended');
+    fills.push(await fill()); await picture(page, 'header-extended');
+
+    // An ID that cannot be is red on the card of either colour, and is not saved.
+    const red = () => id.evaluate((item) => [item.getAttribute('aria-invalid'), getComputedStyle(item).boxShadow !== 'none']);
+    await id.fill('1B0'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'a used ID is red'); assert.deepEqual(await red(), ['true', true]); await picture(page, 'header-error-standard');
+    await id.fill('FFFFFFFFF'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'an impossible ID is red'); assert.equal(saved(), '18FF1234');
+    await id.fill('18FF1234'); await id.press('Enter'); await until(async () => (await red())[0] === null, 'right again');
+
+    // The arrow keys switch the kind, and the keyboard focus stays on it.
+    await kinds.getByRole('button', { name: 'CAN ID' }).focus(); await page.keyboard.press('ArrowRight'); await until(async () => (await state()).card === 'pgn', 'PGN');
+    assert.deepEqual(await state(), { title: 'PGN', card: 'pgn', can: 'standard', grey: true, pgn: 'pgn', word: '' }); assert.deepEqual((await captions()).slice(0, 3), ['PGN', '送信元', 'フレーム名']);
+    assert.equal(await kinds.getByRole('button', { name: 'J1939 PGN' }).evaluate((item) => item === document.activeElement && item.getAttribute('aria-pressed') === 'true'), true);
+    fills.push(await fill()); assert.equal(new Set(fills).size, 3, `three colours: ${fills}`); await picture(page, 'header-pgn');
+    const pgn = page.getByRole('textbox', { name: 'PGN', exact: true }); await page.locator('select[data-source-select]').selectOption('any'); await pgn.fill('F004'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === 'true', 'a used PGN is red'); await picture(page, 'header-error-pgn');
+    await pgn.fill('zz'); await pgn.press('Enter'); await until(async () => await pgn.inputValue() === '', 'not a PGN'); assert.equal((await state()).card, 'pgn', 'still a PGN while the number is wrong');
+    await pgn.fill('FF12'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === null, 'a free PGN');
+
+    // Wide, Multiplexing ends the row; narrow, the fields wrap inside the card.
+    const edges = () => card.evaluate((item) => { const own = item.getBoundingClientRect(); const fields = [...item.children].map((field) => field.getBoundingClientRect()); return { right: own.right - fields.at(-1)!.right, inside: fields.every((field) => field.left >= own.left && field.right <= own.right && field.bottom <= own.bottom), lines: new Set(fields.map((field) => Math.round(field.bottom))).size, heights: [...item.querySelectorAll('input:not([type=checkbox]),select')].map((control) => control.getBoundingClientRect().height) }; });
+    await page.setViewportSize({ width: 1700, height: 620 }); const wide = await edges(); assert.equal(wide.lines, 1); assert.equal(await captionTops(), 1, 'the captions in line'); assert.ok(Math.abs(wide.right - 13) < 1, `${wide.right}`); assert.deepEqual([...new Set(wide.heights)], [26]);
+    await page.setViewportSize({ width: 520, height: 760 }); const narrow = await edges(); assert.ok(narrow.lines > 1 && narrow.inside, JSON.stringify(narrow)); await picture(page, 'header-narrow');
+
+    // High contrast: no tint, the outline and the shapes remain.
+    await page.setViewportSize(size); await page.evaluate(() => { document.body.classList.add('vscode-high-contrast'); document.documentElement.style.cssText = '--vscode-foreground:#ffffff;--vscode-editor-background:#000000;--vscode-contrastBorder:#6fc3df;--vscode-contrastActiveBorder:#f38518'; });
+    assert.deepEqual(await card.evaluate((item) => { const style = getComputedStyle(item); const probe = document.createElement('i'); probe.style.color = 'color-mix(in srgb,#000 100%,#000)'; item.append(probe); const black = getComputedStyle(probe).color; probe.remove(); return [style.backgroundColor === black, style.borderTopColor === black]; }), [true, false]);
+    await page.screenshot({ path: path.join(shots, 'header-high-contrast.png') }); await page.evaluate(() => { document.body.classList.remove('vscode-high-contrast'); document.documentElement.style.cssText = ''; });
+
+    // A Plugin's Frame: the same look, its ID and kind as they are.
+    const before = harness.screens.length; await row(list, 'Property Request').click(); const own = (await harness.waitFor(() => harness.screens[before], 'its editor')).page; await own.locator('.frame-card').waitFor();
+    assert.deepEqual(await own.getByRole('group', { name: 'ID の種類' }).getByRole('button').evaluateAll((items) => items.map((item) => (item as HTMLButtonElement).disabled)), [true, true]); assert.equal(await own.getByRole('textbox', { name: 'CAN ID', exact: true }).isDisabled(), true); assert.equal(await own.locator('.frame-card').getByText('が提供').isVisible(), true);
   });
 });
 
@@ -109,7 +172,7 @@ test('search and filters: any of a kind of tag, all kinds together; closed, the 
 
     await toggle.click(); assert.equal(await page.locator('.filters').isVisible(), false);
     assert.equal(await page.locator('.filter-count').textContent(), `2 / ${all} 件`);
-    assert.deepEqual(await page.locator('.filter-summary .frame-tag-text').allTextContents(), ['拡張', 'PGN', 'Brake', 'Engine', 'Drive']); await picture(page, 'filters-closed');
+    assert.deepEqual(await page.locator('.filter-summary .frame-tag-text').allTextContents(), ['Brake', 'Engine', 'Drive']); assert.deepEqual(await page.locator('.filter-summary .kind-name').allTextContents(), ['拡張', 'PGN']); await picture(page, 'filters-closed');
     await page.getByRole('button', { name: 'Brake の絞り込みを外す' }).click(); assert.equal(await page.locator('.filter-count').textContent(), `1 / ${all} 件`);
     for (;;) { const remove = page.locator('.filter-summary button'); if (!await remove.count()) break; await remove.first().click(); }
     assert.equal(await page.locator('.filter-summary').isVisible(), false); assert.equal((await names(page)).length, all + 1);
@@ -180,7 +243,7 @@ test('right-click: tags are ticked for every selected Frame with the menu open, 
     await harness.waitFor(() => tagsOf(harness, 'ET1').includes('監査') && tagsOf(harness, 'EEC1').includes('監査'), 'the new tag saved on both');
     // Esc closes the submenu, then the menu, and the list has the keys again.
     await page.keyboard.press('Escape'); assert.equal(await page.getByRole('menu').count(), 1); await page.keyboard.press('Escape'); assert.equal(await page.getByRole('menu').count(), 0); assert.equal(await page.getByRole('tree').evaluate((item) => item === document.activeElement), true);
-    assert.deepEqual(await chips(page, 'ET1'), ['PGN', 'Engine', '監査']); assert.equal((await chosen(page)).length, 2);
+    assert.deepEqual(await chips(page, 'ET1'), ['監査', 'Engine']); assert.equal((await chosen(page)).length, 2);
     // Fast presses all count.
     await row(page, 'ET1').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'タグ', exact: true }).click(); await page.evaluate(() => { for (let count = 0; count < 7; count++) [...document.querySelectorAll<HTMLElement>('[role=menuitemcheckbox]')].find((item) => item.textContent === 'Drive')!.click(); });
     await harness.waitFor(() => tagsOf(harness, 'ET1').includes('Drive') && tagsOf(harness, 'EEC1').includes('Drive'), 'the last press'); await harness.settle(); assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).getAttribute('aria-checked'), 'true');
@@ -207,7 +270,7 @@ test('properties: tags are added and removed as the sending nodes are, and follo
     await input.fill('a,b'); await input.press('Enter'); assert.equal(await field.getByRole('status').textContent(), 'タグにカンマは使えません。'); await input.fill('');
     await picture(page, 'properties');
     await field.getByRole('button', { name: '検証中 を外す' }).click(); await harness.waitFor(() => !tagsOf(harness, 'EEC1').includes('検証中'), 'removed');
-    await until(async () => JSON.stringify(await chips(list, 'EEC1')) === JSON.stringify(['PGN', 'Engine', 'Drive', '<b>bold</b>', 'Second']), 'the list follows');
+    await until(async () => JSON.stringify(await chips(list, 'EEC1')) === JSON.stringify(['Drive', '<b>bold</b>', 'Second', 'Engine']), 'the list follows');
 
     // Both at once: a tag typed in the editor and others changed in the list; what is being typed stays.
     await input.fill('half'); await row(list, 'EEC1').click({ button: 'right' }); await list.getByRole('menuitem', { name: 'タグ', exact: true }).click(); await list.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).click();
@@ -230,9 +293,9 @@ test('the Frame definitions page has the tags in a column when wide and below th
     const heads = async () => (await page.locator('th[data-col]:visible').allInnerTexts()).map((text) => text.trim()); const line = page.locator('tbody tr', { hasText: 'EEC1' });
     const visible = () => line.locator('.frame-tag:visible').evaluateAll((items) => items.map((item) => ({ text: item.textContent, box: item.getBoundingClientRect() })).sort((left, right) => left.box.top - right.box.top || left.box.left - right.box.left).map((item) => item.text));
     await page.setViewportSize({ width: 1200, height: 800 });
-    assert.deepEqual(await heads(), ['ID', 'NAME', 'タグ', '長さ', 'Signal']); assert.equal((await line.locator('td').first().innerText()).trim(), 'F004'); assert.deepEqual(await visible(), ['Drive', '<b>bold</b>', 'Engine', 'PGN']);
-    assert.equal(new Set(await page.locator('td.table-tags .frame-tag:is(.is-standard,.is-extended,.is-pgn)').evaluateAll((items) => items.map((item) => item.getBoundingClientRect().right))).size, 1); await picture(page, 'definitions-wide');
-    await page.setViewportSize({ width: 560, height: 800 }); await until(async () => (await heads()).length === 4, 'the column gone'); assert.deepEqual(await visible(), ['PGN', 'Engine', 'Drive', '<b>bold</b>']); await picture(page, 'definitions-narrow');
+    assert.deepEqual(await heads(), ['ID', 'NAME', 'タグ', '長さ', 'Signal']); assert.equal((await line.locator('td').first().innerText()).trim(), 'F004'); assert.deepEqual(await visible(), ['Drive', '<b>bold</b>', 'Engine']); assert.equal(await line.locator('td').first().locator('.frame-kind-icon').getAttribute('aria-label'), 'PGN'); assert.equal(await page.locator('tbody .frame-kind-icon').count(), await page.locator('tbody tr').count());
+    await picture(page, 'definitions-wide');
+    await page.setViewportSize({ width: 560, height: 800 }); await until(async () => (await heads()).length === 4, 'the column gone'); assert.deepEqual(await visible(), ['Drive', '<b>bold</b>', 'Engine']); await picture(page, 'definitions-narrow');
     assert.equal(await page.evaluate(() => { const box = document.querySelector('.table-scroll')!; return box.scrollWidth <= box.clientWidth; }), true, 'nothing cut off');
 
     // An Analysis Group's own page, with the checkbox and the relation to the level above.
@@ -279,7 +342,7 @@ test('importing a DBC again: Replace keeps the tags of the list and adds those o
     };
     const before = JSON.stringify(project(harness).frames.find((frame) => frame.name === 'ET1')); assert.equal(JSON.stringify(await importAs('Other', '重複をスキップ')), before);
     const kept = await importAs(undefined, '手動定義を置換'); assert.deepEqual(kept.tags, ['Drive']); assert.equal(kept.comment, 'from 手動定義を置換 none', 'the rest is replaced');
-    assert.deepEqual((await importAs('Cooling,Drive', '手動定義を置換')).tags, ['Drive', 'Cooling']); await until(async () => JSON.stringify(await chips(page, 'ET1')) === JSON.stringify(['PGN', 'Engine', 'Drive', 'Cooling']), 'the list shows both');
+    assert.deepEqual((await importAs('Cooling,Drive', '手動定義を置換')).tags, ['Drive', 'Cooling']); await until(async () => JSON.stringify(await chips(page, 'ET1')) === JSON.stringify(['Drive', 'Cooling', 'Engine']), 'the list shows both');
     assert.deepEqual((await importAs(many.slice(0, 19).join(','), '手動定義を置換')).tags, ['Drive', 'Cooling', ...many.slice(0, 18)]); assert.ok(host.output.some((line) => /DBC_FRAME_TAGS_LIMIT.*: t18\.$/.test(line)), host.output.join('\n'));
   });
 });

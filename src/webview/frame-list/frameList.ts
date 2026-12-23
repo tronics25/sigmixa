@@ -7,7 +7,8 @@ import type { FrameListRow, FrameListToExtension, FrameListToWebview } from '../
 import { limitDefaultContextMenu, showActionMenu } from '../shared/contextMenu';
 import { CONTEXT_MENU_STYLES } from '../shared/contextMenuStyles';
 import { COMPONENT_STYLES, DESIGN_TOKENS } from '../shared/designTokens';
-import { frameKindLabel, frameTagEntries, FRAME_TAG_STYLES, tagChip } from '../shared/frameTagChips';
+import { frameKindIcon, frameKindLabel } from '../shared/frameKindIcon';
+import { frameTagEntries, FRAME_TAG_STYLES, tagChip, type FrameTagType } from '../shared/frameTagChips';
 import { setGlyph } from '../shared/glyph';
 import { t } from '../shared/i18n';
 import { iconButton, ICON_BUTTON_STYLES } from '../shared/iconButton';
@@ -78,13 +79,19 @@ function matcher(): (row: FrameListRow) => boolean {
   };
 }
 /** What each group offers: every kind, and the nodes and tags the listed Frames have. */
-function filterChoices(group: FilterGroup): { readonly value: string; readonly text: string; readonly type: FrameKind | 'node' | 'tag' }[] {
+function filterChoices(group: FilterGroup): { readonly value: string; readonly text: string; readonly type: FrameKind | FrameTagType }[] {
   if (group === 'kinds') return FRAME_KINDS.map((kind) => ({ value: kind, text: frameKindLabel(kind, t), type: kind }));
   return sortedNames(new Set(rows.flatMap((row) => group === 'nodes' ? row.nodes : row.tags))).map((value) => ({ value, text: value, type: group === 'nodes' ? 'node' : 'tag' }));
 }
 function setFilter(group: FilterGroup, value: string, on: boolean): void {
   if (on) filters[group].add(value); else filters[group].delete(value);
   update();
+}
+/** What a filter is shown as: a kind as its icon and name, the others as their chips. */
+function filterItem<K extends 'span' | 'button'>(type: FrameKind | FrameTagType, text: string, element: K): HTMLElementTagNameMap[K] {
+  if (type === 'node' || type === 'tag') return tagChip(type, text, element);
+  const item = el(element, 'kind-item'); if (item instanceof HTMLButtonElement) item.type = 'button';
+  const name = el('span', 'kind-name'); name.textContent = text; item.append(frameKindIcon(type), name); return item;
 }
 let panelKey = '';
 function renderFilters(matched: number): void {
@@ -100,14 +107,14 @@ function renderFilters(matched: number): void {
     const title = el('div', 'filter-title'); title.textContent = titles[group];
     const chips = el('div', 'frame-tags');
     for (const item of items) {
-      const on = filters[group].has(item.value); const chip = tagChip(item.type, item.text, 'button'); chip.classList.add('filter-chip');
+      const on = filters[group].has(item.value); const chip = filterItem(item.type, item.text, 'button'); if (group !== 'kinds') chip.classList.add('filter-chip');
       chip.dataset.filter = `${group}:${item.value}`; chip.setAttribute('aria-pressed', String(on)); chip.onclick = () => setFilter(group, item.value, !on); chips.append(chip);
     }
     section.append(title, chips); return section;
   }));
   const chosen = el('div', 'frame-tags');
   for (const { group, items } of choices) for (const item of items) if (filters[group].has(item.value)) {
-    const chip = tagChip(item.type, item.text); const remove = el('button', 'frame-tag-remove'); remove.type = 'button'; remove.title = t(`Remove ${item.text} from the filters`, `${item.text} の絞り込みを外す`); remove.setAttribute('aria-label', remove.title);
+    const chip = filterItem(item.type, item.text, 'span'); const remove = el('button', 'frame-tag-remove'); remove.type = 'button'; remove.title = t(`Remove ${item.text} from the filters`, `${item.text} の絞り込みを外す`); remove.setAttribute('aria-label', remove.title);
     const cross = el('span'); setGlyph(cross, 'close'); cross.setAttribute('aria-hidden', 'true'); remove.append(cross);
     remove.onclick = () => { setFilter(group, item.value, false); (summary.querySelector<HTMLElement>('button') ?? toggle).focus(); }; chip.append(remove); chosen.append(chip);
   }
@@ -124,14 +131,15 @@ const labelOf = (row: FrameListRow) => row.name ? `${row.idText}  ${row.name}` :
 
 function buildRow(id: string, row?: FrameListRow): HTMLElement {
   const element = el('div', 'frame-row'); element.id = rowId(id); element.dataset.id = id; element.setAttribute('role', 'treeitem'); element.setAttribute('aria-level', '1');
-  const line = el('div', 'frame-line'); const icon = el('span'); setGlyph(icon, row ? 'layers' : 'library', row ? 'frame-icon' : ''); icon.setAttribute('aria-hidden', 'true');
+  const line = el('div', 'frame-line'); const icon = row ? frameKindIcon(row.kind, t) : el('span'); if (!row) { setGlyph(icon, 'library'); icon.setAttribute('aria-hidden', 'true'); }
   const name = el('span', 'frame-name'); name.textContent = row ? labelOf(row) : t('Common Definitions', '共通定義'); line.append(icon, name); element.append(line); element.title = name.textContent;
   if (!row) return element;
   if (!row.plugin) {
     const remove = iconButton(el('button', 'frame-delete'), 'trash', t('Delete CAN Frame', 'CANフレームを削除')); remove.type = 'button'; remove.tabIndex = -1; line.append(remove);
   }
-  const entries = frameTagEntries(row, t);
-  element.setAttribute('aria-label', [labelOf(row), ...entries.map((entry) => entry.text)].join(', '));
+  const entries = frameTagEntries(row);
+  element.setAttribute('aria-label', [labelOf(row), frameKindLabel(row.kind, t), ...entries.map((entry) => entry.text)].join(', '));
+  if (!entries.length) return element;
   const chips = el('div', 'frame-tags'); chips.append(...entries.map(({ type, text }) => tagChip(type, text))); element.append(chips);
   return element;
 }
