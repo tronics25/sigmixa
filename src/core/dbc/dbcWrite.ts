@@ -4,7 +4,7 @@ import { parseValueLabelRaw, validateFrameDefinition, type DbcAttributes, type D
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcDatabase } from './database';
 import { activationModel } from '../manual/frameActivation';
 import {
-  DBC_NAME_LIMIT, FRAME_FORMATS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_SOURCE, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
+  DBC_NAME_LIMIT, FRAME_FORMATS, FRAME_TAGS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_SOURCE, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
 } from './dbcText';
 
 export interface DbcExportResult {
@@ -24,7 +24,7 @@ export interface DbcExportOptions {
 type Definition = { -readonly [K in keyof DbcAttributeDefinition]: DbcAttributeDefinition[K] } & { values?: string[] };
 const SOURCE = 'export.dbc';
 /** Attributes kept as Frame fields; written from those fields. */
-const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE]);
+const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE, FRAME_TAGS]);
 const NODE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.node, ORIGINAL_NAME]);
 const SIGNAL_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.signal, ORIGINAL_NAME]);
 const VARIABLE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.environmentVariable, ORIGINAL_NAME]);
@@ -167,6 +167,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
     if (writeFormats) attributeLine('BO_', `${dbcId}`, 'VFrameFormat', dbcFrameFormat(frame));
     if (matchesByPgn(frame) && frame.j1939Source !== undefined) attributeLine('BO_', `${dbcId}`, J1939_SOURCE, frame.j1939Source,
       () => ({ name: J1939_SOURCE, objectType: 'BO_', valueType: 'INT', minimum: -1, maximum: 255, default: -1 }));
+    if (frame.tags?.length) attributeLine('BO_', `${dbcId}`, FRAME_TAGS, frame.tags.join(','), () => ({ name: FRAME_TAGS, objectType: 'BO_', valueType: 'STRING', default: '' }));
     for (const signal of frame.signals) {
       const target = `${dbcId} ${signalNames.get(signal.id)}`;
       attributeLines('SG_', target, signal.attributes, SIGNAL_NAME_ATTRIBUTES);

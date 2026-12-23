@@ -3,9 +3,10 @@ import { normalizeFrameDefinition, validateFrameDefinition, type DbcAttributes, 
 import { compactDbcDatabase, type DbcAttributeDefinition, type DbcAttributeObjectType, type DbcAttributeValueType, type DbcDatabase, type DbcEnvironmentVariable, type DbcNode, type DbcSourceEncoding, type DbcValueTable } from './database';
 import { readDbcStatements, type DbcStatement } from './dbcStatements';
 import { activationModel, isMultiplexer } from '../manual/frameActivation';
+import { normalizeTags } from '../frame/frameTags';
 import { j1939Pgn, j1939SourceAddress, matchesByPgn } from '../frame/j1939';
 import {
-  CONSUMED_FRAME_FORMATS, frameFormatName, INDEPENDENT_SIGNALS_ID, J1939_SOURCE, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN, dbcDiagnostic, dbcStartToManual, decodeDbcMessageId, frameKey, sendModeOfDbc, slug, unescapeDbc,
+  CONSUMED_FRAME_FORMATS, FRAME_TAGS, frameFormatName, INDEPENDENT_SIGNALS_ID, J1939_SOURCE, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN, dbcDiagnostic, dbcStartToManual, decodeDbcMessageId, frameKey, sendModeOfDbc, slug, unescapeDbc,
 } from './dbcText';
 
 export interface DbcImportResult {
@@ -321,6 +322,7 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
           if (name === 'GenMsgCycleTime') { frame.period = Number(value); break; }
           if (name === 'GenMsgSendType') { frame.sendType = value; if (typeof value !== 'string') undefinedAttribute(); break; }
           if (name === J1939_SOURCE && definition) { const source = Number(value); frame.j1939Source = Number.isInteger(source) && source >= 0 && source <= 0xff ? source : null; break; }
+          if (name === FRAME_TAGS && typeof value === 'string') { const tags = normalizeTags(value.split(',')); if (tags.length) frame.frame.tags = tags; else delete frame.frame.tags; break; }
           if (name === 'VFrameFormat') { const format = frameFormatName(value, definition); if (format && CONSUMED_FRAME_FORMATS[format]) { frame.format = format; break; } }
           if (isName(name, LONG_SYMBOL.frame, value)) { frameRenames.push([frame, value, name === ORIGINAL_NAME]); break; }
           undefinedAttribute(); (frame.frame.attributes ??= {})[name] = value;

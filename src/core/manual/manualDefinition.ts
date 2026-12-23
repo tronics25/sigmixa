@@ -108,6 +108,8 @@ export interface ManualFrameDefinition {
   readonly j1939Source?: number;
   /** DBC: SIG_GROUP_, by Signal ID so that renamed Signals stay in their group. */
   readonly signalGroups?: readonly ManualSignalGroup[];
+  /** The user's own tags, for sorting Frames in lists (DBC: the attribute SigMixaTags). */
+  readonly tags?: readonly string[];
   /** DBC statements of this Frame that SigMixa cannot decode (the Signals of nested multiplexing), verbatim, written back on export. */
   readonly unsupportedStatements?: readonly string[];
 }
@@ -115,11 +117,11 @@ export interface ManualFrameDefinition {
 export interface ManualSignalGroup { readonly name: string; readonly repetitions: number; readonly signalIds: readonly string[] }
 
 /**
- * The part of a Frame definition that decoding depends on: without comments, attributes, nodes and Signal groups, so
+ * The part of a Frame definition that decoding depends on: without comments, attributes, nodes, tags and Signal groups, so
  * editing those does not decode the logs again.
  */
 export function decodeProjection(frame: ManualFrameDefinition): ManualFrameDefinition {
-  const { comment: _comment, attributes: _attributes, nodeAttributes: _nodeAttributes, transmitter: _transmitter, extraTransmitters: _extraTransmitters, signalGroups: _signalGroups, unsupportedStatements: _unsupported, ...rest } = frame;
+  const { comment: _comment, attributes: _attributes, nodeAttributes: _nodeAttributes, transmitter: _transmitter, extraTransmitters: _extraTransmitters, tags: _tags, signalGroups: _signalGroups, unsupportedStatements: _unsupported, ...rest } = frame;
   return { ...rest, j1939: usesJ1939(frame) || undefined, signals: rest.signals.map(({ comment: _c, attributes: _a, nodeAttributes: _n, receivers: _r, valueTableName: _v, labelSource: _source, ...signal }) => signal) };
 }
 

@@ -16,6 +16,8 @@ export const ORIGINAL_NAME = 'SigMixaOriginalName';
 export const SIGNAL_ACTIVE_WHEN = 'SigMixaActiveWhen';
 /** BO_ INT -1..255: the source address a J1939 Frame matches its PGN from; -1 (the default): any source. */
 export const J1939_SOURCE = 'SigMixaJ1939Source';
+/** BO_ STRING: the user's tags of a Frame, separated by commas. */
+export const FRAME_TAGS = 'SigMixaTags';
 export const LONG_SYMBOL = { node: 'SystemNodeLongSymbol', frame: 'SystemMessageLongSymbol', signal: 'SystemSignalLongSymbol', environmentVariable: 'SystemEnvVarLongSymbol' } as const;
 
 /** The GenMsgSendType values written on export, in this order. */

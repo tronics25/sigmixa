@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { frameIdText, frameKind, frameNodes, mergeTags, normalizeTags, parseTag, TAGS_PER_FRAME_LIMIT, TAG_LENGTH_LIMIT, usedTags, withTags } from '../src/core/frame/frameTags';
+import { emptyProject, migrateProject, serializeProject } from '../src/core/project/schema';
+import { manualAnalysisDelta } from '../src/core/project/analysisDelta';
+import { exportDbc, importDbc } from '../src/core/dbc/dbc';
+import { shownAttributeDefinitions, shownAttributes } from '../src/core/dbc/attributeEditing';
+import type { ManualFrameDefinition } from '../src/core/manual/manualDefinition';
+
+const frame = (change: Partial<ManualFrameDefinition> = {}): ManualFrameDefinition => ({ id: 'f', canId: 0x2a0, extended: false, name: 'Speed', frameLength: 8, signals: [], ...change });
+const pgn = (change: Partial<ManualFrameDefinition> = {}) => frame({ id: 'p', canId: 0x0cf00400, extended: true, j1939: true, name: 'EEC1', ...change });
+
+test('a Frame kind and ID come from its own ID settings alone', () => {
+  assert.deepEqual([frame(), frame({ extended: true, canId: 0x18fef100 }), pgn(), frame({ j1939: true })].map(frameKind), ['standard', 'extended', 'pgn', 'standard']);
+  assert.deepEqual([frame(), frame({ extended: true, canId: 0x123 }), pgn(), pgn({ canId: Number.NaN })].map(frameIdText), ['2A0', '123x', 'F004', 'NAN']);
+});
+
+test('sending nodes: the source of a PGN first, each node once', () => {
+  const nodes = new Map([[0, 'Engine']]); const of = (address: number) => nodes.get(address);
+  assert.deepEqual(frameNodes(frame({ transmitter: 'A', extraTransmitters: ['B', 'A'] }), of), ['A', 'B']);
+  assert.deepEqual(frameNodes(pgn({ j1939Source: 0, transmitter: 'Engine' }), of), ['Engine']);
+  assert.deepEqual(frameNodes(pgn({ j1939Source: 0 })), ['SA 00']);
+  assert.deepEqual(frameNodes(pgn({ j1939Source: 0x21, transmitter: 'Engine' }), of), ['SA 21', 'Engine']);
+  assert.deepEqual(frameNodes(frame({ j1939Source: 0 }), of), [], 'a source counts only for a PGN');
+});
+
+test('tags: trimmed, on one line, each once, without commas and within the limits', () => {
+  assert.equal(parseTag('  走行 \n 系  '), '走行 系');
+  assert.deepEqual([parseTag(''), parseTag(' \t'), parseTag('a,b'), parseTag(3), parseTag('x'.repeat(TAG_LENGTH_LIMIT + 1))], [undefined, undefined, undefined, undefined, undefined]);
+  assert.equal(parseTag('😀'.repeat(TAG_LENGTH_LIMIT))?.length, TAG_LENGTH_LIMIT * 2, 'counted in characters');
+  assert.deepEqual(normalizeTags(['a', ' a ', null, 'b', {}, 'c,d']), ['a', 'b']);
+  assert.equal(normalizeTags(Array.from({ length: 50 }, (_, index) => `t${index}`)).length, TAGS_PER_FRAME_LIMIT);
+  for (const broken of [undefined, null, 'a', 1, { 0: 'a' }]) assert.deepEqual(normalizeTags(broken), []);
+  assert.ok(!('tags' in withTags(frame({ tags: ['a'] }), [])));
+  assert.deepEqual(usedTags([frame({ tags: ['t10', 't2'] }), frame({ tags: ['t2', 'a'] })]), ['a', 't2', 't10']);
+});
+
+test('tags changed in an open editor and in the list are both kept', () => {
+  assert.deepEqual(mergeTags(['a'], ['a', 'mine'], ['a', 'theirs']), ['a', 'theirs', 'mine']);
+  assert.deepEqual(mergeTags(['a', 'b'], ['b'], ['a', 'b', 'c']), ['b', 'c'], 'removed in the editor');
+  assert.deepEqual(mergeTags(['a', 'b'], ['a', 'b'], ['b']), ['b'], 'removed in the list');
+});
+
+test('project.json keeps tags, drops broken ones and never fails on them', () => {
+  const stored = (tags: unknown) => migrateProject(JSON.parse(JSON.stringify({ ...(serializeProject({ ...emptyProject(), frames: [frame()] }) as object), frames: [{ ...frame(), canId: '2A0', tags }] })));
+  assert.deepEqual(stored(['走行', ' 走行', 5, '', 'a,b', '試験']).frames[0].tags, ['走行', '試験']);
+  for (const broken of ['x', 7, {}, null, [], [null]]) { const project = stored(broken); assert.equal(project.frames[0].name, 'Speed'); assert.ok(!('tags' in project.frames[0])); }
+  const again = migrateProject(JSON.parse(JSON.stringify(serializeProject({ ...emptyProject(), frames: [frame({ tags: ['走行', '試験'] })] }))));
+  assert.deepEqual(again.frames[0].tags, ['走行', '試験']);
+});
+
+test('changing tags does not decode the log again', () => {
+  const before = { ...emptyProject(), frames: [frame(), pgn()] };
+  const delta = manualAnalysisDelta(before, { ...before, frames: [frame({ tags: ['a'] }), pgn({ tags: ['b'] })] });
+  assert.ok(delta, 'no full rebuild'); assert.deepEqual([[...delta.frameIds], delta.canRefs], [[], []]);
+});
+
+test('DBC: SigMixaTags round-trips and is not shown as an attribute', () => {
+  const tags = ['走行', 'say "hi"', 'back\\slash'];
+  const text = exportDbc([frame({ tags }), pgn()], {}).text;
+  assert.match(text, /BA_DEF_ BO_ +"SigMixaTags" STRING/);
+  assert.equal((text.match(/BA_ "SigMixaTags"/g) ?? []).length, 1);
+  const read = importDbc(text);
+  assert.deepEqual(read.frames.map((item) => item.tags), [tags, undefined]);
+  assert.equal(read.diagnostics.filter((item) => item.severity !== 'info').length, 0);
+  assert.deepEqual(shownAttributes(read.frames[0].attributes, 'BO_').filter(([name]) => name.startsWith('SigMixa')), []);
+  assert.deepEqual(shownAttributeDefinitions(read.database, 'BO_').filter((item) => item.name.startsWith('SigMixa')), []);
+  assert.deepEqual(importDbc(exportDbc(read.frames, read.database).text).frames.map((item) => item.tags), [tags, undefined]);
+  assert.doesNotMatch(exportDbc([frame()], {}).text, /SigMixaTags/);
+  // A list written elsewhere: spaces, repeats and empty entries.
+  assert.deepEqual(importDbc(text.replace(/(BA_ "SigMixaTags" BO_ \d+ )".*";/, '$1" a, b,,a ";')).frames[0].tags, ['a', 'b']);
+});

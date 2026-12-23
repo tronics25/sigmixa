@@ -1,3 +1,4 @@
+import { normalizeTags } from '../frame/frameTags';
 import { SEND_MODES } from '../timing/sendingPattern';
 import type { ManualDerivedSignalDefinition, ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
 import { formatCanId, parseCanId } from '../frame/canId';
@@ -377,6 +378,7 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
     ...(frame.e2e !== undefined ? { e2e: coerceE2E(frame.e2e) } : {}),
     ...optional('transmitter', typeof frame.transmitter === 'string' && frame.transmitter ? frame.transmitter : undefined),
     ...optional('extraTransmitters', stringList(frame.extraTransmitters)),
+    ...optional('tags', normalizeTags(frame.tags)),
     ...optional('comment', typeof frame.comment === 'string' ? frame.comment : undefined),
     ...optional('attributes', attributes(frame.attributes)),
     ...optional('nodeAttributes', nodeAttributes(frame.nodeAttributes)),
