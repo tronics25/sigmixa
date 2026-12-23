@@ -4,7 +4,9 @@ export const CONTEXT_MENU_STYLES = `
 .visualize-context-menu button{display:flex;align-items:center;gap:var(--sm-space-md);width:100%;min-height:28px;padding:var(--sm-space-xs) var(--sm-space-md);text-align:left;font-size:var(--sm-font-small);border:0;border-radius:var(--sm-radius-control);background:transparent}
 .visualize-context-menu button:hover,.visualize-context-menu button:focus-visible{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground));outline:none}
 .visualize-context-menu button .codicon{flex:0 0 16px;font-size:var(--sm-font-heading)}.visualize-context-menu button .submenu-arrow{margin-left:auto}.visualize-context-menu button[aria-expanded=true]{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}
+.visualize-context-menu button:is(:hover,:focus-visible,[aria-expanded=true]){color:var(--vscode-menu-selectionForeground,inherit)}
 .visualize-context-menu button.is-full{color:var(--vscode-errorForeground)}
+.visualize-context-menu button:disabled:not(.is-full){color:inherit}
 .visualize-context-menu button:disabled{opacity:.4;background:transparent;cursor:default}
 .visualize-context-menu button.is-kept-open>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .context-menu-input{box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--sm-space-md);min-height:28px;padding:0 var(--sm-space-md)}

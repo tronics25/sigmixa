@@ -7,6 +7,7 @@
 - Right-click Frames in the list and use Tags to put tags on every selected Frame or take them off; the menu stays open, and New Tag… is typed in place. Frame properties have a Tags field below Sending nodes; both show their names above the entries.
 - Tags are saved in project.json and in DBC files as the Frame attribute SigMixaTags, separated by commas. A Frame has up to 20 tags of up to 40 characters. Changing tags does not analyze logs again.
 - The Frame definitions page of the workspace and of Analysis Groups has a TAGS column (below the name when narrow), and its CAN ID column is now ID, with the PGN for Frames matched by PGN.
+- The selected item of right-click menus uses the theme's text color, so it can be read in light themes.
 - In FRAME DEFINITIONS, F2 and Delete (⌘⌫ on macOS) act on the row in focus, together with the whole selection when it is part of it. They are keys of the list itself and are no longer in Keyboard Shortcuts.
 
 - Common Definitions is one page of three cards. NETWORK: protocol (ProtocolType: CAN, J1939, CANopen), bus type (BusType: CAN, CAN FD), the encoding DBC files are exported in (UTF-8, Shift_JIS, Windows-1252; it starts as the encoding the DBC was read in) and the comment. NODES: name, comment, and SA (source address, kept in the NmStationAddress node attribute) when the protocol is J1939; rename a node in its name cell and delete it with its trash button. VALUE TABLES: name, values on one line ("0:OFF, 1:ON" while edited) and the number of Signals using it; the row's arrow opens its RAW and LABEL rows.
