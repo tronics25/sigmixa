@@ -103,18 +103,20 @@ export function layoutFrameTop(host: HTMLElement): void {
   host.dataset.layout = tagsWidth <= width - kindWidth - gap ? 'line' : width - Math.max(titleWidth, kindWidth) - gap >= TAGS_BESIDE_TITLE ? 'side' : 'stacked';
 }
 
+/** The tags here are larger than in lists: their text as that of the ID kind switch, their last line centred on it. */
 export const FRAME_TOP_STYLES = `
 .frame-top{display:grid;column-gap:var(--sm-space-xl);grid-template:"title title" 1fr "kind tags" auto/auto minmax(0,1fr)}
 .frame-top[data-layout=side]{grid-template:"title tags" 1fr "kind tags" auto/auto minmax(0,1fr)}
 .frame-top[data-layout=stacked]{grid-template:"title" auto "tags" auto "kind" auto/minmax(0,1fr)}
 .frame-top>.definition-page-title{grid-area:title;min-width:0;overflow-wrap:anywhere}
 .frame-top>.frame-kind-switch{grid-area:kind;justify-self:start}
-.frame-top>.frame-top-tags{--sm-control-height:22px;--sm-font-body:var(--sm-font-small);grid-area:tags;align-self:end;justify-content:flex-end;gap:var(--sm-space-sm);margin-bottom:var(--sm-space-md)}
-.frame-top[data-layout=stacked]>.frame-top-tags{justify-content:flex-start}
+.frame-top>.frame-top-tags{--sm-control-height:24px;grid-area:tags;align-self:end;justify-content:flex-end;gap:var(--sm-space-sm);margin-bottom:calc(var(--sm-space-md) + 3px)}
+.frame-top[data-layout=stacked]>.frame-top-tags{justify-content:flex-start;margin-bottom:var(--sm-space-md)}
 .frame-top[data-layout=measure]>*{justify-self:start;width:max-content;white-space:nowrap;flex-wrap:nowrap}
-.frame-top-tags>.frame-tag{height:22px;padding:0 var(--sm-space-md);border-radius:11px;font-size:var(--sm-font-small);line-height:20px}
-.frame-tag-add{display:inline-flex;align-items:center;gap:var(--sm-space-xs);height:22px;min-height:0;padding:0 var(--sm-space-xs);border:1px solid transparent;border-radius:var(--sm-radius-control);background:transparent;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small);white-space:nowrap}
-.frame-tag-add>.codicon{width:14px;font-size:14px;line-height:1}
+.frame-top-tags>.frame-tag{height:var(--sm-control-height);padding:0 9px;border-radius:12px;font-size:var(--sm-font-body);line-height:22px}
+.frame-top-tags>.frame-tag>button.frame-tag-remove{flex-basis:16px;width:16px;max-width:16px;height:16px}.frame-top-tags .frame-tag-remove .codicon{font-size:14px}
+.frame-tag-add{display:inline-flex;align-items:center;gap:var(--sm-space-xs);height:var(--sm-control-height);min-height:0;padding:0 var(--sm-space-xs);border:1px solid transparent;border-radius:var(--sm-radius-control);background:transparent;color:var(--vscode-descriptionForeground);font-size:var(--sm-font-body);white-space:nowrap}
+.frame-tag-add>.codicon{width:16px;font-size:16px;line-height:1}
 .frame-tag-add:hover:not(:disabled){background:var(--vscode-toolbar-hoverBackground,var(--vscode-list-hoverBackground));color:var(--vscode-foreground)}
 .frame-tag-add:focus-visible{outline:1px solid var(--vscode-focusBorder)}.frame-tag-add:disabled{opacity:.4;cursor:default}
 .frame-tag-entry{position:relative;display:inline-flex}.frame-tag-entry>input{width:130px}

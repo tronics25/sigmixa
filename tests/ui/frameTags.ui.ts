@@ -423,12 +423,16 @@ test('Frame editor: the tags grow upwards beside the title, and the ID kind stay
     await page.setViewportSize({ width: 1100, height: 520 }); await until(async () => (await boxes()).over <= 0, 'laid out');
     const none = await boxes(); sound(none, 'none'); assert.equal((await plus.innerText()).trim(), 'タグを追加'); assert.equal(none.layout, 'line'); await pictures('top-tags-0');
     await type(2); const one = await boxes(); sound(one, 'one line'); assert.equal(one.lines, 1); assert.equal(one.card.top, none.card.top); assert.equal((await plus.innerText()).trim(), ''); assert.ok(one.tags.top >= one.title.bottom, 'on the line of the ID kind'); await pictures('top-tags-1');
+    // As large as the text of the ID kind, on its middle; the chips of the sending nodes stay small.
+    const size = (selector: string) => page.locator(selector).first().evaluate((item) => { const box = item.getBoundingClientRect(); return { font: getComputedStyle(item).fontSize, height: box.height, middle: box.top + box.height / 2 }; });
+    const kind = await size('.frame-kind-switch .choice-group>button'); assert.equal(kind.font, '13px');
+    const level = async (selector: string) => { const at = await size(selector); assert.deepEqual([at.font, at.height], ['13px', 24], selector); assert.ok(Math.abs(at.middle - kind.middle) <= 0.5, `${selector}: ${at.middle}, not ${kind.middle}`); };
+    await level('.frame-top-tags>.frame-tag'); await level('.frame-tag-add'); await plus.click(); await level('.frame-tag-entry>input'); await input.press('Escape');
+    const small = await size('.property-fields .frame-tag.is-node'); assert.deepEqual([small.font, small.height], ['11px', 16]);
     let count = 2; const grow = async (lines: number) => { while ((await boxes()).lines < lines) { count += 1; assert.ok(count <= 20); await type(count); } return boxes(); };
     const two = await grow(2); sound(two, 'two lines'); assert.equal(two.layout, 'side'); assert.equal(two.card.top, none.card.top, 'two lines take no more height'); assert.ok(two.tags.left > two.title.right); await pictures('top-tags-2');
     await plus.click(); await input.fill('Typing'); await pictures('top-tags-entry'); await input.fill('Typing, now'); await input.press('Enter'); sound(await boxes(), 'an error'); await pictures('top-tags-error'); await input.press('Escape');
-    const three = await grow(3); sound(three, 'three lines'); assert.ok(three.card.top > none.card.top); assert.ok(Math.abs(three.title.top - none.title.top) < 1, 'the title stays at the top');
-    // The pictures have a narrower font: a few more for a third line there too.
-    await type(count + 3); await pictures('top-tags-3');
+    const three = await grow(3); sound(three, 'three lines'); assert.ok(three.card.top > none.card.top); assert.ok(Math.abs(three.title.top - none.title.top) < 1, 'the title stays at the top'); await pictures('top-tags-3');
     // Every width, with the properties open and closed.
     const layouts = new Set<string | undefined>();
     for (const open of [true, false]) {
@@ -442,9 +446,19 @@ test('Frame editor: the tags grow upwards beside the title, and the ID kind stay
     await page.setViewportSize({ width: 1100, height: 520 }); const name = page.locator('.frame-name-field input'); await name.fill(`Engine_${'Temperature_'.repeat(12)}`); await name.press('Enter'); await until(async () => (await page.locator('.definition-page-title').innerText()).includes('Temperature'), 'the long name');
     for (const width of [1100, 700, 420]) { await page.setViewportSize({ width, height: 520 }); await harness.settle(80); sound(await boxes(), `long name, ${width}px`); }
     // Few tags stay on the line of the ID kind however narrow.
-    await page.setViewportSize({ width: 700, height: 520 }); while ((await shown()).length > 1) await field.locator('.frame-tag-remove').first().click();
+    await page.setViewportSize({ width: 760, height: 520 }); while ((await shown()).length > 1) await field.locator('.frame-tag-remove').first().click();
     await until(async () => (await boxes()).layout === 'line', 'one line again'); sound(await boxes(), 'one tag, narrow');
   });
+});
+
+test('Frame editor: the tags above the card in English', async () => {
+  await withList(async (harness, _screen, list) => {
+    await row(list, 'ET1').click(); const page = (await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.frameDefinition'), 'the Frame editor')).page;
+    const field = page.getByRole('group', { name: 'Tags', exact: true }); const plus = field.getByRole('button', { name: 'Add Tag', exact: true }); await plus.waitFor(); await page.setViewportSize({ width: 1100, height: 520 });
+    assert.equal((await plus.innerText()).trim(), 'Add Tag'); assert.equal(await plus.evaluate((item) => item.scrollWidth <= item.clientWidth), true); await picture(page, 'top-tags-0-en');
+    await plus.click(); const input = field.getByRole('combobox', { name: 'Add Tag', exact: true }); for (const tag of ['Powertrain', 'Cooling']) { await input.fill(tag); await input.press('Enter'); }
+    await input.fill('a,b'); await input.press('Enter'); assert.equal(await field.getByRole('status').textContent(), 'A tag cannot contain a comma.'); await picture(page, 'top-tags-error-en');
+  }, 'en');
 });
 
 test('the Frame definitions page has the tags in a column when wide and below the name when narrow', async () => {
