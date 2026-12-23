@@ -65,6 +65,15 @@ export function matchJ1939(index: J1939Index, canId: number): ManualFrameDefinit
   return entry.any ?? undefined;
 }
 
+/** The Signal names received with more than one CAN ID, over the logs shown together (each log's CAN IDs per Signal name). */
+export function sharedSignalNames(logs: Iterable<ReadonlyMap<string, ReadonlySet<number>>>): ReadonlySet<string> {
+  const first = new Map<string, number>(); const shared = new Set<string>();
+  for (const names of logs) for (const [name, canIds] of names) for (const canId of canIds) {
+    const known = first.get(name); if (known === undefined) first.set(name, canId); else if (known !== canId) shared.add(name);
+  }
+  return shared;
+}
+
 /** A concrete definition → the J1939 definition it was made from. */
 const templates = new WeakMap<ManualFrameDefinition, ManualFrameDefinition>();
 const concretes = new WeakMap<ManualFrameDefinition, Map<number, ManualFrameDefinition>>();

@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import type { Page } from 'playwright';
 import { repository, start } from './check';
+import { openView, setSignal } from './prepare';
+import { host, Uri } from './vscodeHost';
 
 /** Screenshots, kept out of git (work/ is ignored). */
 const shots = path.join(repository, 'work', 'j1939-sample');
@@ -71,5 +73,61 @@ test('the J1939 sample: sources apart, three kinds of Frame, and F005 registered
     const box = page.locator('#search'); await box.fill('[Current Gear] == 6'); await box.press('Enter');
     await until(async () => (await row('18F00503').innerText()).includes('Current Gear = 6'), '6th gear found by a condition');
     assert.deepEqual([...log.errors, ...harness.failures], []);
+  } finally { await harness.close(); }
+});
+
+const SPEED = 'Wheel-Based Vehicle Speed';
+const APART = [`${SPEED} (18FEF100) (km/h)`, `${SPEED} (18FEF10B) (km/h)`];
+const legends = (page: Page) => page.locator('.chart-legend-entry').allTextContents();
+
+test('Signals of one name are told apart by the CAN ID in legends, lists, the Table and the report; other names stay', async () => {
+  const harness = await start('en');
+  try {
+    const log = await harness.openLog('j1939/twin-engine.asc'); const page = log.page; await harness.settle(600);
+    await until(async () => (await legends(page)).length >= 4, 'the legends of both graphs');
+    assert.deepEqual(await legends(page), ['Engine 1 Speed (rpm)', 'Engine 2 Speed (rpm)', ...APART]);
+    await picture(page, 'names-visualize');
+    // A narrow screen: the entries wrap or are cut, and never reach outside the legend.
+    const size = page.viewportSize()!; await page.setViewportSize({ width: 420, height: 900 }); await harness.settle(200);
+    const outside = await page.locator('.chart-legend-entry').evaluateAll((entries) => entries.filter((entry) => { const box = entry.getBoundingClientRect(); const card = entry.closest('.visualize-card')!.getBoundingClientRect(); return box.right > card.right + 1 || box.left < card.left - 1; }).length);
+    assert.equal(outside, 0); await picture(page, 'names-narrow'); await page.setViewportSize(size);
+
+    await openView(harness, page, 'table-view');
+    const table = page.locator('#table-view');
+    for (const id of ['18FEF100', '18FEF10B']) await setSignal(table, `${SPEED} (${id})`);
+    await setSignal(table, 'Engine 1 Speed'); await harness.settle(300);
+    const heads = await table.locator('.signal-column-drag').allTextContents();
+    assert.deepEqual(heads.filter((name) => /Engine 1|Wheel-Based/.test(name)).sort(), ['Engine 1 Speed', `${SPEED} (18FEF100)`, `${SPEED} (18FEF10B)`]);
+    await table.locator('input[type="search"]').first().fill(SPEED); await harness.settle(200);
+    assert.deepEqual(await table.locator('.selector-signal').allTextContents(), APART, 'the CAN ID once, without the group beside it');
+    await table.locator('.signal-column-drag').filter({ hasText: '18FEF10B' }).scrollIntoViewIfNeeded(); await picture(page, 'names-table'); await table.locator('input[type="search"]').first().fill('');
+
+    await openView(harness, page, 'visualize-view');
+    const target = path.join(harness.workspacePath, '.ui-out', 'names.html'); mkdirSync(path.dirname(target), { recursive: true });
+    host.answer = (question) => question.kind === 'quickPick' ? question.items?.find((item) => (item as { label?: string }).label === 'HTML report') : question.kind === 'saveDialog' ? Uri.file(target) : undefined;
+    await page.locator('.save-sheet').first().click(); await harness.waitFor(() => existsSync(target), 'the report');
+    const report = await harness.openFile(target); await harness.settle(500);
+    assert.deepEqual((await legends(report.page)).slice(0, 4), ['Engine 1 Speed (rpm)', 'Engine 2 Speed (rpm)', ...APART]);
+    await picture(report.page, 'names-report');
+    assert.deepEqual([...log.errors, ...report.errors, ...harness.failures], []);
+  } finally { host.answer = undefined; await harness.close(); }
+});
+
+test('compared logs, each with one CAN ID of a name: the comparison tells them apart, the log alone keeps the plain name', async () => {
+  const file = (id: string) => `date Mon Jan 1 00:00:00 2024\nbase hex timestamps absolute\n${[0, 1, 2, 3].map((time) => `${time}.000000 1 ${id}x Rx d 8 FF 00 ${10 + time * 10} FF FF FF FF FF`).join('\n')}\n`;
+  const harness = await start('en', (workspace) => { for (const [name, id] of [['front', '18FEF100'], ['rear', '18FEF10B']]) writeFileSync(path.join(workspace, 'j1939', `${name}.asc`), file(id)); });
+  try {
+    const log = await harness.openLog('j1939/front.asc'); await harness.settle(400);
+    await openView(harness, log.page, 'table-view'); await setSignal(log.page.locator('#table-view'), SPEED); await harness.settle(200);
+    assert.ok((await log.page.locator('#table-view .signal-column-drag').allTextContents()).includes(SPEED));
+    const before = harness.screens.length;
+    await harness.execute('sigmixa.compareClips', undefined, ['front', 'rear'].map((name) => ({ kind: 'file', filePath: harness.file(`j1939/${name}.asc`), listed: true, groupId: 'j1939' })));
+    const comparison = (await harness.waitFor(() => harness.screens[before], 'the comparison')); await harness.settle(800);
+    const page = comparison.page;
+    await page.locator('.visualize-card').first().hover(); await page.locator('button[aria-label="Show graph settings"]').first().click();
+    for (const id of ['18FEF100', '18FEF10B']) await setSignal(page.locator('.visualize-options'), `${SPEED} (${id})`);
+    await until(async () => (await legends(page)).filter((name) => APART.includes(name)).length === 2, 'both in the legend');
+    await picture(page, 'names-comparison');
+    assert.deepEqual([...log.errors, ...comparison.errors, ...harness.failures], []);
   } finally { await harness.close(); }
 });

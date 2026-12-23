@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import { RawLogDocument } from '../src/extension/editors/rawLogDocument';
 import { PluginRegistry } from '../src/core/plugin/pluginHost';
 import { emptyProject, parseProjectJson, serializeProject } from '../src/core/project/schema';
-import { concreteSignalId, indexJ1939, j1939CanId, j1939MatchKey, j1939Pgn, lookupFrameDefinition, matchJ1939 } from '../src/core/frame/j1939';
+import { concreteSignalId, indexJ1939, j1939CanId, j1939MatchKey, j1939Pgn, lookupFrameDefinition, matchJ1939, sharedSignalNames } from '../src/core/frame/j1939';
 import { frameMatchesDefinition } from '../src/core/manual/manualDecoder';
 import { validateFrameDefinition, type ManualFrameDefinition } from '../src/core/manual/manualDefinition';
 import { parallelLoadSettings } from '../src/parsers/parallel/parallelLoad';
@@ -117,6 +117,50 @@ test('per-source split keeps the definition\'s own Signals for its own CAN ID, a
     assert.deepEqual(doc.signalCatalog().map((item) => item.name), ['EngineSpeed']);
     assert.deepEqual(doc.query({ offset: 0, limit: 2, filter: {} }, project, 1).rows.map((row) => row.name), ['EEC1', 'EEC1']);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+/** The names each screen and file shows for the Signals of a log, in the order of `ids`. */
+async function shownNames(root: string, ids: string[], frames: ManualFrameDefinition[], file = writeLog(root, 30)) {
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, { ...emptyProject(), frames }, 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    const csv = path.join(root, 'out.csv'); await doc.prepareSignalCsv(ids)(csv);
+    const catalog = new Map(doc.signalCatalog().map((item) => [item.id, item.name]));
+    return {
+      catalog: ids.map((id) => catalog.get(id)),
+      graph: doc.signalSeries(ids, undefined).series.map((item) => item.definition.name),
+      distribution: doc.distribution(ids, undefined, 10).rows.map((row) => row.name),
+      copied: doc.selectedSignalRowsText([{ start: 0, end: 0 }], ids, true).text.split('\r\n')[0].split('\t').slice(1),
+      csv: fs.readFileSync(csv, 'utf8').split('\n')[0].replace(/^\uFEFF/, '').split(',').slice(1),
+      conditions: doc.conditionNames().filter((item) => !item.alias).map((item) => item.name), canIds: doc.receivedSignalCanIds(),
+    };
+  } finally { doc.dispose(); }
+}
+
+test('Signals of one name from several CAN IDs are told apart by the CAN ID on every screen; other names stay as they are', async () => {
+  const saved = { ...parallelLoadSettings }; Object.assign(parallelLoadSettings, { minBytes: Infinity });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-j1939-names-'));
+  try {
+    const unit = (names: string[]) => names.map((name) => `${name} (rpm)`);
+    const plain = ['EngineSpeed', 'EngineSpeed']; const apart = ['EngineSpeed (0CF00400)', 'EngineSpeed (0CF00421)'];
+    // One definition for any source, received with two CAN IDs.
+    const any = await shownNames(root, [concreteSignalId('eec1-speed', 0x0cf00400), concreteSignalId('eec1-speed', 0x0cf00421)], [frame('eec1', 0x18f004fe)]);
+    assert.deepEqual([any.catalog, any.graph, any.distribution, any.copied, any.csv], [apart, apart, apart, unit(apart), unit(apart)]);
+    assert.deepEqual(any.conditions, plain, 'conditions are written as before');
+    // A definition per source, with Frame names of their own and the same Signal name. Columns of a CSV file keep their names.
+    const two = await shownNames(root, ['a-speed', 'b-speed'], [frame('a', 0x0cf00400, 0, 'EEC1 Engine'), frame('b', 0x0cf00421, 0x21, 'EEC1 Retarder')]);
+    assert.deepEqual([two.catalog, two.graph, two.distribution, two.copied, two.csv], [apart, apart, apart, unit(apart), unit(plain)]);
+    // Names that differ, and a Frame matched by its CAN ID, stay as they are.
+    const second = frame('b', 0x0cf00421, 0x21, 'EEC1 Retarder'); const renamed = { ...second, signals: [{ ...second.signals[0], name: 'RetarderSpeed' }] };
+    const different = await shownNames(root, ['a-speed', 'b-speed'], [frame('a', 0x0cf00400, 0, 'EEC1 Engine'), renamed]);
+    assert.deepEqual([different.catalog, different.graph, different.csv], [['EngineSpeed', 'RetarderSpeed'], ['EngineSpeed', 'RetarderSpeed'], unit(['EngineSpeed', 'RetarderSpeed'])]);
+    const exact = await shownNames(root, ['a-speed', 'b-speed'], [{ ...frame('a', 0x0cf00400), j1939: undefined }, { ...frame('b', 0x0cf00421), j1939: undefined }]);
+    assert.deepEqual([exact.catalog, exact.graph], [plain, plain]);
+    // Compared logs, each with one CAN ID of that name: apart only when the CAN IDs differ.
+    const names = (canId: number) => new Map([['EngineSpeed', new Set([canId])]]);
+    assert.deepEqual([...sharedSignalNames([names(0x0cf00400), names(0x0cf00421)])], ['EngineSpeed']);
+    assert.deepEqual([...sharedSignalNames([names(0x0cf00400), names(0x0cf00400)])], []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); Object.assign(parallelLoadSettings, saved); }
 });
 
 test('a condition names a Signal of a shared J1939 Frame name by its CAN ID; the name alone is ambiguous', async () => {

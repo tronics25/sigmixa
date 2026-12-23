@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { removeComparisonTarget, reorderComparisonTargets, setComparisonTargetOffset, snapAnchor, stepAnchor, type FrameTimes, splitSignalGroupsByTarget, uniqueComparisonTargets, type ComparisonDefinition, type ComparisonTarget } from '../../core/project/comparison';
 import { clipRange, clipRangeLabel, type ClipDefinition } from '../../core/project/schema';
+import { sharedSignalNames } from '../../core/frame/j1939';
 import type { SignalDefinition } from '../../core/signal/signal';
 import type { TrajectoryDataRequest } from '../../core/trajectory/trajectoryData';
 import { t } from '../i18n';
@@ -209,9 +210,11 @@ class ComparisonSession implements vscode.Disposable {
   private catalog() {
     const definitions = new Map<string, SignalDefinition>(); const groups = new Map<string, SignalGroupDto>(); const availability: Record<string, string[]> = {}; const measured = new Set<string>();
     const commonFrames = new Set(this.store.current.frames.map((frame) => `frame:${frame.id}`));
+    // Told apart over all targets: a name each log has from one CAN ID may still come from different ones.
+    const shared = sharedSignalNames([...this.loaded.values()].flatMap((item) => item.document && item.range ? [item.document.receivedSignalCanIds()] : []));
     for (const item of this.loaded.values()) {
       if (!item.document || !item.range) continue;
-      const catalog = item.document.signalCatalog(); availability[item.target.id] = catalog.map((definition) => definition.id); for (const id of item.document.measuredSignalIds()) measured.add(id);
+      const catalog = item.document.signalCatalog(shared); availability[item.target.id] = catalog.map((definition) => definition.id); for (const id of item.document.measuredSignalIds()) measured.add(id);
       for (const definition of catalog) if (!definitions.has(definition.id)) definitions.set(definition.id, definition);
       const groupName = sourceGroup(this.store, item.uri ?? item.filePath)?.name;
       for (const group of signalCatalogGroups(catalog, sourceProject(this.store, item.uri ?? item.filePath), true)) {

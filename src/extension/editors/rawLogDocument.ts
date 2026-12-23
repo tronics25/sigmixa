@@ -41,7 +41,7 @@ import { ROW_DONE, ROW_SIGNALS, type DecodeSpec } from '../../parsers/parallel/c
 import type { BusEventRowDto, RawRowDto } from './rawLogProtocol';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { createManualDecodeContext, decodeManualDerived, decodeManualFrame, derivedBeforeFilter, formatDecodedSignal, type ManualDecodedSignal } from '../../core/manual/manualDecoder';
-import { j1939TemplateOf, lookupFrameDefinition, matchesByPgn, usesJ1939 } from '../../core/frame/j1939';
+import { j1939TemplateOf, lookupFrameDefinition, matchesByPgn, sharedSignalNames, usesJ1939 } from '../../core/frame/j1939';
 import { frameActivation } from '../../core/manual/frameActivation';
 import type { CanFrame } from '../../core/frame/canFrame';
 import { formatCanId } from '../../core/frame/canId';
@@ -779,10 +779,11 @@ export class RawLogDocument implements vscode.CustomDocument {
 
   /**
    * The Signals to list. A J1939 definition received with CAN IDs other than its own is listed by those (its own Signals
-   * only when the log has values for them).
+   * only when the log has values for them). `shared`: the Signal names to tell apart by CAN ID, when several logs are
+   * listed together.
    */
-  signalCatalog(): readonly SignalDefinition[] {
-    const catalog = this.namedCatalog(); const frames = new Map(this.currentProject.frames.map((frame) => [frame.id, frame]));
+  signalCatalog(shared?: ReadonlySet<string>): readonly SignalDefinition[] {
+    const catalog = this.namedCatalog(shared); const frames = new Map(this.currentProject.frames.map((frame) => [frame.id, frame]));
     const own = (definition: SignalDefinition) => { const frame = definition.source.type === 'manual-can' ? frames.get(definition.source.frameDefinitionId) : undefined; return !frame || !matchesByPgn(frame) || definition.frameRef?.canId === frame.canId; };
     const split = new Set(catalog.flatMap((definition) => !own(definition) && definition.source.type === 'manual-can' ? [definition.source.frameDefinitionId] : []));
     if (!split.size) return catalog;
@@ -811,13 +812,34 @@ export class RawLogDocument implements vscode.CustomDocument {
     if (!definition) return '';
     return matchesByPgn(definition) && this.sharedFrameNames().has(definition.name) ? `${definition.name} (${canIdText(canId)})` : definition.name;
   }
-  /** The Signal catalog, the Signals of a Frame name several CAN IDs share followed by their CAN ID: "EngineSpeed (0CF00421)". */
-  private namedCatalog(): readonly SignalDefinition[] {
-    const catalog = this.signalStore.catalog(); const shared = this.sharedFrameNames(); if (!shared.size) return catalog;
-    const frames = new Map(this.currentProject.frames.map((frame) => [frame.id, frame]));
-    return catalog.map((definition) => {
+  /** Per Signal name of the J1939 Frames received: the CAN IDs it came with. Kept until frames or definitions change. */
+  private signalCanIds?: { readonly key: string; readonly canIds: ReadonlyMap<string, ReadonlySet<number>>; readonly shared: ReadonlySet<string>; readonly frames: ReadonlyMap<string, ManualFrameDefinition> };
+  private signalNaming() {
+    const key = `${this.projectRevision}:${this.store.size}`;
+    if (this.signalCanIds?.key === key) return this.signalCanIds;
+    const canIds = new Map<string, Set<number>>();
+    for (const ref of this.store.canRefs()) {
+      const frame = lookupFrameDefinition(this.definitions, ref.canId, ref.extended); if (!frame || !matchesByPgn(frame)) continue;
+      for (const signal of [...frame.signals, ...(frame.derivedSignals ?? [])]) { const found = canIds.get(signal.name); if (found) found.add(ref.canId); else canIds.set(signal.name, new Set([ref.canId])); }
+    }
+    const frames = new Map(this.currentProject.frames.filter(matchesByPgn).map((frame) => [frame.id, frame]));
+    return this.signalCanIds = { key, canIds, shared: sharedSignalNames([canIds]), frames };
+  }
+  receivedSignalCanIds(): ReadonlyMap<string, ReadonlySet<number>> { return this.signalNaming().canIds; }
+  /** A Signal as screens name it: followed by its CAN ID where J1939 Frames of several CAN IDs have that name, "EngineSpeed (0CF00421)". */
+  private namedSignal(definition: SignalDefinition, shared = this.signalNaming().shared): SignalDefinition {
+    return shared.has(definition.name) && definition.frameRef && definition.source.type === 'manual-can' && this.signalNaming().frames.has(definition.source.frameDefinitionId) ? withCanId(definition, definition.frameRef.canId) : definition;
+  }
+  private namedCatalog(shared = this.signalNaming().shared): readonly SignalDefinition[] {
+    const catalog = this.signalStore.catalog();
+    return shared.size ? catalog.map((definition) => this.namedSignal(definition, shared)) : catalog;
+  }
+  /** The names of CSV columns: with the CAN ID only where the Frame name is shared too, so columns of a CSV file keep their names. */
+  private csvCatalog(): readonly SignalDefinition[] {
+    const shared = this.sharedFrameNames(); const { frames } = this.signalNaming();
+    return this.signalStore.catalog().map((definition) => {
       const frame = definition.source.type === 'manual-can' ? frames.get(definition.source.frameDefinitionId) : undefined;
-      return frame && definition.frameRef && matchesByPgn(frame) && shared.has(frame.name) ? { ...definition, name: `${definition.name} (${canIdText(definition.frameRef.canId)})` } : definition;
+      return frame && definition.frameRef && shared.has(frame.name) ? withCanId(definition, definition.frameRef.canId) : definition;
     });
   }
   measuredSignalIds(): string[] { return this.signalStore.measuredSignalIds(); }
@@ -983,7 +1005,9 @@ export class RawLogDocument implements vscode.CustomDocument {
     const fullRange = intersectRange(extent && logSpan(extent, log), this.scope);
     const requestedRange = intersectRange(range, this.scope);
     if (range && this.scope && !requestedRange) return { range: fullRange, series: [] };
-    return { range: fullRange, series: this.signalStore.seriesSlice(selectedIds, requestedRange, boundedMaxPoints, bounds ? intersectRange(bounds, this.scope) : this.scope, joined) };
+    const series = this.signalStore.seriesSlice(selectedIds, requestedRange, boundedMaxPoints, bounds ? intersectRange(bounds, this.scope) : this.scope, joined);
+    // The legend and the hover labels of a graph take the names from here.
+    return { range: fullRange, series: series.map((item) => { const definition = this.namedSignal(item.definition); return definition === item.definition ? item : { ...item, definition }; }) };
   }
   private readonly timingSummaries = new Map<string, FrameTimingSummary>();
   private timingGeneration = -1;
@@ -1281,7 +1305,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   prepareSignalCsv(selectedIds: readonly string[], timeDisplay?: TimeDisplayMode, condition = this.tableCondition): (targetPath: string) => Promise<void> {
-    const definitions = new Map(this.namedCatalog().map((definition) => [definition.id, definition]));
+    const definitions = new Map(this.csvCatalog().map((definition) => [definition.id, definition]));
     const ids = [...new Set(selectedIds)].filter((id) => definitions.has(id));
     const rows = this.signalStore.tableEventRows(ids, this.scope, this.tablePositions(ids, condition));
     const reference = this.reference;
@@ -1768,7 +1792,8 @@ function definitionMap(frames: readonly ManualFrameDefinition[]): Map<string, Ma
   return new Map(frames.map((definition) => [canKey(definition.canId, definition.extended), definition]));
 }
 function canKey(canId: number, extended: boolean): string { return `${extended ? 'e' : 's'}:${canId}`; }
-/** A 29-bit CAN ID as eight hexadecimal digits, as it follows a shared Frame name. */
+function withCanId(definition: SignalDefinition, canId: number): SignalDefinition { return { ...definition, name: `${definition.name} (${canIdText(canId)})` }; }
+/** A 29-bit CAN ID as eight hexadecimal digits, as it follows a shared Frame or Signal name. */
 function canIdText(canId: number): string { return canId.toString(16).toUpperCase().padStart(8, '0'); }
 
 /** What worker threads decode: Frame definitions and Plugin routing, and how their Signals are numbered here. */
