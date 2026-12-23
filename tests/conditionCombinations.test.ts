@@ -5,6 +5,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { CONDITION_COMBINATION_LIMIT, conditionCombinations } from '../src/core/condition/conditionCombinations';
+import type { ConditionRunner } from '../src/core/condition/conditionEngine';
+import { ConditionLanes } from '../src/core/condition/conditionFrames';
 import { parseCondition, referencedSignals, type ConditionSignalName } from '../src/core/condition/conditionExpression';
 import { busEventMatches } from '../src/core/frame/busEventRows';
 import type { BusEvent } from '../src/core/frame/busEvent';
@@ -104,7 +106,7 @@ const signal = (id: string, name: string, byteOffset: number) => ({ id, name, un
 const definition = (name: string, canId: number, ...signals: string[]) => ({ id: name, name, canId, extended: false, frameLength: 2, origin: { type: 'manual' }, signals: signals.map((item, index) => signal(`${name}-${item}`, item, index)) });
 
 /** A log of ECU1 (0x100) and ECU2 (0x200), each with Speed and Torque, and Body (0x300) with Door: `[time, id, bytes, direction?]`. */
-async function withLog(rows: readonly (readonly [number, string, string, string?])[], run: (log: { raw(condition: string): string[]; table(condition: string, ids?: string[]): string[]; search(start: string, end?: string, within?: number): Promise<unknown> }) => Promise<void>): Promise<void> {
+async function withLog(rows: readonly (readonly [number, string, string, string?])[], run: (log: { csv(condition: string): Promise<string[]>; raw(condition: string): string[]; table(condition: string, ids?: string[]): string[]; search(start: string, end?: string, within?: number): Promise<unknown> }) => Promise<void>): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-frames-')); const file = path.join(root, 'run.asc');
   fs.writeFileSync(file, `${['base hex timestamps absolute', ...rows.map(([time, id, data, direction]) => `${time.toFixed(6)} 1 ${id} ${direction ?? 'Rx'} d ${data.split(' ').length} ${data}`)].join('\n')}\n`);
   const project = { ...emptyProject(), frames: [definition('ECU1', 0x100, 'Speed', 'Torque'), definition('ECU2', 0x200, 'Speed', 'Torque'), definition('Body', 0x300, 'Door')] } as never;
@@ -113,6 +115,7 @@ async function withLog(rows: readonly (readonly [number, string, string, string?
     await doc.whenReady();
     const label = (time: number, id: string) => `${time}:${id}`; const idAt = new Map(rows.map(([time, id]) => [time, id]));
     await run({
+      csv: async (condition) => { const out = path.join(root, 'out.csv'); await doc.prepareSignalCsv(['ECU1-Speed', 'ECU2-Speed'], undefined, condition)(out); return fs.readFileSync(out, 'utf8').trim().split(/\r?\n/).slice(1); },
       raw: (condition) => doc.query({ offset: 0, limit: 1000, filter: { condition } }, project, 1).rows.map((row) => label(row.time, row.canId)),
       table: (condition, ids = ['ECU1-Speed', 'ECU2-Speed', 'Body-Door']) => { doc.setTableCondition(condition); return doc.signalTablePage(ids, 0, 1000).rows.map((row) => label(row.timestamp, idAt.get(row.timestamp)!)); },
       search: async (start, end, within) => (await doc.findConditionIntervals({ start, end, within, margin: 0 }, () => false))?.intervals,
@@ -122,7 +125,8 @@ async function withLog(rows: readonly (readonly [number, string, string, string?
 
 test('RAW Log and Table: each source\'s rows by its own values, never by what another source still holds', async () => {
   // ECU1 runs at 10 (0x0A), ECU2 at 5; Torque 1 and 9. Door between them.
-  await withLog([[0, '100', '0A 01'], [1, '200', '05 09'], [2, '300', '01'], [3, '100', '0A 01'], [4, '200', '05 09']], async ({ raw, table }) => {
+  await withLog([[0, '100', '0A 01'], [1, '200', '05 09'], [2, '300', '01'], [3, '100', '0A 01'], [4, '200', '05 09']], async ({ raw, table, csv }) => {
+    assert.deepEqual([(await csv('')).length, (await csv('[Speed] > 4')).length, (await csv('[Speed] > 7')).length], [4, 4, 2], 'the CSV file has the Table\'s rows');
     for (const rows of [raw, table]) {
       assert.deepEqual(rows('[Speed] > 4'), ['0:100', '1:200', '3:100', '4:200'].concat(rows === table ? ['2:300'] : []).sort((a, b) => Number(a[0]) - Number(b[0])), 'both sources');
       assert.deepEqual(rows('[Speed] > 7').filter((row) => !row.endsWith('300')), ['0:100', '3:100'], 'ECU2 is not listed while ECU1 holds 10');
@@ -140,6 +144,14 @@ test('RAW Log and Table: each source\'s rows by its own values, never by what an
     assert.deepEqual(raw('[Speed] > 4 and id == 0x200'), ['1:200', '4:200']);
     assert.deepEqual(raw('[0x200].[Speed] > 4'), ['1:200', '4:200']);
   });
+});
+
+test('Signals of groups (MF4, Plugin) decide the rows that carry them; a row of both groups is decided by either', () => {
+  const lane = (id: string) => ({ runner: {} as ConditionRunner, signals: [{ id, name: 'Speed', frame: id }] }); const a = lane('a'); const b = lane('b');
+  const carried: Record<number, string[]> = { 0: ['a'], 1: ['b'], 2: ['a', 'b'], 3: [] };
+  const lanes = new ConditionLanes([a, b], (row, id) => carried[row].includes(id));
+  assert.deepEqual([0, 1, 2, 3].map((row) => lanes.ofRow(undefined, row).map((item) => item === a ? 'a' : 'b').join('')), ['a', 'b', 'ab', 'ab']);
+  assert.deepEqual([0, 1, 2].map((row) => lanes.ofCarried({ canId: 1 }, row).length), [1, 1, 2]);
 });
 
 test('"changes" and "for" keep each source\'s own state', async () => {
