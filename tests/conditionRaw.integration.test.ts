@@ -68,7 +68,7 @@ test('the RAW Log keeps the rows a condition matches, reading other frames\' Sig
     doc.setTableCondition(''); assert.equal((doc.signalTablePage(['speed', 'pressed'], 0, 1) as { total: number; unfiltered?: number }).unfiltered, undefined);
     doc.setTableCondition('[Speed] >'); assert.equal(doc.signalTablePage(['speed'], 0, 10).total, 0, 'an invalid condition shows no row');
     doc.setTableCondition('');
-    assert.deepEqual(doc.conditionNames().filter((name) => !name.alias).map((name) => `${name.frame}.${name.name}`).sort(), ['Brake.Pressed', 'Engine.Speed']);
+    assert.deepEqual(doc.conditionNames().map((name) => `${name.frame}.${name.name}`).sort(), ['Brake.Pressed', 'Engine.Speed']);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

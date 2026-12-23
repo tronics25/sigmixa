@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { conditionCombinations } from '../src/core/condition/conditionCombinations';
 import { parseCondition, resolveConditionSignals, signalReference, type ConditionSignalName } from '../src/core/condition/conditionExpression';
 import { ConditionRunner, findIntervals, type ConditionSeries } from '../src/core/condition/conditionEngine';
 import { finishScan } from '../src/core/frame/widestText';
@@ -13,8 +14,8 @@ const series = (samples: readonly (readonly [number, number, string?])[]): Condi
 });
 function runner(text: string, data: Record<string, ConditionSeries>): ConditionRunner {
   const parsed = parseCondition(text); assert.ok(parsed.node, `${text}: ${parsed.error?.message}`);
-  const resolved = resolveConditionSignals(parsed.node!, names); assert.ok('ids' in resolved, JSON.stringify(resolved));
-  return new ConditionRunner(parsed.node!, (resolved as { ids: ReadonlyMap<never, string> }).ids, (id) => data[id]);
+  const combined = conditionCombinations([parsed.node!], names); assert.ok('combinations' in combined, JSON.stringify(combined)); assert.equal(combined.combinations.length, 1);
+  return new ConditionRunner(parsed.node!, combined.combinations[0].ids, (id) => data[id]);
 }
 
 test('conditions are read into tokens and a tree; mistakes say where and why', () => {
@@ -31,9 +32,9 @@ test('conditions are read into tokens and a tree; mistakes say where and why', (
   for (const [text, expected] of cases) { const error = parseCondition(text).error; assert.ok(error?.japanese.includes(expected), `${text}: ${error?.japanese}`); }
   const missing = parseCondition('[Body].[Door] == 1'); const resolved = resolveConditionSignals(missing.node!, names);
   assert.ok('error' in resolved && resolved.error.japanese === '[Body].[Door]: このログにはありません' && resolved.error.start === 0 && resolved.error.end === 13);
-  const ambiguous = resolveConditionSignals(parseCondition('[Accel] > 1').node!, names);
-  assert.ok('error' in ambiguous && ambiguous.error.japanese.includes('複数のフレーム'), 'a name two frames use needs its frame');
-  assert.ok('ids' in resolveConditionSignals(parseCondition('[pedal].[accel] > 1').node!, names), 'case is ignored when nothing matches exactly');
+  const shared = resolveConditionSignals(parseCondition('[Accel] > 1').node!, names);
+  assert.ok('signals' in shared); assert.deepEqual([...shared.signals.values()].map((found) => found.map((item) => item.id)), [['accel', 'vaccel']], 'a name two frames use stands for both');
+  assert.ok('signals' in resolveConditionSignals(parseCondition('[pedal].[accel] > 1').node!, names), 'case is ignored when nothing matches exactly');
   assert.equal(parseCondition('x'.repeat(2001) + ' > 1').error?.japanese, '条件が 2000 文字を超えています');
   assert.equal(parseCondition('('.repeat(200) + '[Speed] > 1' + ')'.repeat(200)).error?.japanese, '条件の入れ子が深すぎます', 'deep nesting is refused, not a stack overflow');
   assert.equal(signalReference({ frame: 'A]B', name: 'S' }), '[AB].[S]');
@@ -141,10 +142,10 @@ test('the condition box offers Signals while a name is typed, comparisons after 
   const clicked = conditionChoices('[Vehicle].[Speed] > 3', 19, names, true)!;
   assert.equal(clicked.kind, 'operator'); assert.deepEqual([clicked.from, clicked.to], [18, 19], 'a clicked comparison is replaced whole');
   const name = conditionChoices('[Vehicle].[Speed] > 3', 3, names, true)!;
-  assert.equal(name.items.length, 4, 'a clicked Signal offers every Signal'); assert.deepEqual([name.from, name.to], [0, 17]);
-  const aliased = [...names, { id: 'speed', frame: '0x2A0', name: 'Speed', alias: true }];
+  assert.equal(name.items.length, 5, 'a clicked Signal offers every Signal, and the name two frames share'); assert.deepEqual([name.from, name.to], [0, 17]);
+  const aliased = names.map((item) => item.id === 'speed' ? { ...item, frameIds: ['0x2A0'] } : item);
   assert.ok(conditionChoices('', 0, aliased)!.items.every((item) => !item.insert.startsWith('[0x')), 'CAN ID aliases are not offered');
-  assert.equal(conditionChoices('[Spe', 4, aliased)!.items[0].insert, '[Speed]', 'its CAN ID alias does not make a name shared');
+  assert.equal(conditionChoices('[Spe', 4, aliased)!.items[0].insert, '[Speed]', 'its CAN ID does not make a name shared');
   // A name with spaces typed without brackets is one name, and is replaced whole.
   const spaced = [...names, { id: 'vs', frame: 'Powertrain', name: 'Vehicle Speed' }, { id: 'ws', frame: 'Wheels', name: 'Wheel Speed' }];
   const words = conditionChoices('Vehicle Sp', 10, spaced)!;
@@ -193,10 +194,10 @@ test('a name in brackets is always a Signal: [Rx] and [Tx] are not direction nam
   }
   const withLink = [...names, { id: 'rx', frame: 'Link', name: 'Rx' }];
   const resolved = resolveConditionSignals(parseCondition('[Rx] != "Tx"').node!, withLink);
-  assert.ok('ids' in resolved && [...resolved.ids.values()].includes('rx'));
+  assert.ok('signals' in resolved && [...resolved.signals.values()].flat().some((item) => item.id === 'rx'));
   // Bare Rx / Tx beside `dir` stay direction names when the log has no such Signal.
   const bare = resolveConditionSignals(parseCondition('dir == Tx').node!, names);
-  assert.ok('ids' in bare && bare.ids.size === 0);
+  assert.ok('signals' in bare && bare.signals.size === 0);
 });
 
 test('C191: beside dir, bare Rx and Tx are directions even in a log with Signals of those names, alone or combined', () => {
@@ -204,21 +205,21 @@ test('C191: beside dir, bare Rx and Tx are directions even in a log with Signals
   const resolve = (text: string) => { const node = parseCondition(text).node; assert.ok(node, text); return resolveConditionSignals(node!, withRx); };
   for (const text of ['dir == Rx', 'dir == Rx and time > 10', 'time > 10 and dir != Tx', 'dir == rx or ch == 2', 'Rx == dir', '(dir == Rx) and [Speed] > 1']) {
     const resolved = resolve(text);
-    assert.ok('ids' in resolved, `${text}: ${JSON.stringify(resolved)}`);
-    assert.ok(![...resolved.ids.values()].some((id) => id === 'rx' || id === 'tx'), `${text}: Rx / Tx beside dir is a direction, not the Signal`);
+    assert.ok('signals' in resolved, `${text}: ${JSON.stringify(resolved)}`);
+    assert.ok(![...resolved.signals.values()].flat().some(({ id }) => id === 'rx' || id === 'tx'), `${text}: Rx / Tx beside dir is a direction, not the Signal`);
   }
   // A Rx row after 10 s matches `dir == Rx and time > 10`, as `dir == Rx` alone matches it.
   const frame = (direction: 'Rx' | 'Tx', timestamp: number) => ({ canId: 0x100, channel: 1, direction, dlcCode: 8, data: new Uint8Array(8), timestamp });
   const matches = (text: string, direction: 'Rx' | 'Tx', timestamp: number) => {
-    const node = parseCondition(text).node!; const resolved = resolve(text) as { ids: ReadonlyMap<never, string> };
-    return new ConditionRunner(node, resolved.ids, () => series([[0, 1]])).evaluate(timestamp, frame(direction, timestamp));
+    const node = parseCondition(text).node!; const combined = conditionCombinations([node], withRx); assert.ok('combinations' in combined);
+    return new ConditionRunner(node, combined.combinations[0].ids, () => series([[0, 1]])).evaluate(timestamp, frame(direction, timestamp));
   };
   assert.equal(matches('dir == Rx', 'Rx', 11), true);
   assert.equal(matches('dir == Rx and time > 10', 'Rx', 11), true);
   assert.equal(matches('dir == Rx and time > 10', 'Tx', 11), false);
   // In brackets it is always the Signal (C186); elsewhere a bare Rx is still the log's Signal.
   for (const text of ['dir == [Rx]', '[Rx] > 0', 'Rx > 0']) {
-    const resolved = resolve(text); assert.ok('ids' in resolved && [...resolved.ids.values()].includes('rx'), text);
+    const resolved = resolve(text); assert.ok('signals' in resolved && [...resolved.signals.values()].flat().some((item) => item.id === 'rx'), text);
   }
 });
 

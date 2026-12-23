@@ -766,6 +766,12 @@ function rawProblem(text: string): ReturnType<typeof conditionProblem> {
     const problem = conditionProblem(part.text, conditionNames);
     if (problem) return { ...problem, start: problem.start + part.start, end: problem.end + part.start };
   }
+  // The parts are read together as one condition (their names may stand for too many combinations of frames).
+  const conditions = parts.filter((part) => !part.field);
+  if (conditions.length > 1) {
+    const problem = conditionProblem(conditions.map((part) => part.text).join(' and '), conditionNames);
+    if (problem) return { ...problem, start: conditions[0].start, end: conditions[conditions.length - 1].end };
+  }
   return undefined;
 }
 const RAW_FIELDS = [
@@ -955,7 +961,7 @@ function markFound(cell: HTMLElement, column: string, row: RawRowDto): void {
     row.decodedContent.split('  ·  ').forEach((tag, index) => {
       const chip = line.children[index] as HTMLElement | undefined; if (!chip) return;
       const name = tag.split('=')[0].trim();
-      const signal = targets.signals.some((item) => item.name === name && (!item.frame || item.frame === row.name));
+      const signal = targets.signals.some((item) => item.name === name && (item.frameRef ? item.frameRef.canId === row.canIdValue && item.frameRef.extended === row.extended : !item.frame || item.frame === row.name));
       if (signal || (keyword && markedRuns(tag, keyword).some(([, marked]) => marked))) chip.classList.add('find-hit');
     });
   } else if (keyword && (column === 'name' || column === 'canId')) {

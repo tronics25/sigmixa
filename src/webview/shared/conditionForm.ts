@@ -1,5 +1,5 @@
-import type { ConditionSignalName } from '../../core/condition/conditionExpression';
-import { CONDITION_OPERATORS, signalInserts } from './conditionCompletion';
+import { referencedSignals, type ConditionSignalName } from '../../core/condition/conditionExpression';
+import { CONDITION_OPERATORS, sharedName, signalWritings } from './conditionCompletion';
 import type { ConditionInput } from './conditionInput';
 import { t } from './i18n';
 
@@ -265,7 +265,7 @@ export class ConditionForm {
   private render(): void {
     const waits = this.uneditableOr || this.locked; this.element.classList.toggle('disabled', waits); this.notice.hidden = !waits;
     const grid = this.rowGrid; grid.replaceChildren();
-    const names = this.names().filter((name) => !name.alias); const inserts = signalInserts(this.names());
+    const names = this.names();
     const label = (text: string) => { const span = document.createElement('span'); span.className = 'condition-form-label'; span.textContent = text; return span; };
     const line = () => { const div = document.createElement('div'); div.className = 'condition-form-line'; return div; };
     const signalPresence = this.box.allowsSignalPresence;
@@ -283,7 +283,7 @@ export class ConditionForm {
       if (row.kind === 'other') {
         const code = document.createElement('code'); code.className = 'condition-form-other'; code.textContent = row.text; code.title = row.text; div.appendChild(code);
       } else {
-        const signal = this.signalSelect(names, inserts, row.signal); signal.addEventListener('change', () => { row.signal = signal.value; this.write(false); });
+        const signal = this.signalSelect(names, row.signal); signal.addEventListener('change', () => { row.signal = signal.value; this.write(false); });
         const operator = document.createElement('select'); operator.className = 'condition-form-operator'; operator.setAttribute('aria-label', t('Comparison', '比較'));
         if (signalPresence) operator.add(new Option(t('Present', '含む'), '', false, row.operator === ''));
         for (const choice of CONDITION_OPERATORS) operator.add(new Option(choice.label, choice.insert, false, choice.insert === row.operator));
@@ -311,7 +311,7 @@ export class ConditionForm {
     const add = line(); grid.appendChild(add);
     const nextJoiner = this.rows.length && canChooseJoiners ? this.joinerSelect() : undefined;
     if (nextJoiner) { nextJoiner.classList.add('condition-form-add-joiner'); add.appendChild(nextJoiner); }
-    const pick = this.signalSelect(names, inserts, ''); pick.classList.add('condition-form-add');
+    const pick = this.signalSelect(names, ''); pick.classList.add('condition-form-add');
     pick.addEventListener('change', () => {
       if (!pick.value) return;
       this.rows.push({ kind: 'signal', signal: pick.value, operator: signalPresence ? '' : '>', value: '', joiner: nextJoiner?.value === 'or' ? 'or' : 'and' });
@@ -336,18 +336,26 @@ export class ConditionForm {
     return select;
   }
 
-  private signalSelect(names: readonly ConditionSignalName[], inserts: ReadonlyMap<ConditionSignalName, string>, current: string): HTMLSelectElement {
+  private signalSelect(names: readonly ConditionSignalName[], current: string): HTMLSelectElement {
     const select = document.createElement('select'); select.className = 'condition-form-signal'; select.setAttribute('aria-label', t('Signal', 'シグナル'));
     if (!current) select.add(new Option(t('Choose a Signal', 'シグナルを選ぶ'), '', true, true));
     const groups = new Map<string, HTMLOptGroupElement>(); let found = false;
-    const lower = current.toLowerCase();
+    const { own, shared } = signalWritings(names); const listed = new Set<object>();
+    // What is written now stands for the option of the same Signals, however it is written.
+    const written = current ? referencedSignals(current, names) : [];
+    const isWritten = (signals: readonly ConditionSignalName[]) => signals.length === written.length && signals.every((item) => written.includes(item));
+    const add = (name: string, insert: string, heading: string, selected: boolean) => {
+      let group = groups.get(heading); if (!group) { group = document.createElement('optgroup'); group.label = heading || t('Signals', 'シグナル'); groups.set(heading, group); select.appendChild(group); }
+      group.appendChild(new Option(name, selected ? current : insert, false, selected)); if (selected) found = true;
+    };
     for (const name of names) {
-      const insert = inserts.get(name)!; const frame = name.frame ?? '';
-      let group = groups.get(frame); if (!group) { group = document.createElement('optgroup'); group.label = frame || t('Signals', 'シグナル'); groups.set(frame, group); select.appendChild(group); }
-      const matches = Boolean(current) && (insert.toLowerCase() === lower || `[${frame}].[${name.name}]`.toLowerCase() === lower);
-      if (matches) found = true;
-      group.appendChild(new Option(name.name, matches ? current : insert, false, matches));
+      if (name.absent) continue;
+      const all = shared.get(name);
+      if (all && !listed.has(all)) { listed.add(all); add(name.name, all.insert, all.frames, !found && isWritten(all.signals)); }
+      const writing = own.get(name)!; add(name.name, writing.insert, writing.frame ?? '', !found && isWritten([name]));
     }
+    // Some of a name's frames (a Frame name two CAN IDs share, beside a third frame): no choice of the list.
+    if (written.length && !found) { const some = sharedName(written, own, current); add(written[0].name, current, some.frames, true); }
     if (current && !found) select.insertBefore(new Option(`${current} ⚠`, current, true, true), select.firstChild);
     return select;
   }

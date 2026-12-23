@@ -2,7 +2,8 @@
  * The condition language shared by the RAW Log, the Table and Visualize's condition search, e.g.
  * `[EngineData].[EngSpeed] > 3000 and [Gear] == "D" for 3s`.
  *
- * - Signals: `[Frame].[Signal]`, `[Signal]` when the name is unique in the log, or the same without brackets.
+ * - Signals: `[Frame].[Signal]` or `[Signal]`, or the same without brackets. A name several frames have stands for all of
+ *   them (see conditionCombinations.ts).
  * - In RAW and Table, a bracketed Signal alone tests whether the row carries it.
  * - Frame fields (RAW Log rows): `id`, `ch`, `dir`, `dlc`, `data[n]` (byte n), `time`.
  * - `time` is compared with a time read by how it is written (see `timestampOfTimeLiteral`): `10:00:00.123` is the
@@ -258,35 +259,64 @@ export function conditionUsesFrameFields(node: ConditionNode | undefined, includ
   return visit(node);
 }
 
-/** The Signals a name can stand for: the frame (or group) name it is listed under and its own name. */
+/** A Signal a condition can name: its own name, and what its frame (or group) can be called. */
 export interface ConditionSignalName {
-  readonly id: string; readonly frame?: string; readonly name: string; readonly unit?: string; readonly hasValueLabels?: boolean;
-  /** Another way to write the same Signal (its frame's CAN ID); not offered as a completion. */
-  readonly alias?: boolean;
+  readonly id: string; readonly name: string; readonly unit?: string; readonly hasValueLabels?: boolean;
+  /** The Frame's name, the MF4 channel group or the Plugin group. */
+  readonly frame?: string;
+  /** Other ways to write the frame (its CAN ID), the one to offer first. */
+  readonly frameIds?: readonly string[];
+  /** The frame it is received in; absent for a Signal of a group. */
+  readonly frameRef?: { readonly canId: number; readonly extended: boolean };
+  /** Defined in a received frame, but without values in this log: it only tells which frames its name belongs to. */
+  readonly absent?: true;
 }
 
-export type SignalResolution = { readonly id: string } | { readonly error: ConditionError };
+/** What tells frames apart (`e:217056256`): Signals with the same key come in the same frame. */
+export function frameKeyOf(frame: { readonly canId: number; readonly extended?: boolean }): string { return `${frame.extended ? 'e' : 's'}:${frame.canId}`; }
+/** The frame, or else the group, a Signal belongs to. */
+export function signalFrameKey(name: ConditionSignalName): string {
+  return name.frameRef ? frameKeyOf(name.frameRef) : name.frame !== undefined ? `group:${name.frame}` : `signal:${name.id}`;
+}
 
 /**
- * Finds the Signal a name stands for. Exact spelling first, then ignoring case. A name used by several frames needs its
- * frame (`[Frame].[Signal]`); one the log does not have is reported as such.
+ * Whether what is written before the Signal's name stands for its frame. Every way to name a frame is decided here:
+ * another kind of element is added to this test.
  */
-export function resolveSignal(operand: SignalOperand, names: readonly ConditionSignalName[]): SignalResolution {
-  const label = operand.frame !== undefined ? `[${operand.frame}].[${operand.name}]` : `[${operand.name}]`;
-  const pick = (equal: (a: string | undefined, b: string | undefined) => boolean) => names.filter((item) => equal(item.name, operand.name) && (operand.frame === undefined || equal(item.frame, operand.frame)));
-  let found = pick((a, b) => a === b);
-  if (!found.length) found = pick((a, b) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase());
-  const unique = [...new Map(found.map((item) => [item.id, item])).values()];
-  if (unique.length === 1) return { id: unique[0].id };
-  if (!unique.length) return { error: fail(`${label}: not in this log`, `${label}: このログにはありません`, operand.start, operand.end) };
-  // Each written as offered (a shared Frame name by its CAN ID).
-  const choices = unique.slice(0, 3).map((item) => names.find((name) => name.id === item.id && !name.alias) ?? item).map((item) => `[${item.frame ?? ''}].[${item.name}]`).join(', ');
-  return { error: fail(`${label}: several frames have it; write its frame, e.g. ${choices}`, `${label}: 複数のフレームにあります。フレームも書いてください（例 ${choices}）`, operand.start, operand.end) };
+export function namesFrame(name: ConditionSignalName, written: string, equal: (a: string, b: string) => boolean = (a, b) => a === b): boolean {
+  return (name.frame !== undefined && equal(name.frame, written)) || (name.frameIds?.some((id) => equal(id, written)) ?? false);
 }
 
-/** Resolves every Signal of a parsed condition; the first problem is returned as its error. */
-export function resolveConditionSignals(node: ConditionNode, names: readonly ConditionSignalName[]): { readonly ids: ReadonlyMap<SignalOperand, string> } | { readonly error: ConditionError } {
-  const ids = new Map<SignalOperand, string>();
+const sameIgnoringCase = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Every Signal a written name stands for: exact spelling first, then ignoring case. */
+export function matchSignals(operand: Pick<SignalOperand, 'frame' | 'name'>, names: readonly ConditionSignalName[]): readonly ConditionSignalName[] {
+  const pick = (equal: (a: string, b: string) => boolean) => names.filter((item) => equal(item.name, operand.name) && (operand.frame === undefined || namesFrame(item, operand.frame, equal)));
+  const measured = (found: readonly ConditionSignalName[]) => found.some((item) => !item.absent) ? found : undefined;
+  return measured(pick((a, b) => a === b)) ?? measured(pick(sameIgnoringCase)) ?? [];
+}
+
+/** The Signals a reference alone (`[Frame].[Signal]`) stands for that have values; none when it is no reference. */
+export function referencedSignals(text: string, names: readonly ConditionSignalName[]): readonly ConditionSignalName[] {
+  const { tokens, error } = tokenizeCondition(text);
+  return error || tokens.length !== 1 || tokens[0].kind !== 'signal' ? [] : matchSignals(signalOperand(tokens[0]), names).filter((item) => !item.absent);
+}
+
+/**
+ * The shortest way to write a Signal's frame that tells it from the others of `among` (the Signals of its name): the
+ * frame's name, else its CAN ID.
+ */
+export function distinctFrame(name: ConditionSignalName, among: readonly ConditionSignalName[]): string | undefined {
+  const ways = [...(name.frame === undefined ? [] : [name.frame]), ...(name.frameIds ?? [])];
+  return ways.find((frame) => { const found = matchSignals({ frame, name: name.name }, among); return found.length > 0 && found.every((item) => item.id === name.id); }) ?? name.frameIds?.[0] ?? name.frame;
+}
+
+/** The Signals each operand of a condition stands for. */
+export type ResolvedSignals = ReadonlyMap<SignalOperand, readonly ConditionSignalName[]>;
+
+/** Resolves every Signal of a parsed condition; the first one the log does not have is returned as the error. */
+export function resolveConditionSignals(node: ConditionNode, names: readonly ConditionSignalName[]): { readonly signals: ResolvedSignals } | { readonly error: ConditionError } {
+  const signals = new Map<SignalOperand, readonly ConditionSignalName[]>();
   const directions = directionNames(node);
   for (const operand of conditionSignals(node)) {
     // `dir == Tx`: beside `dir`, bare Rx and Tx are always direction names, also in a log with Signals of those names, so a
@@ -294,11 +324,14 @@ export function resolveConditionSignals(node: ConditionNode, names: readonly Con
     // Signals, or direction names when it has none.
     if (directions.has(operand)) continue;
     if (!operand.bracketed && operand.frame === undefined && /^(rx|tx)$/i.test(operand.name) && !names.some((item) => item.name.toLowerCase() === operand.name.toLowerCase())) continue;
-    const resolved = resolveSignal(operand, names);
-    if ('error' in resolved) return { error: resolved.error };
-    ids.set(operand, resolved.id);
+    const found = matchSignals(operand, names);
+    if (!found.length) {
+      const label = operand.frame !== undefined ? `[${operand.frame}].[${operand.name}]` : `[${operand.name}]`;
+      return { error: fail(`${label}: not in this log`, `${label}: このログにはありません`, operand.start, operand.end) };
+    }
+    signals.set(operand, found);
   }
-  return { ids };
+  return { signals };
 }
 
 /** The bare `Rx` and `Tx` compared with `dir` (`dir == Rx`, `Tx != dir`): direction names, never Signals. */

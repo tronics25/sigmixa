@@ -12,6 +12,7 @@ import { frameMatchesDefinition } from '../src/core/manual/manualDecoder';
 import { validateFrameDefinition, type ManualFrameDefinition } from '../src/core/manual/manualDefinition';
 import { parallelLoadSettings } from '../src/parsers/parallel/parallelLoad';
 import type { CanFrame } from '../src/core/frame/canFrame';
+import { conditionChoices } from '../src/webview/shared/conditionCompletion';
 import { conditionProblem } from '../src/webview/shared/conditionInput';
 
 function frame(id: string, canId: number, source?: number, name = 'EEC1'): ManualFrameDefinition {
@@ -132,7 +133,7 @@ async function shownNames(root: string, ids: string[], frames: ManualFrameDefini
       distribution: doc.distribution(ids, undefined, 10).rows.map((row) => row.name),
       copied: doc.selectedSignalRowsText([{ start: 0, end: 0 }], ids, true).text.split('\r\n')[0].split('\t').slice(1),
       csv: fs.readFileSync(csv, 'utf8').split('\n')[0].replace(/^\uFEFF/, '').split(',').slice(1),
-      conditions: doc.conditionNames().filter((item) => !item.alias).map((item) => item.name), canIds: doc.receivedSignalCanIds(),
+      conditions: doc.conditionNames().filter((item) => !item.absent).map((item) => item.name), canIds: doc.receivedSignalCanIds(),
     };
   } finally { doc.dispose(); }
 }
@@ -163,7 +164,7 @@ test('Signals of one name from several CAN IDs are told apart by the CAN ID on e
   } finally { fs.rmSync(root, { recursive: true, force: true }); Object.assign(parallelLoadSettings, saved); }
 });
 
-test('a condition names a Signal of a shared J1939 Frame name by its CAN ID; the name alone is ambiguous', async () => {
+test('a condition names a Signal of one CAN ID by it; the Frame name or the name alone stands for every CAN ID', async () => {
   const saved = { ...parallelLoadSettings }; Object.assign(parallelLoadSettings, { minBytes: Infinity });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-j1939-condition-'));
   const file = writeLog(root, 30);
@@ -172,11 +173,16 @@ test('a condition names a Signal of a shared J1939 Frame name by its CAN ID; the
   try {
     await doc.whenReady();
     const names = doc.conditionNames();
-    assert.deepEqual(names.filter((name) => !name.alias).map((name) => `[${name.frame}].[${name.name}]`).sort(), ['[0CF00400].[EngineSpeed]', '[0CF00421].[EngineSpeed]'], 'offered by CAN ID');
+    assert.deepEqual(conditionChoices('[Eng', 4, names)!.items.map((item) => [item.insert, item.detail]), [
+      ['[EngineSpeed]', '0CF00421, 0CF00400 · rpm'], ['[0CF00421].[EngineSpeed]', '0CF00421 · rpm'], ['[0CF00400].[EngineSpeed]', '0CF00400 · rpm']], 'all of them first, then each by its CAN ID');
     assert.equal(conditionProblem('[0CF00421].[EngineSpeed] > 0', names), undefined);
     assert.equal(conditionProblem('[0xCF00421].[EngineSpeed] > 0', names), undefined);
-    assert.match(conditionProblem('[EEC1].[EngineSpeed] > 0', names)?.message ?? '', /0CF004/, 'ambiguous, with the CAN ID forms to choose');
-    const rows = doc.query({ offset: 0, limit: 100, filter: { condition: '[0CF00421].[EngineSpeed] > 0' } }, project, 1).rows;
+    const list = (condition: string) => doc.query({ offset: 0, limit: 100, filter: { condition } }, project, 1).rows;
+    for (const all of ['[EngineSpeed] > 0', '[EEC1].[EngineSpeed] > 0']) {
+      assert.equal(conditionProblem(all, names), undefined);
+      assert.deepEqual(new Set(list(all).map((row) => row.canIdValue)), new Set([0x0cf00400, 0x0cf00421]), all);
+    }
+    const rows = list('[0CF00421].[EngineSpeed] > 0');
     assert.equal(rows.length, 10); assert.ok(rows.every((row) => row.canIdValue === 0x0cf00421));
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); Object.assign(parallelLoadSettings, saved); }
 });
@@ -190,7 +196,7 @@ test('a condition still finds a J1939 Signal by Frame name when one CAN ID has i
   try {
     await doc.whenReady();
     const names = doc.conditionNames();
-    assert.deepEqual(names.filter((name) => !name.alias).map((name) => `[${name.frame}].[${name.name}]`), ['[EEC1].[EngineSpeed]']);
+    assert.deepEqual(names.map((name) => `[${name.frame}].[${name.name}]`), ['[EEC1].[EngineSpeed]']);
     assert.equal(conditionProblem('[EEC1].[EngineSpeed] > 0', names), undefined);
     assert.equal(conditionProblem('[EngineSpeed] > 0', names), undefined);
     assert.equal(conditionProblem('[0CF00400].[EngineSpeed] > 0', names), undefined);

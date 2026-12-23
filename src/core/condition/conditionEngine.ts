@@ -16,7 +16,7 @@ export interface ConditionSeries {
 
 /** What a RAW Log row offers to the frame fields (`id`, `ch`, `dir`, `dlc`, `data[n]`). */
 export interface ConditionFrame {
-  readonly canId: number; readonly channel: number; readonly direction: 'Rx' | 'Tx'; readonly dlcCode: number; readonly data: Uint8Array; readonly timestamp: number;
+  readonly canId: number; readonly extended?: boolean; readonly channel: number; readonly direction: 'Rx' | 'Tx'; readonly dlcCode: number; readonly data: Uint8Array; readonly timestamp: number;
 }
 
 /**
@@ -333,5 +333,24 @@ export function* findIntervals(search: IntervalSearch): Generator<void, Interval
   }
   // Still holding when the samples end: it lasts to the end of the range (or of the log).
   if (!end && !Number.isNaN(open) && !truncated) push(open, Number.isFinite(upper) ? Math.max(upper, open) : lastTime);
+  return { intervals, truncated };
+}
+
+/** An interval and the search (by its index) that found it. */
+export interface FoundInterval extends ConditionInterval { readonly search: number }
+
+/**
+ * The intervals of several searches (a condition read with each combination of frames), by their start: the first
+ * `limit` of them all. Each search is read on its own, so a start is never paired with another combination's end.
+ */
+export function* findIntervalsOfEach(searches: readonly IntervalSearch[], limit: number): Generator<void, { readonly intervals: FoundInterval[]; readonly truncated: boolean }> {
+  let intervals: FoundInterval[] = []; let truncated = false;
+  const keepFirst = () => { intervals.sort((a, b) => a.start - b.start || a.end - b.end || a.search - b.search); if (intervals.length > limit) { intervals = intervals.slice(0, limit); truncated = true; } };
+  for (let search = 0; search < searches.length; search++) {
+    const found = yield* findIntervals({ ...searches[search], limit }); truncated ||= found.truncated;
+    for (const { start, end } of found.intervals) intervals.push({ start, end, search });
+    if (searches.length > 1) { if (intervals.length > limit) keepFirst(); yield; }
+  }
+  if (searches.length > 1) keepFirst();
   return { intervals, truncated };
 }

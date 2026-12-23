@@ -4,7 +4,7 @@ import { formatCanId } from './canId';
 import { withinTimeFilter, type FrameFilter } from './frameStore';
 import { ConditionRunner, type ConditionFrame } from '../condition/conditionEngine';
 import type { TimeReference } from '../time/timeFormat';
-import { parseCondition, resolveConditionSignals, type ConditionNode, type ConditionOperand, type ConditionSignalName, type SignalOperand } from '../condition/conditionExpression';
+import { parseCondition, resolveConditionSignals, type ConditionNode, type ConditionOperand, type ConditionSignalName, type ResolvedSignals } from '../condition/conditionExpression';
 
 /** The RAW log's choice to list bus events only (the frames hidden). */
 export interface BusEventFilter extends FrameFilter { readonly busEvents?: boolean }
@@ -15,18 +15,18 @@ export function busEventSearchText(event: BusEvent): string {
 }
 
 /**
- * True when every part of the condition can be read from a bus event: `time`, `ch`, `dir`, numbers and text. `ids`: the
+ * True when every part of the condition can be read from a bus event: `time`, `ch`, `dir`, numbers and text. `signals`: the
  * Signals the condition was resolved to; a Signal operand left out of it is a bare Rx / Tx direction name (see
  * `resolveConditionSignals`), every other one reads a Signal of frames.
  */
-function appliesToEvents(node: ConditionNode, ids: ReadonlyMap<SignalOperand, string>): boolean {
+function appliesToEvents(node: ConditionNode, signals: ResolvedSignals): boolean {
   const operand = (item: ConditionOperand): boolean => item.kind === 'number' || item.kind === 'time' || item.kind === 'string'
     || (item.kind === 'field' && (item.field === 'time' || item.field === 'ch' || item.field === 'dir'))
-    || (item.kind === 'signal' && !ids.has(item));
+    || (item.kind === 'signal' && !signals.has(item));
   switch (node.kind) {
     case 'compare': return operand(node.left) && operand(node.right);
-    case 'and': case 'or': return node.items.every((item) => appliesToEvents(item, ids));
-    case 'not': return appliesToEvents(node.item, ids);
+    case 'and': case 'or': return node.items.every((item) => appliesToEvents(item, signals));
+    case 'not': return appliesToEvents(node.item, signals);
     // `changes` reads a Signal; `for` needs a condition that lasts, which an event (a moment) has not.
     case 'present': case 'changes': case 'hold': return false;
   }
@@ -44,7 +44,7 @@ function eventConditionOf(text: string, names: readonly ConditionSignalName[], r
   const node = parseCondition(text, { signalPresence: true }).node;
   const resolved = node ? resolveConditionSignals(node, names) : undefined;
   let test: ((event: BusEvent) => boolean) | undefined;
-  if (node && resolved && 'ids' in resolved && appliesToEvents(node, resolved.ids)) {
+  if (node && resolved && 'signals' in resolved && appliesToEvents(node, resolved.signals)) {
     test = (event) => {
       const frame = { canId: Number.NaN, channel: event.channel, direction: event.direction, dlcCode: Number.NaN, data: new Uint8Array(0), timestamp: event.timestamp } as unknown as ConditionFrame;
       return new ConditionRunner(node, new Map(), () => undefined, { timeReference: reference, timeEnd: end }).evaluate(event.timestamp, frame);

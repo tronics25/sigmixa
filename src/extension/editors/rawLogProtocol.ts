@@ -376,8 +376,8 @@ export type ToWebviewMessage =
   | { readonly type: 'signalTableRowsCopied'; readonly count: number }
   | { readonly type: 'timeRangeAdjusted'; readonly requestId: number; readonly startTimestamp: number; readonly endTimestamp: number }
   | { readonly type: 'conditionNames'; readonly names: readonly ConditionSignalName[] }
-  /** `intervals` absent: the search stopped or a condition could not be used. */
-  | { readonly type: 'conditionSearchResult'; readonly requestId: number; readonly intervals?: readonly { readonly start: number; readonly end: number }[]; readonly truncated?: boolean; readonly elapsedMs?: number }
+  /** `intervals` absent: the search stopped or a condition could not be used. `frame`: whose values matched, when names stand for several frames. */
+  | { readonly type: 'conditionSearchResult'; readonly requestId: number; readonly intervals?: readonly { readonly start: number; readonly end: number; readonly frame?: string }[]; readonly truncated?: boolean; readonly elapsedMs?: number }
   | { readonly type: 'clipsCreated'; readonly count: number }
   | { readonly type: 'signalCatalog'; readonly requestId: number; readonly definitions: readonly SignalDefinition[]; readonly groups: readonly SignalGroupDto[]; /** The Signals this log has samples of. Lists show only these (and what is already chosen). */ readonly measuredIds?: readonly string[]; /** True when the view settings are shared in a group (the workspace root included), where Signals another log has may be wanted too. */ readonly unmeasuredOption?: boolean }
   | { readonly type: 'signalTablePage'; readonly requestId: number; readonly offset: number; readonly total: number; readonly generation: number; readonly rows: readonly SignalTableRowDto[]; /** Every row's count, while a condition shows only some. */ readonly unfiltered?: number }
