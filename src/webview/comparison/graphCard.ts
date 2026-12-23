@@ -1,3 +1,4 @@
+import type { OsmMapRequest } from '../../core/map/osmTiles';
 import { chartTicks } from '../shared/chartAxes';
 import type { ComparisonGraphDefinition } from '../../core/project/comparison';
 import type { SignalDefinition } from '../../core/signal/signal';
@@ -62,6 +63,8 @@ export interface ComparisonCard {
   /** A time-series graph zoomed vertically: back to its automatic value range. */
   resetValueZoom?(): void;
   readonly valueZoomed?: boolean;
+  /** A background-map tile for this card (GNSS trajectories). */
+  receiveMap?(message: { readonly type: string }): void;
 }
 
 /** What a card needs from the page: shared targets, catalog, colours, hover time and persistence. */
@@ -90,7 +93,7 @@ export interface GraphHost {
   refreshMeasured(): void;
   hoverTime(): number | undefined;
   setHoverTime(time: number | undefined): void;
-  requestSeries(graphId: string, signalIds: readonly string[], maxPoints?: number, joined?: boolean, ranges?: Readonly<Record<string, TimeRange>>): number;
+  requestSeries(graphId: string, signalIds: readonly string[], maxPoints?: number, joined?: boolean, ranges?: Readonly<Record<string, TimeRange>>, trajectory?: import('../../core/trajectory/trajectoryData').TrajectoryDataRequest): number;
   changed(graph: ComparisonCard): void;
   colorsChanged(): void;
   select(graph: ComparisonCard, reveal: boolean): void;
@@ -102,6 +105,8 @@ export interface GraphHost {
   insertAfter(graph: ComparisonCard, definitions: readonly ComparisonGraphDefinition[]): void;
   showMenu(actions: readonly (ViewContextAction | null)[], label: string, x: number, y: number, returnFocus: HTMLElement): void;
   saveImage(pngDataUrl: string, svg: string): void;
+  /** Sends a background-map request to the extension; undefined where there is none (a saved HTML report). */
+  postMap?: (message: OsmMapRequest) => void;
   highlight(signalId: string | undefined): void;
   highlighted(): string | undefined;
   isFirst(graph: ComparisonCard): boolean;

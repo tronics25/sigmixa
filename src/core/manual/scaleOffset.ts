@@ -8,7 +8,7 @@ interface CompiledConversion {
 }
 const cache = new WeakMap<ManualConversion, CompiledConversion>();
 
-/** Scale selects integer shifts or exact rational conversion; Offset is applied afterward. */
+/** RAW × Scale + Offset, rounded once: a power-of-two Scale is a bit shift that keeps the shifted-out bits as the fraction; any other Scale is exact rational arithmetic. */
 export function convertScaleOffset(rawValue: bigint | number, conversion: ManualConversion): number {
   let compiled = cache.get(conversion);
   if (!compiled || compiled.source !== conversion.lsbText || compiled.offset !== conversion.offset || compiled.lsb !== conversion.lsb) {
@@ -32,11 +32,14 @@ export function convertScaleOffset(rawValue: bigint | number, conversion: Manual
   if (fast && typeof rawValue === 'number' && Number.isSafeInteger(rawValue)) {
     // Same arithmetic as below in doubles, used only while every step is an exact integer.
     if (fast.shift !== undefined) {
-      const shifted = fast.shift >= 0 ? rawValue * 2 ** fast.shift : Math.floor(rawValue / 2 ** -fast.shift);
+      // A left shift is exact. A right shift keeps the bits it moves out as the fraction: RAW / 2^k is the shifted
+      // integer part plus (low k bits) / 2^k, so the value is (±RAW · offsetDenominator + offsetNumerator · 2^k) / (offsetDenominator · 2^k).
+      const right = fast.shift < 0 ? 2 ** -fast.shift : 1;
+      const shifted = fast.shift >= 0 ? rawValue * 2 ** fast.shift : rawValue;
       const scaled = fast.multiplier < 0 ? -shifted : shifted;
       if (!Number.isSafeInteger(scaled)) return Number.NaN;
-      const numerator = scaled * fast.offsetDenominator + fast.offsetNumerator;
-      if (Number.isSafeInteger(scaled * fast.offsetDenominator) && Number.isSafeInteger(numerator)) return numerator === 0 ? 0 : numerator / fast.offsetDenominator;
+      const numerator = scaled * fast.offsetDenominator + fast.offsetNumerator * right; const denominator = fast.offsetDenominator * right;
+      if (Number.isSafeInteger(scaled * fast.offsetDenominator) && Number.isSafeInteger(fast.offsetNumerator * right) && Number.isSafeInteger(numerator) && Number.isSafeInteger(denominator)) return numerator === 0 ? 0 : numerator / denominator;
     } else {
       const product = rawValue * fast.multiplier; const numerator = product + fast.addend;
       if (Number.isSafeInteger(product) && Number.isSafeInteger(numerator)) return numerator === 0 ? 0 : numerator / fast.denominator;
@@ -44,12 +47,14 @@ export function convertScaleOffset(rawValue: bigint | number, conversion: Manual
   }
   const raw = typeof rawValue === 'bigint' ? rawValue : BigInt(rawValue);
   if (compiled.binaryShift !== undefined) {
-    // Shift RAW first, then add Offset. BigInt preserves wide integers and arithmetic signed shifts.
-    const shifted = compiled.binaryShift >= 0n ? raw << compiled.binaryShift : raw >> -compiled.binaryShift;
+    // Shift RAW, then add Offset. BigInt preserves wide integers; a right shift keeps the bits it moves out as the
+    // fraction (RAW / 2^k exactly), so the result is rounded once, at the end.
+    const right = compiled.binaryShift < 0n ? 1n << -compiled.binaryShift : 1n;
+    const shifted = compiled.binaryShift >= 0n ? raw << compiled.binaryShift : raw;
     const scaled = compiled.multiplier < 0n ? -shifted : shifted;
-    if (!Number.isSafeInteger(Number(scaled))) return Number.NaN;
-    const numerator = scaled * compiled.offsetRatio.denominator + compiled.offsetRatio.numerator;
-    return rationalToNumber(numerator, compiled.offsetRatio.denominator);
+    if (!Number.isSafeInteger(Number(scaled / right))) return Number.NaN;
+    const numerator = scaled * compiled.offsetRatio.denominator + compiled.offsetRatio.numerator * right;
+    return rationalToNumber(numerator, compiled.offsetRatio.denominator * right);
   }
   return rationalToNumber(raw * compiled.multiplier + compiled.addend, compiled.denominator);
 }

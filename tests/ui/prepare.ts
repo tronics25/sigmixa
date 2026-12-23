@@ -1,8 +1,12 @@
 // Preconditions a screen test sets up itself before it acts, so it passes alone and in any order: which view is open,
 // which Signals a list has checked (a log opens with its group's shared choices), and a condition typed into a box.
 // A test calls these instead of assuming how the screen happens to start.
+import * as fs from 'node:fs';
 import type { Locator, Page } from 'playwright';
-import type { Harness } from './harness';
+import type { Harness, Screen } from './harness';
+import { host, Uri } from './vscodeHost';
+import { parseProjectJson } from '../../src/core/project/schema';
+import type { SigMixaProject } from '../../src/core/project/schema';
 
 /** Waits until `check` is true (it may look at the page). */
 export async function until(check: () => Promise<boolean>, what: string, milliseconds = 20_000): Promise<void> {
@@ -45,4 +49,34 @@ export async function typeCondition(box: Locator, text: string): Promise<void> {
   await box.click();
   await box.fill(text);
   await until(async () => await box.inputValue() === text, `the box holding ${text}`);
+}
+
+/** The workspace's project as saved (.sigmixa/project.json). */
+export function savedProject(harness: Harness): SigMixaProject {
+  return parseProjectJson(fs.readFileSync(harness.file('.sigmixa/project.json'), 'utf8'));
+}
+
+/** Imports a DBC written into the workspace, as Import DBC does with the file chosen in its dialog. */
+export async function importDbcText(harness: Harness, name: string, lines: readonly string[]): Promise<void> {
+  const file = harness.file(name);
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  const before = host.answer;
+  host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : before?.(question);
+  try { await harness.execute('sigmixa.importDbc'); } finally { host.answer = before; }
+}
+
+/** Opens Common Definitions (a panel of its own, or the one open) and waits until its page shows its cards. */
+export async function openCommonDefinitions(harness: Harness): Promise<Screen> {
+  await harness.execute('sigmixa.openCommonDefinitions');
+  const screen = await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.commonDefinitions' && !item.panel.disposed && !item.page.isClosed()), 'Common Definitions');
+  await screen.page.getByRole('heading', { name: 'VALUE TABLES', exact: true }).waitFor();
+  return screen;
+}
+
+/** Pastes text into a control as a copy from a spreadsheet arrives (tabs between cells, a line per row). */
+export async function pasteText(control: Locator, text: string): Promise<void> {
+  await control.evaluate((element, value) => {
+    const data = new DataTransfer(); data.setData('text/plain', value);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
 }

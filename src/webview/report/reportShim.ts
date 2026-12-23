@@ -5,6 +5,8 @@ import type { ReportData } from '../../extension/report/reportData';
 import { unpackReportData } from '../../extension/report/reportPacking';
 import { setTimeDisplayMode, setTimeReference } from '../shared/timeDisplay';
 import { isTimeDisplayMode } from '../../core/time/timeFormat';
+import { canedgeValidityDefinition, trajectoryAnalysisSteps, trajectorySourceFromSamples, type TrajectoryData, type TrajectorySamples } from '../../core/trajectory/trajectoryData';
+import { crossesSeriesGap } from '../shared/chartSeries';
 
 /**
  * Stands in for the extension inside a standalone report: the comparison page talks to it exactly as it
@@ -16,8 +18,9 @@ export const reportData: ReportData = unpackReportData(JSON.parse(document.getEl
 setTimeReference(reportData.time?.reference); setTimeDisplayMode(isTimeDisplayMode(reportData.time?.mode) ? reportData.time.mode : undefined);
 
 let comparison: ComparisonDefinition = reportData.comparison;
-const seriesByTarget = new Map(reportData.series.map((entry) => [entry.targetId, new Map(entry.items.map((item) => [item.signalId, item]))]));
+const seriesByTargetForReport = new Map(reportData.series.map((entry) => [entry.targetId, new Map(entry.items.map((item) => [item.signalId, item]))]));
 const targetTimes = new Map<string, number[]>();
+const pendingTrajectories = new Map<string, number>();
 
 function send(message: ComparisonToWebview): void { setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data: message })), 0); }
 function start(targetId: string): number { return reportData.targets.find((target) => target.id === targetId)?.start ?? 0; }
@@ -25,8 +28,44 @@ function start(targetId: string): number { return reportData.targets.find((targe
 /** Sample times of one target, used to step the time shift the way the extension steps CAN timestamps. */
 function times(targetId: string): number[] {
   let value = targetTimes.get(targetId);
-  if (!value) { value = [...new Set([...(seriesByTarget.get(targetId)?.values() ?? [])].flatMap((item) => item.series.samples.map((sample) => sample.timestamp)))].sort((a, b) => a - b); targetTimes.set(targetId, value); }
+  if (!value) { value = [...new Set([...(seriesByTargetForReport.get(targetId)?.values() ?? [])].flatMap((item) => item.series.samples.map((sample) => sample.timestamp)))].sort((a, b) => a - b); targetTimes.set(targetId, value); }
   return value;
+}
+
+type SeriesRequest = Extract<ComparisonToExtension, { type: 'seriesRequest' }>;
+async function sendReportTrajectory(message: SeriesRequest, trajectory: NonNullable<SeriesRequest['trajectory']>): Promise<void> {
+  pendingTrajectories.set(message.graphId, message.requestId);
+  const current = () => pendingTrajectories.get(message.graphId) === message.requestId;
+  const limit = Math.min(10_000, Math.max(2, Math.floor(60_000 / Math.max(1, trajectory.axes.length))));
+  const seriesByTarget = await Promise.all(reportData.targets.map(async target => {
+    const byId = seriesByTargetForReport.get(target.id);
+    const embedded = [...(byId?.values() ?? [])];
+    const catalog = embedded.map(item => item.series.definition);
+    const sources = new Map<string, TrajectorySamples>();
+    const get = (id: string) => {
+      const saved = sources.get(id); if (saved) return saved;
+      const item = byId?.get(id); if (!item) return undefined;
+      const series = item.series;
+      const flag = canedgeValidityDefinition(series.definition, catalog);
+      const flags = flag ? embedded.find(item => item.series.definition.id === flag.id)?.series.samples ?? [] : undefined;
+      const source = trajectorySourceFromSamples(series.samples, series.definition.unit, (start, end) => crossesSeriesGap(series.gaps, start, end), flags, item.trajectoryFrames);
+      sources.set(id, source); return source;
+    };
+    const bounds = target.kind === 'clip' && target.start !== undefined && target.end !== undefined ? { start: target.start, end: target.end } : undefined;
+    const tracks: TrajectoryData[] = [];
+    for (const axis of trajectory.axes) {
+      const steps = trajectoryAnalysisSteps(axis, trajectory, get, limit, bounds);
+      while (current()) {
+        const step = steps.next();
+        if (step.done) { tracks.push(step.value); break; }
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+      }
+    }
+    return { targetId: target.id, series: [], trajectories: tracks };
+  }));
+  if (!current()) return;
+  pendingTrajectories.delete(message.graphId);
+  send({ type: 'series', requestId: message.requestId, graphId: message.graphId, seriesByTarget });
 }
 
 function handle(message: ComparisonToExtension): void {
@@ -36,12 +75,13 @@ function handle(message: ComparisonToExtension): void {
       send({ type: 'catalog', definitions: reportData.definitions, groups: reportData.groups, availability: reportData.availability }); if (reportData.clipSpans?.length) send({ type: 'clipSpans', clips: reportData.clipSpans }); send({ type: 'reload' });
       return;
     case 'seriesRequest': {
+      if (message.trajectory) { void sendReportTrajectory(message, message.trajectory); return; }
       const wanted = new Set(message.signalIds);
-      send({ type: 'series', requestId: message.requestId, graphId: message.graphId, seriesByTarget: reportData.targets.map((target) => ({ targetId: target.id, series: [...(seriesByTarget.get(target.id)?.values() ?? [])].filter((item: ComparisonSeriesDto) => wanted.has(item.signalId)) })) });
+      send({ type: 'series', requestId: message.requestId, graphId: message.graphId, seriesByTarget: reportData.targets.map((target) => ({ targetId: target.id, series: [...(seriesByTargetForReport.get(target.id)?.values() ?? [])].filter((item: ComparisonSeriesDto) => wanted.has(item.signalId)) })) });
       return;
     }
     case 'measuredSignalsRequest': {
-      const series = seriesByTarget.get(message.targetId);
+      const series = seriesByTargetForReport.get(message.targetId);
       // The same lookup as the comparison screen: a measured, valid value inside the Clip (or the file), never one outside it.
       const target = reportData.targets.find((item) => item.id === message.targetId);
       const range = target?.kind === 'clip' && target.start !== undefined && target.end !== undefined ? { start: target.start, end: target.end } : undefined;
