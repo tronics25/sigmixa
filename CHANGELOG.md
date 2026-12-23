@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- FRAME DEFINITIONS shows each Frame as its ID and name ("F004  EEC1", "2A0  …") with tags: Standard, Extended or PGN from its own ID settings, its sending nodes, and tags of your own. In a narrow sidebar the tags are below the name; from about 480 px for name and tags they stand to its right, with the kinds in line at the edge.
+- Search Frames by name or ID above the list. "…" opens filters by kind, sending node and tag: any of the chosen ones within a group, and all groups together. Closed, the chosen tags stay with a ✕ and the count, such as "2 of 6". Adding a Frame clears the search and the filters and shows it.
+- Right-click Frames in the list and use Tags to put tags on every selected Frame or take them off; the menu stays open, and New Tag… is typed in place. Frame properties have a Tags field below Sending nodes; both show their names above the entries.
+- Tags are saved in project.json and in DBC files as the Frame attribute SigMixaTags, separated by commas. A Frame has up to 20 tags of up to 40 characters. Changing tags does not analyze logs again.
+- The Frame definitions page of the workspace and of Analysis Groups has a TAGS column (below the name when narrow), and its CAN ID column is now ID, with the PGN for Frames matched by PGN.
+- In FRAME DEFINITIONS, F2 and Delete (⌘⌫ on macOS) act on the row in focus, together with the whole selection when it is part of it. They are keys of the list itself and are no longer in Keyboard Shortcuts.
+
 - Common Definitions is one page of three cards. NETWORK: protocol (ProtocolType: CAN, J1939, CANopen), bus type (BusType: CAN, CAN FD), the encoding DBC files are exported in (UTF-8, Shift_JIS, Windows-1252; it starts as the encoding the DBC was read in) and the comment. NODES: name, comment, and SA (source address, kept in the NmStationAddress node attribute) when the protocol is J1939; rename a node in its name cell and delete it with its trash button. VALUE TABLES: name, values on one line ("0:OFF, 1:ON" while edited) and the number of Signals using it; the row's arrow opens its RAW and LABEL rows.
 - Common Definitions no longer shows attribute tables and definitions, the DBC version, environment variables or the category list; they are kept and exported unchanged. Independent Signals open from a value table's Signals.
 - DBC export writes in the encoding chosen in Common Definitions. A character the encoding cannot hold stops the export and names the character.

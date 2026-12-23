@@ -44,6 +44,8 @@ Use **FRAME DEFINITIONS → +** to register a Frame, or use the database button 
 - IDs longer than three hexadecimal digits are extended automatically.
 - Add `x` to a short ID that must be extended, such as `5A0x`.
 
+Each Frame in the list has tags: its kind (Standard, Extended or PGN), its sending nodes, and tags of your own. Right-click one or more selected Frames and choose **Tags** to add or remove tags, or use **Tags** in a Frame's properties. Search by name or ID above the list, and use **…** to filter by tag. Tags are exported to DBC files as the Frame attribute `SigMixaTags`.
+
 To define Frames for one analysis only, open **Group Frame Definitions** on a group. **+ Add Frame** on a CAN ID that a level above already defines starts from that definition.
 
 The group's list shows how each Frame relates to the level above: new, or overriding. **↑ Promote** moves selected definitions one level up. If a CAN ID conflicts there, you choose for each one whether to override it or keep the definition above.

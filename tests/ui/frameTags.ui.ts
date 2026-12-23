@@ -6,6 +6,7 @@ import type { Page } from 'playwright';
 import { host, Uri } from './vscodeHost';
 import { repository, start } from './check';
 import type { Harness, Screen } from './harness';
+import { rows } from './sidebar';
 
 /** Screenshots, kept out of git (work/ is ignored). */
 const shots = path.join(repository, 'work', 'frame-tags-ui');
@@ -15,9 +16,14 @@ const THEMES = {
   dark: `${COMMON}--vscode-foreground:#cccccc;--vscode-descriptionForeground:#9d9d9d;--vscode-editor-background:#1f1f1f;--vscode-sideBar-background:#181818;--vscode-panel-border:#2b2b2b;--vscode-focusBorder:#0078d4;--vscode-errorForeground:#f85149;--vscode-input-background:#313131;--vscode-input-foreground:#cccccc;--vscode-input-border:#3c3c3c;--vscode-list-hoverBackground:#2a2d2e;--vscode-list-activeSelectionBackground:#04395e;--vscode-list-activeSelectionForeground:#ffffff;--vscode-list-inactiveSelectionBackground:#37373d;--vscode-textLink-foreground:#4daafc;--vscode-button-secondaryBackground:#313131;--vscode-widget-shadow:rgba(0,0,0,.36);--vscode-menu-background:#1f1f1f;--vscode-menu-foreground:#cccccc;--vscode-menu-border:#454545;--vscode-menu-selectionBackground:#0078d4;--vscode-menu-selectionForeground:#ffffff;--vscode-dropdown-background:#313131;--vscode-dropdown-border:#3c3c3c;--vscode-dropdown-foreground:#cccccc;--vscode-charts-blue:#3794ff;--vscode-charts-green:#89d185;--vscode-charts-orange:#d18616;`,
   light: `${COMMON}--vscode-foreground:#3b3b3b;--vscode-descriptionForeground:#3b3b3b;--vscode-editor-background:#ffffff;--vscode-sideBar-background:#f8f8f8;--vscode-panel-border:#e5e5e5;--vscode-focusBorder:#005fb8;--vscode-errorForeground:#f85149;--vscode-input-background:#ffffff;--vscode-input-foreground:#3b3b3b;--vscode-input-border:#cecece;--vscode-list-hoverBackground:#f2f2f2;--vscode-list-activeSelectionBackground:#e8e8e8;--vscode-list-activeSelectionForeground:#000000;--vscode-list-inactiveSelectionBackground:#e4e6f1;--vscode-textLink-foreground:#005fb8;--vscode-button-secondaryBackground:#e5e5e5;--vscode-widget-shadow:rgba(0,0,0,.16);--vscode-menu-background:#ffffff;--vscode-menu-foreground:#3b3b3b;--vscode-menu-border:#cecece;--vscode-menu-selectionBackground:#005fb8;--vscode-menu-selectionForeground:#ffffff;--vscode-dropdown-background:#ffffff;--vscode-dropdown-border:#cecece;--vscode-dropdown-foreground:#3b3b3b;--vscode-charts-blue:#1a85ff;--vscode-charts-green:#388a34;--vscode-charts-orange:#d18616;`,
 };
+/** Twice the pixels, for the pictures. The page takes the change as a resize, which closes a menu: called before one opens. */
+async function sharpen(page: Page): Promise<void> {
+  if (await page.evaluate(() => devicePixelRatio) === 2) return;
+  const session = await page.context().newCDPSession(page); await session.send('Emulation.setDeviceMetricsOverride', { ...page.viewportSize()!, deviceScaleFactor: 2, mobile: false });
+}
 /** Pictures of the page as it is, in both themes. The class is what VS Code puts on the body of a webview. */
 async function picture(page: Page, name: string): Promise<void> {
-  mkdirSync(shots, { recursive: true });
+  mkdirSync(shots, { recursive: true }); await sharpen(page);
   for (const theme of ['dark', 'light'] as const) {
     const style = await page.addStyleTag({ content: `html{${THEMES[theme]}} body{color:var(--vscode-foreground);font-family:var(--vscode-font-family);font-size:13px} input,textarea,select{background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border)}` });
     await page.evaluate((value) => document.body.classList.add(value), `vscode-${theme}`);
@@ -54,7 +60,7 @@ const chosen = (page: Page) => page.locator('.frame-row[aria-selected=true] .fra
 /** The chips of a row as they are seen, from the left (from the top where they wrap). */
 const chips = (page: Page, name: string) => row(page, name).locator('.frame-tag').evaluateAll((items) => items.map((item) => ({ text: item.textContent, box: item.getBoundingClientRect() })).sort((left, right) => left.box.top - right.box.top || left.box.left - right.box.left).map((item) => item.text));
 const ran = (id: string) => host.commandsRun.filter((item) => item.id === id);
-async function withList(run: (harness: Harness, screen: Screen, page: Page) => Promise<void>, language: 'en' | 'ja' = 'ja', size = { width: 320, height: 760 }): Promise<void> {
+async function withList(run: (harness: Harness, screen: Screen, page: Page) => Promise<void>, language: 'en' | 'ja' = 'ja', size = { width: 320, height: 1040 }): Promise<void> {
   const harness = await start(language);
   try { await importTagged(harness); const screen = await harness.openView('sigmixa.frames', size); await run(harness, screen, screen.page); await harness.settle(300); assert.deepEqual(harness.screens.flatMap((item) => item.errors), []); assert.deepEqual(harness.failures, []); }
   finally { host.answer = undefined; await harness.close(); }
@@ -156,7 +162,7 @@ test('rows open, select, rename and delete as in the tree before; a new Frame cl
 
 test('right-click: tags are ticked for every selected Frame with the menu open, and new ones typed in place', async () => {
   await withList(async (harness, _screen, page) => {
-    await row(page, 'EEC1').click(); await row(page, 'ET1').click({ modifiers: ['ControlOrMeta'] });
+    await sharpen(page); await row(page, 'EEC1').click(); await row(page, 'ET1').click({ modifiers: ['ControlOrMeta'] });
     await row(page, 'ET1').click({ button: 'right' });
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['フレーム定義をDBCへエクスポート', 'タグ', 'CANフレームを削除'], 'no Rename for several');
     await page.getByRole('menuitem', { name: 'タグ', exact: true }).click(); const drive = page.getByRole('menuitemcheckbox', { name: 'Drive', exact: true });
@@ -228,6 +234,14 @@ test('the Frame definitions page has the tags in a column when wide and below th
     assert.equal(new Set(await page.locator('td.table-tags .frame-tag:is(.is-standard,.is-extended,.is-pgn)').evaluateAll((items) => items.map((item) => item.getBoundingClientRect().right))).size, 1); await picture(page, 'definitions-wide');
     await page.setViewportSize({ width: 560, height: 800 }); await until(async () => (await heads()).length === 4, 'the column gone'); assert.deepEqual(await visible(), ['PGN', 'Engine', 'Drive', '<b>bold</b>']); await picture(page, 'definitions-narrow');
     assert.equal(await page.evaluate(() => { const box = document.querySelector('.table-scroll')!; return box.scrollWidth <= box.clientWidth; }), true, 'nothing cut off');
+
+    // An Analysis Group's own page, with the checkbox and the relation to the level above.
+    const group = (await rows('sigmixa.analysisGroups')).find((item) => item.contextValue === 'sigmixa.analysisGroup' && item.label === 'city-drive')!;
+    const before = harness.screens.length; await harness.execute('sigmixa.openGroupDefinitions', group.node); const own = (await harness.waitFor(() => harness.screens[before], 'the group page')).page; await own.locator('#add').waitFor();
+    await own.setViewportSize({ width: 1200, height: 500 }); await own.locator('#add').click(); await own.locator('tbody tr', { hasText: 'New Frame' }).waitFor();
+    const ownHeads = async () => (await own.locator('th[data-col]:visible').evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.col)));
+    assert.deepEqual(await ownHeads(), ['canId', 'name', 'tags', 'length', 'signals', 'relation']); await picture(own, 'group-wide');
+    await own.setViewportSize({ width: 700, height: 500 }); await until(async () => !(await ownHeads()).includes('tags'), 'the column gone in the group'); await picture(own, 'group-narrow');
   });
 });
 
