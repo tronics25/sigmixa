@@ -3,6 +3,8 @@
  * it references them by ID/path only and never copies CAN data or definitions. Each target has its own time shift.
  */
 
+import type { GnssAxes, TrajectoryCoordinates } from '../trajectory/trajectoryGeo';
+import type { TrajectoryColorSettings } from '../trajectory/trajectoryData';
 import type { TrajectoryCoordinateSystem, TrajectoryTrail, TrajectoryViewTransform } from '../trajectory/trajectory';
 
 export type ComparisonTargetKind = 'file' | 'clip';
@@ -28,6 +30,8 @@ export interface ComparisonTrajectorySeries {
   readonly name: string;
   readonly color: string;
   readonly axes: { readonly x?: string; readonly y?: string; readonly z?: string };
+  /** A GNSS trajectory's Signals for this series (kept while the graph shows XYZ). */
+  readonly gnssAxes?: GnssAxes;
 }
 
 export type ReportViewKind = 'frameTiming' | 'frameInterval' | 'stateTimeline' | 'distribution';
@@ -49,6 +53,8 @@ export interface ComparisonGraphDefinition {
   readonly trajectorySeries?: readonly ComparisonTrajectorySeries[];
   readonly equalAspect?: boolean;
   readonly showPoints?: boolean;
+  readonly showLine?: boolean;
+  readonly trajectoryColor?: TrajectoryColorSettings;
   readonly showGrid?: boolean;
   readonly invert?: { readonly x: boolean; readonly y: boolean; readonly z: boolean };
   readonly trajectoryView?: TrajectoryViewTransform;
@@ -56,6 +62,12 @@ export interface ComparisonGraphDefinition {
   readonly trajectoryViewFit?: boolean;
   /** Right-handed when absent. */
   readonly coordinateSystem?: TrajectoryCoordinateSystem;
+  /** GNSS: the series are latitude/longitude/altitude (`gnssAxes`), drawn in metres on the ground. XYZ when absent. */
+  readonly trajectoryCoordinates?: TrajectoryCoordinates;
+  /** Without `trajectorySeries`: the GNSS Signals of the one path. */
+  readonly gnssAxes?: GnssAxes;
+  /** GNSS 2D: the OpenStreetMap background is on. */
+  readonly showMap?: boolean;
   readonly trajectoryTrail?: TrajectoryTrail;
   /** Absolute source time captured when exporting a log/Clip report. */
   readonly trajectoryCurrentTime?: number;
@@ -83,6 +95,36 @@ export interface ComparisonDefinition {
 }
 
 /** Identity used to stop the same file or Clip being added twice. Different Clips of one log stay distinct. */
+/** The paths of a trajectory graph; without `trajectorySeries` one unnamed path over `axes`/`gnssAxes`. */
+export function comparisonTrajectorySeries(definition: ComparisonGraphDefinition): readonly ComparisonTrajectorySeries[] {
+  return definition.trajectorySeries ?? [{ id: '', name: '', color: '', axes: definition.axes ?? {}, ...(definition.gnssAxes ? { gnssAxes: definition.gnssAxes } : {}) }];
+}
+const GNSS_SLOT = { x: 'longitude', y: 'latitude', z: 'altitude' } as const;
+/**
+ * A path's Signals in the graph's coordinates, by plotted slot: X/Y/Z as chosen, or for GNSS longitude on X (east),
+ * latitude on Y (north) and altitude on Z. Each path keeps the Signals of both kinds, so switching back finds them again.
+ */
+export function comparisonTrajectoryAxes(definition: ComparisonGraphDefinition, series: ComparisonTrajectorySeries): { readonly x?: string; readonly y?: string; readonly z?: string } {
+  return definition.trajectoryCoordinates === 'gnss' ? { x: series.gnssAxes?.longitude, y: series.gnssAxes?.latitude, z: series.gnssAxes?.altitude } : series.axes;
+}
+/** The Signals a trajectory graph reads: those of the coordinates it shows. */
+export function comparisonTrajectorySignalIds(definition: ComparisonGraphDefinition): string[] {
+  const axes = comparisonTrajectorySeries(definition).flatMap((series) => {
+    const { x, y, z } = comparisonTrajectoryAxes(definition, series);
+    return [x, y, z];
+  });
+  const color = definition.trajectoryColor;
+  return [...new Set([...axes, color?.mode === 'value' || color?.mode === 'state' ? color.signalId : undefined].filter((id): id is string => Boolean(id)))];
+}
+/** Sets one slot of path `index` in the coordinates shown; the other kind's Signals stay as they are. */
+export function setComparisonTrajectoryAxis(definition: ComparisonGraphDefinition, index: number, axis: 'x' | 'y' | 'z', signalId: string | undefined): ComparisonGraphDefinition {
+  const gnss = definition.trajectoryCoordinates === 'gnss';
+  const next: ComparisonGraphDefinition = definition.trajectorySeries
+    ? { ...definition, trajectorySeries: definition.trajectorySeries.map((item, itemIndex) => itemIndex !== index ? item : gnss ? { ...item, gnssAxes: { ...item.gnssAxes, [GNSS_SLOT[axis]]: signalId } } : { ...item, axes: { ...item.axes, [axis]: signalId } }) }
+    : gnss ? { ...definition, gnssAxes: { ...definition.gnssAxes, [GNSS_SLOT[axis]]: signalId } } : { ...definition, axes: { ...definition.axes, [axis]: signalId } };
+  return { ...next, signalIds: comparisonTrajectorySignalIds(next) };
+}
+
 export function comparisonTargetKey(target: Pick<ComparisonTarget, 'kind' | 'sourcePath' | 'clipId' | 'level'>): string {
   return target.kind === 'clip' ? `clip:${target.level ?? ''}:${target.sourcePath ?? ''}:${target.clipId ?? ''}` : `file:${target.level ?? ''}:${target.sourcePath ?? ''}`;
 }

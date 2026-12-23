@@ -81,7 +81,7 @@ const position = (id, name, prefix) => ({ id, name, xId: `sig-${prefix}-x`, yId:
 const wheels = [position('series-fl', 'Front Left', 'wheel-fl'), position('series-fr', 'Front Right', 'wheel-fr'), position('series-rl', 'Rear Left', 'wheel-rl'), position('series-rr', 'Rear Right', 'wheel-rr')];
 const gnss = position('series-gnss', 'GNSS Antenna', 'gnss');
 // Seen from the south-west, above: the ramp's height and the turns both show.
-const OBLIQUE = { yaw: -2.3, pitch: 0.45, zoom: 3, panX: -3.45, panY: 1.9 };
+const OBLIQUE = { yaw: -2.3, pitch: 0.45, zoom: 1, panX: 0, panY: 0 };
 // A short trace, so the trajectories get the height.
 const parkingTrace = { visualizeTraceHeight: 150, traceSettings: { pinnedIds: pinned(0x1c1, 0x5b0), defaultMode: 'decoded', columns: TRACE_COLUMNS, sort: 'canId', descending: false } };
 const steering = (id) => graph(id, 'Steering Angle and Inner Wheel Difference', ['sig-steering-angle', 'sig-inner-wheel-difference'], ['family:angle', 'family:length']);

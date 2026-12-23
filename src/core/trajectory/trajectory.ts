@@ -6,6 +6,11 @@ export interface TrajectoryPoint {
   readonly timestamp: number; readonly x: number; readonly y: number; readonly z?: number;
   /** The position held from before a Clip's range: where the path starts from, not a measured point. */
   readonly carried?: boolean;
+  /** Continuity from original samples, retained when points are thinned. */
+  readonly segment?: number;
+  readonly guarded?: boolean;
+  colorValue?: number;
+  readonly colorLabel?: string;
 }
 export interface TrajectoryMeasurement {
   readonly first: TrajectoryPoint;
@@ -24,6 +29,10 @@ export interface TrajectoryViewTransform { readonly yaw: number; readonly pitch:
 export type TrajectoryCoordinateSystem = 'right' | 'left';
 export type TrajectoryViewPreset = 'x' | 'y' | 'z' | 'reset';
 export type TrajectoryTrail = { readonly type: 'all' } | { readonly type: 'to-current' } | { readonly type: 'last-seconds'; readonly seconds: number };
+
+export function trajectoryDisconnected(before: TrajectoryPoint, after: TrajectoryPoint, connectGaps: boolean): boolean {
+  return before.segment !== after.segment && (!connectGaps || Boolean(before.guarded || after.guarded));
+}
 
 export function buildTrajectoryPoints(
   x: readonly SignalSample[], y: readonly SignalSample[], z: readonly SignalSample[] | undefined,
@@ -64,7 +73,7 @@ export function presetTrajectoryView(preset: TrajectoryViewPreset): TrajectoryVi
 
 /**
  * Where a 3D scene is centred and how large it is at zoom 1: the middle and the widest extent of the data itself.
- * (Not the rounded axis ranges, which always reach 0 and so shrank data far from the origin.)
+ * (Not the rounded axis ranges, which reach past the data to whole tick steps.)
  */
 export function trajectorySceneFrame(points: readonly { x: number; y: number; z?: number }[]): { readonly center: readonly [number, number, number]; readonly span: number } {
   if (!points.length) return { center: [0, 0, 0], span: 1 };
@@ -109,11 +118,15 @@ export function projectPoint3d(point: { x: number; y: number; z: number }, view:
   return { x: ((coordinateSystem === 'left' ? -horizontal : horizontal) + view.panX) * view.zoom, y: (point.z * cp - depthHorizontal * sp + view.panY) * view.zoom, depth: point.z * sp + depthHorizontal * cp };
 }
 
-/** Produces stable, human-readable tick values while keeping zero visible as the coordinate origin. */
+/**
+ * Stable, human-readable ticks around the data's own range, rounded outwards to whole steps. Zero is not forced in:
+ * data far from the origin (56 to 56.01) gets a scale of its own instead of a thin line next to 0.
+ */
 export function trajectoryAxisScale(values: readonly number[], targetTickCount = 6): { readonly minimum: number; readonly maximum: number; readonly ticks: readonly number[] } {
-  const finite = values.filter(Number.isFinite);
-  let minimum = Math.min(0, ...finite); let maximum = Math.max(0, ...finite);
-  if (!finite.length) { minimum = -1; maximum = 1; }
+  // A loop, not Math.min(...values): a long series would exceed the number of arguments one call takes.
+  let minimum = Infinity; let maximum = -Infinity;
+  for (const value of values) if (Number.isFinite(value)) { if (value < minimum) minimum = value; if (value > maximum) maximum = value; }
+  if (minimum > maximum) { minimum = -1; maximum = 1; }
   if (minimum === maximum) { const pad = Math.abs(minimum) * .1 || 1; minimum -= pad; maximum += pad; }
   const step = tickStep((maximum - minimum) / Math.max(2, targetTickCount), [1, 2, 5]) ?? { mantissa: 1, exponent: 0, size: 1 };
   let firstIndex = Math.floor(minimum / step.size); let lastIndex = Math.ceil(maximum / step.size);
@@ -124,8 +137,38 @@ export function trajectoryAxisScale(values: readonly number[], targetTickCount =
   return { minimum: first, maximum: last, ticks };
 }
 
+/** How a plotted coordinate reads on its axis: shown = plotted × `scale` + `offset` (−1 for an inverted axis, degrees for GNSS). */
+export interface TrajectoryAxisMap { readonly scale: number; readonly offset: number }
+export function invertedAxisMap(inverted: boolean): TrajectoryAxisMap { return { scale: inverted ? -1 : 1, offset: 0 }; }
+export function axisMapValue(value: number, map: TrajectoryAxisMap): number { const shown = value * map.scale + map.offset; return Object.is(shown, -0) ? 0 : shown; }
+
+/** A scale in plotted coordinates whose ticks are round in the values the axis shows; `labels` are those values, tick by tick. */
+export interface TrajectoryMappedScale { readonly minimum: number; readonly maximum: number; readonly ticks: readonly number[]; readonly labels: readonly number[] }
+
+/**
+ * `trajectoryAxisScale` of the values as the axis shows them, taken back to plotted coordinates. With the identity map it
+ * is that scale itself; inverted, the same round values sit on the other side; for GNSS the ticks are round degrees.
+ */
+export function trajectoryMappedAxisScale(values: readonly number[], map: TrajectoryAxisMap, targetTickCount = 6): TrajectoryMappedScale {
+  let minimum = Infinity; let maximum = -Infinity;
+  for (const value of values) if (Number.isFinite(value)) { if (value < minimum) minimum = value; if (value > maximum) maximum = value; }
+  const shown = trajectoryAxisScale(minimum <= maximum ? [minimum * map.scale + map.offset, maximum * map.scale + map.offset] : [], targetTickCount);
+  const back = (value: number) => { const plotted = (value - map.offset) / map.scale; return Object.is(plotted, -0) ? 0 : plotted; };
+  const first = back(shown.minimum); const last = back(shown.maximum);
+  return { minimum: Math.min(first, last), maximum: Math.max(first, last), ticks: shown.ticks.map(back), labels: shown.ticks.map((value) => Object.is(value, -0) ? 0 : value) };
+}
+
 export function trajectoryAxisEndpoints(minimum: number, maximum: number, inverted: boolean): { readonly start: number; readonly end: number } {
   return inverted ? { start: maximum, end: minimum } : { start: minimum, end: maximum };
+}
+
+/**
+ * Where the 3D axes start: the corner of the scales' box at each axis's start, its minimum or, inverted, its maximum
+ * (plotted coordinates). The axes are drawn from here instead of the origin, which can lie far outside the data.
+ */
+export function trajectoryAxisCorner(scales: Readonly<Record<'x' | 'y' | 'z', { readonly minimum: number; readonly maximum: number }>>, invert: Readonly<Record<'x' | 'y' | 'z', boolean>>): { readonly x: number; readonly y: number; readonly z: number } {
+  const start = (axis: 'x' | 'y' | 'z') => trajectoryAxisEndpoints(scales[axis].minimum, scales[axis].maximum, invert[axis]).start;
+  return { x: start('x'), y: start('y'), z: start('z') };
 }
 
 /** Converts a plotted coordinate back to the Signal value shown on an axis. */
@@ -141,9 +184,10 @@ export function trajectoryAxisDisplayValue(value: number, inverted: boolean): nu
 export function clipTrajectoryEdges(points: readonly TrajectoryPoint[], bounds: { readonly start: number; readonly end: number } | undefined): readonly TrajectoryPoint[] {
   const result = [...points];
   const between = (outside: TrajectoryPoint, inside: TrajectoryPoint | undefined, time: number | undefined): TrajectoryPoint | undefined => {
-    if (!inside || inside.carried || time === undefined || outside.timestamp === inside.timestamp || (time - outside.timestamp) * (time - inside.timestamp) > 0) return undefined;
+    if (!inside || inside.carried || time === undefined || outside.timestamp === inside.timestamp || (time - outside.timestamp) * (time - inside.timestamp) > 0 ||
+        (outside.guarded || inside.guarded) && outside.segment !== inside.segment) return undefined;
     const ratio = (time - outside.timestamp) / (inside.timestamp - outside.timestamp); const mix = (a: number, b: number) => a + (b - a) * ratio;
-    return { timestamp: time, x: mix(outside.x, inside.x), y: mix(outside.y, inside.y), ...(outside.z !== undefined && inside.z !== undefined ? { z: mix(outside.z, inside.z) } : {}), carried: true };
+    return { ...inside, timestamp: time, x: mix(outside.x, inside.x), y: mix(outside.y, inside.y), ...(outside.z !== undefined && inside.z !== undefined ? { z: mix(outside.z, inside.z) } : {}), carried: true };
   };
   if (result.at(-1)?.carried && result.length > 1) { const edge = between(result.at(-1)!, result.at(-2), bounds?.end); result.pop(); if (edge) result.push(edge); }
   else if (result.length === 1 && result[0].carried) return [];
