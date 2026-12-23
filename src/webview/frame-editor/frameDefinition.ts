@@ -15,6 +15,7 @@ import { bitTile, BIT_TILE_STYLES } from './bitTile';
 import { field, headerFields, panelGroup } from '../shared/definitionField';
 import type { PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
 import { signalGroupFields } from './signalGroups';
+import { FRAME_TOP_STYLES, frameTagField, layoutFrameTop } from './frameTagField';
 import { attributeFields, chipField, commentField, keepChipEntries, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
 import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
 import { frameKindIcon, frameKindLabel, setFrameKindIcon } from '../shared/frameKindIcon';
@@ -117,8 +118,11 @@ function takeTags(theirs: readonly string[]): void {
   const base = baseTags; savedTags = baseTags = theirs; if (!frame) return;
   const merge = (item: ManualFrameDefinition) => withTags(item, mergeTags(base, item.tags ?? [], theirs)); const next = merge(frame);
   if (JSON.stringify(next.tags) === JSON.stringify(frame.tags)) return;
-  frame = next; history.map(merge); inspectSignal(inspectedSignalId);
+  frame = next; history.map(merge); tagField.show(frame.tags ?? []);
 }
+/** The title, the ID kind switch and the tags, above the card. */
+let frameTop: HTMLElement | undefined;
+const tagField = frameTagField(() => knownTags, (tags) => updateFrame({ tags: tags.length ? tags : undefined }), () => { if (frameTop?.isConnected) layoutFrameTop(frameTop); });
 let renderedProperties = '';
 let restoringCell = false;
 let lastCellKey: string | undefined;
@@ -130,7 +134,7 @@ function propertySnapshot(): string {
   const direct = frame.signals.find(item => item.id === inspectedSignalId);
   if (direct) return JSON.stringify([direct, frame.multiplexing, frame.signals.map(item => [item.id, item.name])]);
   const derived = frame.derivedSignals?.find(item => item.id === inspectedSignalId);
-  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.j1939Source, frame.transmitter, frame.extraTransmitters, frame.tags, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
+  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.j1939Source, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
 }
 function inspectSignal(id?: string, reveal = false): void {
   if (!frame) return;
@@ -156,7 +160,7 @@ function inspectSignal(id?: string, reveal = false): void {
       else { inspectSignal(id); render(); }
     };
     propertiesBody.append(panelGroup(overview, commentField(direct.comment, comment => change({ comment }, true)),
-      chipField('node', t('Receiving nodes', '受信ノード'), direct.receivers ?? [], () => nodes, receivers => change({ receivers: receivers.length ? receivers : undefined }))));
+      chipField(t('Receiving nodes', '受信ノード'), direct.receivers ?? [], () => nodes, receivers => change({ receivers: receivers.length ? receivers : undefined }))));
     const labels = el('div');
     renderSignalLabels(labels, direct, valueTables, edit => {
       const live = edit.source === 'individual' && !direct.labelSource;
@@ -191,8 +195,7 @@ function inspectSignal(id?: string, reveal = false): void {
     const change = (patch: Partial<ManualFrameDefinition>, live = false) => { updateFrame(patch); if (live) renderedProperties = propertySnapshot(); else { inspectSignal(); render(); } };
     const senders = [...new Set([...(frame.transmitter ? [frame.transmitter] : []), ...(frame.extraTransmitters ?? [])])];
     propertiesBody.append(
-      panelGroup(overview, chipField('node', t('Sending nodes', '送信ノード'), senders, () => nodes, names => change({ transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined })),
-        chipField('tag', t('Tags', 'タグ'), frame.tags ?? [], () => knownTags, tags => change({ tags: tags.length ? tags : undefined })),
+      panelGroup(overview, chipField(t('Sending nodes', '送信ノード'), senders, () => nodes, names => change({ transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined })),
         commentField(frame.comment, comment => change({ comment }, true))),
       panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
         attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute), editDefinition }),
@@ -281,7 +284,7 @@ function derivedSummary(signal: ManualDerivedSignalDefinition): string {
   return `${signal.operation.input} · ${signal.operation.filter} · ${signal.operation.timeSeconds}s`;
 }
 
-app.innerHTML = `<style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}${FRAME_TAG_STYLES}
+app.innerHTML = `<style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}${FRAME_TAG_STYLES}${FRAME_TOP_STYLES}
 *{box-sizing:border-box}body{margin:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family)}.toolbar{display:flex;align-items:flex-end;gap:var(--sm-space-md);flex-wrap:wrap}
 input,select,button{min-width:0}button{cursor:pointer;background:var(--vscode-button-secondaryBackground)}button:hover{background:var(--vscode-button-secondaryHoverBackground)}.spacer{flex:1}.muted{color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}.error{color:var(--vscode-errorForeground);font-size:var(--sm-font-small)}.success{color:var(--vscode-testing-iconPassed);font-size:var(--sm-font-small)}
 .bit-heading{display:flex;align-items:center;gap:var(--sm-space-md);margin-top:var(--sm-space-xl)}.bit-heading h2{margin:0}.mux-preview{display:flex;align-items:center;gap:var(--sm-space-xs)}.mux-preview .icon{width:25px;height:25px}.mux-value{min-width:72px;text-align:center;font:var(--sm-font-small) var(--vscode-editor-font-family)}
@@ -332,6 +335,8 @@ ${FRAME_TABLE_STYLES}
 </style><div id="content" class="definition-page"><p class="muted">${t('Loading frame definition…', 'フレーム定義を読み込み中…')}</p></div><aside id="signal-details" hidden><div class="property-fields"></div></aside>`;
 
 const content = document.getElementById('content')!;
+let contentWidth = 0;
+new ResizeObserver(() => { const width = content.clientWidth; if (width === contentWidth) return; contentWidth = width; if (frameTop?.isConnected) layoutFrameTop(frameTop); }).observe(content);
 const propertiesPanel = new EditorSidePanel(document.getElementById('signal-details')!, t('Properties', 'プロパティ'),
   t('Close properties', 'プロパティを閉じる'), t('Resize properties', 'プロパティの幅を変更'), () => {
     inspectSignal(inspectedSignalId);
@@ -348,7 +353,7 @@ content.addEventListener('focusin', event => {
 });
 content.addEventListener('click', event => {
   const target = event.target as HTMLElement;
-  if (target === content || target.closest('h1') || target.classList.contains('section-heading')) inspectSignal(undefined, true);
+  if (target === content || target === frameTop || target.closest('h1') || target.classList.contains('section-heading')) inspectSignal(undefined, true);
 });
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !isTableComposition(event) && !event.defaultPrevented && inspectedSignalId && propertiesPanel.isOpen) {
@@ -690,7 +695,7 @@ function render(): void {
   if (renderPending) return;
   renderPending = true;
   const viewport = { windowX: window.scrollX, windowY: window.scrollY };
-  requestAnimationFrame(() => { renderPending = false; renderNow(viewport); });
+  requestAnimationFrame(() => { renderPending = false; tagField.keep(() => renderNow(viewport)); });
 }
 
 /** The source being typed in the Source field ("Enter SA…"), until it is a valid address or given up. */
@@ -839,7 +844,8 @@ function renderFrameHeader(): void {
   showKind(usesJ1939(frame) ? 'pgn' : frameKind(frame));
   // The kind follows a CAN ID while it is typed; the Frame itself changes when it is entered.
   if (!usesJ1939(frame)) fields.querySelector<HTMLInputElement>('[data-identity-input]')?.addEventListener('input', (event) => { const parsed = parseCanId((event.target as HTMLInputElement).value); if (frame && parsed) showKind(frameKind({ ...frame, ...parsed })); });
-  content.append(title, kindSwitch, fields);
+  // Laid out once in the page, and again when its width or the tags change.
+  frameTop = document.createElement('div'); frameTop.className = 'frame-top'; frameTop.append(title, kindSwitch, tagField.element); content.append(frameTop, fields); tagField.show(frame.tags ?? []);
 
   const bitHeading = document.createElement('div'); bitHeading.className = 'bit-heading';
   if (frame.multiplexing && hasAdvancedActivation(frame)) {
@@ -1706,7 +1712,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
   }
   else if (message.type === 'saveResult') { if (!message.saved) baseTags = savedTags; if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
-      frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame);
+      frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame); tagField.show(frame.tags ?? []);
       inspectSignal(inspectedSignalId);
     } refreshValidation(); }
 });

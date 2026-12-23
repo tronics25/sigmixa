@@ -336,40 +336,114 @@ test('right-click: one menu holds the tags, which scroll by themselves and alway
   });
 });
 
-test('properties: tags are added and removed as the sending nodes are, and follow what the list changes meanwhile', async () => {
+/** The Frame editor of a row, and the tags above its card. */
+async function openEditor(harness: Harness, list: Page, name: string): Promise<{ page: Page; field: ReturnType<Page['locator']>; input: ReturnType<Page['locator']>; plus: ReturnType<Page['locator']>; shown: () => Promise<string[]> }> {
+  await row(list, name).click(); const page = (await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.frameDefinition'), 'the Frame editor')).page;
+  const field = page.getByRole('group', { name: 'タグ', exact: true }); await field.waitFor();
+  return { page, field, input: field.getByRole('combobox', { name: 'タグを追加', exact: true }), plus: field.getByRole('button', { name: 'タグを追加', exact: true }), shown: () => field.locator('.frame-tag-text').allTextContents() };
+}
+
+test('Frame editor: tags are added and removed above the card, and follow what the list changes meanwhile', async () => {
   await withList(async (harness, _screen, list) => {
-    await row(list, 'EEC1').click(); const editor = await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.frameDefinition'), 'the Frame editor'); const page = editor.page;
-    const input = page.getByRole('combobox', { name: 'タグ', exact: true }); await input.waitFor(); const field = page.locator('.field', { has: input });
-    const shown = () => field.locator('.frame-tag-text').allTextContents(); const inFocus = () => input.evaluate((item) => item === document.activeElement);
-    assert.deepEqual(await shown(), ['Drive', '<b>bold</b>']); assert.equal(await field.locator('> span').textContent(), 'タグ');
-    // The caption, the chips, then the box, for the nodes too.
-    for (const name of ['送信ノード', 'タグ']) { const tops = await page.locator('.field', { has: page.getByRole('combobox', { name, exact: true }) }).evaluate((item) => ['span', '.frame-tags', '.property-row'].map((selector) => item.querySelector(selector)!.getBoundingClientRect().top)); assert.deepEqual([...tops].sort((left, right) => left - right), tops); }
+    const { page, field, input, plus, shown } = await openEditor(harness, list, 'EEC1'); const inFocus = () => input.evaluate((item) => item === document.activeElement);
+    assert.deepEqual(await shown(), ['Drive', '<b>bold</b>']);
+    // Only here: the properties have the sending nodes and the comment, and no tags.
+    assert.equal(await page.getByRole('combobox', { name: '送信ノード', exact: true }).count(), 1); assert.equal(await page.getByRole('combobox', { name: 'タグ', exact: true }).count(), 0); assert.equal(await page.locator('.property-fields .is-tag').count(), 0);
 
     // Known tags of every Frame are offered, not those it has. Enter adds, and the next can be typed at once.
     await row(list, 'ET1').click({ button: 'right' }); await list.getByRole('menuitem', { name: '新しいタグ…' }).click();
     await list.getByRole('textbox', { name: '新しいタグ…' }).fill('Cooling'); await list.keyboard.press('Enter'); await harness.waitFor(() => tagsOf(harness, 'ET1').includes('Cooling'), 'Cooling saved'); await harness.settle();
     await list.keyboard.press('Escape');
-    await input.focus(); assert.deepEqual(await field.locator('datalist option').evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value)), ['Cooling']);
+    await plus.click(); assert.equal(await inFocus(), true); assert.equal(await plus.count(), 0);
+    assert.deepEqual(await field.locator('datalist option').evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value)), ['Cooling']);
     assert.equal(await page.locator('datalist').evaluateAll((items) => new Set(items.map((item) => item.id)).size === items.length), true);
     await input.fill('検証中'); await input.press('Enter'); await until(async () => (await shown()).includes('検証中') && await inFocus(), 'the chip, with the box in focus');
     await input.pressSequentially('Second'); await input.press('Enter'); await harness.waitFor(() => tagsOf(harness, 'EEC1').length === 4, 'both saved');
-    await input.fill('a,b'); await input.press('Enter'); assert.equal(await field.getByRole('status').textContent(), 'タグにカンマは使えません。'); await input.fill('');
-    await picture(page, 'properties');
-    await field.getByRole('button', { name: '検証中 を外す' }).click(); await harness.waitFor(() => !tagsOf(harness, 'EEC1').includes('検証中'), 'removed');
+    // A tag it has is not added twice; the Enter that ends an IME conversion adds nothing.
+    await input.fill('Second'); await input.press('Enter'); assert.equal((await shown()).length, 4); assert.equal(await input.inputValue(), '');
+    await input.fill('変換'); await input.evaluate((item) => item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))); assert.equal((await shown()).length, 4); assert.equal(await input.inputValue(), '変換');
+
+    // A comma: the reason is shown and nothing moves, also when the box is left. Escape drops what is typed.
+    const place = () => page.locator('.frame-card').evaluate((item) => item.getBoundingClientRect().top); const before = await place();
+    await input.fill('a,b'); await input.press('Enter'); assert.equal(await field.getByRole('status').textContent(), 'タグにカンマは使えません。'); assert.equal(await place(), before);
+    await page.locator('h2').first().click(); await harness.settle(100); assert.equal(await field.getByRole('status').isVisible(), true); assert.equal(await input.inputValue(), 'a,b');
+    await input.focus(); await input.press('Escape'); assert.equal(await input.count(), 0); assert.equal(await plus.evaluate((item) => item === document.activeElement), true); assert.equal((await shown()).length, 4);
+    // Opened again it is empty; Enter without text closes it, and so does leaving it.
+    await plus.click(); assert.equal(await input.inputValue(), ''); assert.equal(await field.getByRole('status').count(), 0); await input.press('Enter'); assert.equal(await input.count(), 0);
+    await plus.click(); await page.locator('h2').first().click(); await until(async () => await input.count() === 0, 'closed when left empty');
+    // Left with text, the text is added, and a click elsewhere does what it was for.
+    const multiplexing = page.locator('.frame-multiplexing-field input');
+    await plus.click(); await input.fill('Left'); await multiplexing.click(); await until(async () => (await shown()).includes('Left') && await input.count() === 0, 'added when left');
+    await until(() => multiplexing.isChecked(), 'the click counted'); await multiplexing.click();
+    await harness.waitFor(() => tagsOf(harness, 'EEC1').includes('Left'), 'saved');
+    await field.getByRole('button', { name: 'Left を外す' }).click(); await field.getByRole('button', { name: '検証中 を外す' }).click(); await harness.waitFor(() => !tagsOf(harness, 'EEC1').includes('検証中') && !tagsOf(harness, 'EEC1').includes('Left'), 'removed');
     await until(async () => JSON.stringify(await chips(list, 'EEC1')) === JSON.stringify(['Drive', '<b>bold</b>', 'Second', 'Engine']), 'the list follows');
+    // By keyboard, the focus goes on to the next ✕.
+    await field.getByRole('button', { name: '<b>bold</b> を外す' }).press('Enter'); assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Second を外す');
 
     // Both at once: a tag typed in the editor and others changed in the list; what is being typed stays.
-    await input.fill('half'); await row(list, 'EEC1').click({ button: 'right' }); await list.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).click();
+    await plus.click(); await input.fill('half'); await input.evaluate((item: HTMLInputElement) => { (window as unknown as { typed: unknown }).typed = item; item.setSelectionRange(1, 2); });
+    await row(list, 'EEC1').click({ button: 'right' }); await list.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).click();
     await until(async () => !(await shown()).includes('Drive'), 'the editor follows'); assert.equal(await input.inputValue(), 'half');
+    // The page drawn again, as after any edit: the same text box, with its text, its selection and the focus.
+    await page.evaluate(() => { const period = Array.from(document.querySelectorAll<HTMLElement>('.frame-card .field')).find((item) => item.textContent!.includes('期待周期'))!.querySelector('input')!; period.dataset.before = ''; period.value = '20'; period.dispatchEvent(new Event('change', { bubbles: true })); });
+    await until(async () => await page.locator('.frame-card [data-before]').count() === 0, 'drawn again');
+    assert.deepEqual(await input.evaluate((item: HTMLInputElement) => [item === (window as unknown as { typed: unknown }).typed, item === document.activeElement, item.value, item.selectionStart, item.selectionEnd]), [true, true, 'half', 1, 2]);
     await Promise.all([input.press('Enter'), list.getByRole('menuitemcheckbox', { name: 'Cooling', exact: true }).click()]);
     await harness.waitFor(() => ['Cooling', 'Second', 'half'].every((tag) => tagsOf(harness, 'EEC1').includes(tag)) && !tagsOf(harness, 'EEC1').includes('Drive'), 'both changes kept');
     await until(async () => { const tags = await shown(); return tags.includes('Cooling') && tags.includes('half'); }, 'both shown');
     // Undo takes back what was done here, not what the list did.
     await page.locator('h2').first().click(); await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await page.keyboard.press('ControlOrMeta+z');
-    await harness.waitFor(() => !tagsOf(harness, 'EEC1').includes('half') && tagsOf(harness, 'EEC1').includes('Cooling'), 'undone here only');
+    await harness.waitFor(() => !tagsOf(harness, 'EEC1').includes('half') && tagsOf(harness, 'EEC1').includes('Cooling'), 'undone here only'); await until(async () => !(await shown()).includes('half'), 'the chip gone');
     // Editing something else at the same time keeps the tags.
     await page.getByRole('textbox', { name: 'コメント' }).first().fill('Engine speed and torque'); await list.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).click();
     await harness.waitFor(() => (project(harness).frames.find((frame) => frame.name === 'EEC1') as { comment?: string }).comment === 'Engine speed and torque' && tagsOf(harness, 'EEC1').includes('Drive'), 'comment and tag');
+  });
+});
+
+test('Frame editor: the tags grow upwards beside the title, and the ID kind stays right above the card', async () => {
+  await withList(async (harness, _screen, list) => {
+    const { page, field, input, plus, shown } = await openEditor(harness, list, 'ET1');
+    const boxes = () => page.evaluate(() => {
+      const box = (selector: string) => { const { left, top, right, bottom } = document.querySelector(selector)!.getBoundingClientRect(); return { left, top, right, bottom }; };
+      const range = document.createRange(); range.selectNodeContents(document.querySelector('.definition-page-title')!); const title = range.getBoundingClientRect();
+      const lines = new Set(Array.from(document.querySelectorAll('.frame-top-tags>*'), (item) => Math.round(item.getBoundingClientRect().top)));
+      return { title: { left: title.left, top: title.top, right: title.right, bottom: title.bottom }, kind: box('.frame-kind-switch .choice-group'), tags: box('.frame-top-tags'), card: box('.frame-card'), lines: lines.size, layout: document.querySelector<HTMLElement>('.frame-top')!.dataset.layout, over: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    type Boxes = Awaited<ReturnType<typeof boxes>>;
+    const apart = (one: Boxes['tags'], other: Boxes['tags']) => one.right <= other.left + 0.5 || other.right <= one.left + 0.5 || one.bottom <= other.top + 0.5 || other.bottom <= one.top + 0.5;
+    /** What holds for any number of tags and any width. */
+    const sound = (at: Boxes, what: string) => {
+      assert.ok(Math.abs(at.card.top - at.kind.bottom - 8) < 1, `${what}: the ID kind is ${at.card.top - at.kind.bottom}px above the card`);
+      assert.ok(apart(at.tags, at.title) && apart(at.tags, at.kind) && at.tags.bottom <= at.card.top, `${what}: nothing overlaps ${JSON.stringify(at)}`); assert.ok(at.over <= 0, `${what}: ${at.over}px too wide`);
+    };
+    const type = async (count: number) => { if (await plus.count()) await plus.click(); for (let index = (await shown()).length; index < count; index += 1) { await input.fill(`Tag number ${index + 1}`); await input.press('Enter'); } if (await input.count()) await input.press('Escape'); };
+    const pictures = async (name: string) => { await sharpen(page); await picture(page, name); };
+
+    await page.setViewportSize({ width: 1100, height: 520 }); await until(async () => (await boxes()).over <= 0, 'laid out');
+    const none = await boxes(); sound(none, 'none'); assert.equal((await plus.innerText()).trim(), 'タグを追加'); assert.equal(none.layout, 'line'); await pictures('top-tags-0');
+    await type(2); const one = await boxes(); sound(one, 'one line'); assert.equal(one.lines, 1); assert.equal(one.card.top, none.card.top); assert.equal((await plus.innerText()).trim(), ''); assert.ok(one.tags.top >= one.title.bottom, 'on the line of the ID kind'); await pictures('top-tags-1');
+    let count = 2; const grow = async (lines: number) => { while ((await boxes()).lines < lines) { count += 1; assert.ok(count <= 20); await type(count); } return boxes(); };
+    const two = await grow(2); sound(two, 'two lines'); assert.equal(two.layout, 'side'); assert.equal(two.card.top, none.card.top, 'two lines take no more height'); assert.ok(two.tags.left > two.title.right); await pictures('top-tags-2');
+    await plus.click(); await input.fill('Typing'); await pictures('top-tags-entry'); await input.fill('Typing, now'); await input.press('Enter'); sound(await boxes(), 'an error'); await pictures('top-tags-error'); await input.press('Escape');
+    const three = await grow(3); sound(three, 'three lines'); assert.ok(three.card.top > none.card.top); assert.ok(Math.abs(three.title.top - none.title.top) < 1, 'the title stays at the top');
+    // The pictures have a narrower font: a few more for a third line there too.
+    await type(count + 3); await pictures('top-tags-3');
+    // Every width, with the properties open and closed.
+    const layouts = new Set<string | undefined>();
+    for (const open of [true, false]) {
+      if (!open) await page.locator('.editor-side-panel>header button').first().click();
+      for (const width of [1100, 900, 760, 640, 520, 420]) { await page.setViewportSize({ width, height: 520 }); await harness.settle(80); const at = await boxes(); sound(at, `${width}px, properties ${open ? 'open' : 'closed'}`); layouts.add(at.layout); if (at.layout === 'stacked') assert.ok(at.tags.top >= at.title.bottom && at.tags.bottom <= at.kind.top); }
+    }
+    assert.deepEqual([...layouts].sort(), ['side', 'stacked']); await pictures('top-tags-narrow');
+    // All 20: no more can be added, and the reason is in the tooltip.
+    await type(20); assert.equal(await plus.isDisabled(), true); assert.match((await plus.getAttribute('title'))!, /20個まで/); assert.equal(await input.count(), 0); sound(await boxes(), '20 tags');
+    // A long name wraps beside or above the tags.
+    await page.setViewportSize({ width: 1100, height: 520 }); const name = page.locator('.frame-name-field input'); await name.fill(`Engine_${'Temperature_'.repeat(12)}`); await name.press('Enter'); await until(async () => (await page.locator('.definition-page-title').innerText()).includes('Temperature'), 'the long name');
+    for (const width of [1100, 700, 420]) { await page.setViewportSize({ width, height: 520 }); await harness.settle(80); sound(await boxes(), `long name, ${width}px`); }
+    // Few tags stay on the line of the ID kind however narrow.
+    await page.setViewportSize({ width: 700, height: 520 }); while ((await shown()).length > 1) await field.locator('.frame-tag-remove').first().click();
+    await until(async () => (await boxes()).layout === 'line', 'one line again'); sound(await boxes(), 'one tag, narrow');
   });
 });
 

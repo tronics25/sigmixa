@@ -8,8 +8,7 @@ import type { PropertyCatalog } from '../../extension/frame-editor/frameDefiniti
 import { iconButton } from '../shared/iconButton';
 import { addRowButton } from './frameTable';
 import { t } from '../shared/i18n';
-import { tagChip } from '../shared/frameTagChips';
-import { parseTag, TAG_LENGTH_LIMIT, TAGS_PER_FRAME_LIMIT } from '../../core/frame/frameTags';
+import { tagChip, type FrameTagType } from '../shared/frameTagChips';
 import { button, el } from './valueLabelGrid';
 import { definitionPanel } from './definitionPanel';
 import { definitionKey } from './attributeDefinitionFields';
@@ -21,37 +20,36 @@ export function commentField(value: string | undefined, update: (text: string | 
   return field(t('Comment', 'コメント'), input);
 }
 
+/** A chip with a ✕ that takes it off. */
+export function removableChip(type: FrameTagType, name: string, remove: () => void): HTMLElement {
+  const chip = tagChip(type, name); const cross = iconButton(button('', remove), 'close', t('Remove ' + name, name + ' を外す'));
+  cross.classList.add('frame-tag-remove'); chip.append(cross); return chip;
+}
 let listId = 0;
-/** Names as chips (sending or receiving nodes, or the Frame's own tags), each with a ✕, and a text box that adds one. */
-export function chipField(type: 'node' | 'tag', caption: string, names: readonly string[], available: () => readonly string[], update: (names: string[]) => void): HTMLElement {
+/** The names a text box offers while typing: as they are when it gets the focus, or when `offer` is called. */
+export function chipChoices(entry: HTMLInputElement, names: () => readonly string[]): { readonly list: HTMLDataListElement; readonly offer: () => void } {
+  const list = el('datalist'); list.id = 'chip-choices-' + ++listId; entry.setAttribute('list', list.id);
+  const offer = () => list.replaceChildren(...names().map((name) => new Option(name)));
+  offer(); entry.addEventListener('focus', offer); return { list, offer };
+}
+/** Enter, but not the one that only confirms an IME's conversion. */
+export const entersText = (event: KeyboardEvent): boolean => event.key === 'Enter' && !event.isComposing && event.keyCode !== 229;
+
+/** Nodes as chips (those that send or receive), each with a ✕, and a text box that adds one. */
+export function chipField(caption: string, names: readonly string[], available: () => readonly string[], update: (names: string[]) => void): HTMLElement {
   const group = el('div'); group.className = 'field'; const chips = el('div'); chips.className = 'frame-tags'; chips.hidden = !names.length;
   const entry = el('input'); entry.setAttribute('aria-label', caption); entry.dataset.chipEntry = caption;
   // The box keeps the keyboard, also when the panel is drawn again (keepChipEntries): several are added in a row.
   const change = (next: string[]) => { entry.focus({ preventScroll: true }); update(next); };
-  for (const name of names) {
-    const chip = tagChip(type, name);
-    const remove = iconButton(button('', () => change(names.filter(item => item !== name))), 'close', t('Remove ' + name, name + ' を外す'));
-    remove.classList.add('frame-tag-remove'); chip.append(remove); chips.append(chip);
-  }
-  const list = el('datalist'); list.id = 'chip-choices-' + ++listId; entry.setAttribute('list', list.id);
-  const offer = () => list.replaceChildren(...available().filter(name => !names.includes(name)).map(name => new Option(name)));
-  offer(); entry.onfocus = offer;
-  const status = el('small'); status.setAttribute('role', 'status'); status.className = 'new-attribute-status'; status.hidden = true;
-  const problem = (text?: string) => { status.textContent = text ?? ''; status.hidden = !text; if (text) entry.setAttribute('aria-invalid', 'true'); else entry.removeAttribute('aria-invalid'); };
-  entry.oninput = () => problem();
+  for (const name of names) chips.append(removableChip('node', name, () => change(names.filter(item => item !== name))));
+  const { list } = chipChoices(entry, () => available().filter(name => !names.includes(name)));
   const add = () => {
-    const typed = entry.value.trim(); if (!typed) return;
-    if (type === 'tag' && typed.includes(',')) { problem(t('A tag cannot contain a comma.', 'タグにカンマは使えません。')); return; }
-    const name = type === 'tag' ? parseTag(typed) : typed;
-    if (!name) { problem(t('This cannot be used as a tag.', 'タグに使えない文字です。')); return; }
+    const name = entry.value.trim(); if (!name) return;
     entry.value = ''; if (!names.includes(name)) change([...names, name]);
   };
-  // Enter while an IME converts only confirms the conversion.
-  entry.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); add(); } };
-  const action = button(t('Add', '追加'), add);
-  if (type === 'tag') { entry.maxLength = TAG_LENGTH_LIMIT; entry.disabled = action.disabled = names.length >= TAGS_PER_FRAME_LIMIT; }
-  const row = el('div'); row.className = 'property-row'; row.append(entry, action);
-  group.append(el('span', caption), chips, row, status, list);
+  entry.onkeydown = event => { if (entersText(event)) { event.preventDefault(); add(); } };
+  const row = el('div'); row.className = 'property-row'; row.append(entry, button(t('Add', '追加'), add));
+  group.append(el('span', caption), chips, row, list);
   return group;
 }
 /** Remembers what is typed in the chip fields and which has the keyboard; the result puts both back after a redraw. */
