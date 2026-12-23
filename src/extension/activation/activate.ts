@@ -21,7 +21,7 @@ import { FrameDefinitionEditor, type NewFramePrefill } from '../frame-editor/fra
 import { PluginManager } from '../plugins/pluginManager';
 import { PluginEditor } from '../plugin-editor/pluginEditor';
 import { decodeDbcText, encodeDbcText, exportDbc, importDbc } from '../../core/dbc/dbc';
-import { hasCommonDbcDefinitions, mergeDbcDatabase } from '../../core/dbc/database';
+import { hasCommonDbcDefinitions, mergeDbcDatabase, replaceDbcFrame } from '../../core/dbc/database';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { ClipDefinition } from '../../core/project/schema';
 import { resolveClipPath } from '../clips/clipPaths';
@@ -415,7 +415,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await projectStore.update((project) => {
           const changed = () => new Error(t('Definitions changed during import. Open the DBC again to review the conflicts.', 'インポート中に定義が変更されました。DBCを開き直して重複を確認してください。'));
           if (replace && JSON.stringify(project.database) !== JSON.stringify(existingDatabase)) throw changed();
-          const frames = [...project.frames];
+          const frames = [...project.frames]; const tagDiagnostics: Diagnostic[] = [];
           for (const imported of result.frames) {
             const index = frames.findIndex((frame) => frame.canId === imported.canId && frame.extended === imported.extended);
             if (index < 0) { frames.push(imported); added++; continue; }
@@ -423,11 +423,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             if (!replace || existing.origin?.type === 'plugin') { skipped++; continue; }
             const before = existingByCan.get(`${existing.extended ? 'e' : 's'}:${existing.canId}`);
             if (JSON.stringify(existing) !== JSON.stringify(before)) throw changed();
-            frames[index] = { ...imported, id: existing.id }; replacedIds.add(existing.id); replaced++;
+            const next = replaceDbcFrame(existing, imported, selected[0].fsPath);
+            frames[index] = next.frame; tagDiagnostics.push(...next.diagnostics); replacedIds.add(existing.id); replaced++;
           }
           // The rest of the DBC (nodes, attribute definitions, value tables …) joins the level's database, with the same choice for duplicates.
           const merged = mergeDbcDatabase(project.database, result.database, replace ? 'replace' : 'skip', selected[0].fsPath);
-          mergeDiagnostics = merged.diagnostics;
+          mergeDiagnostics = [...tagDiagnostics, ...merged.diagnostics];
           const { database: _previous, ...rest } = project;
           return { ...rest, frames, ...(merged.database ? { database: merged.database } : {}) };
         });

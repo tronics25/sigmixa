@@ -44,11 +44,14 @@ export function parseTag(text: unknown): string | undefined {
   return tag && !tag.includes(',') && [...tag].length <= TAG_LENGTH_LIMIT ? tag : undefined;
 }
 
-/** The valid tags of a list, each once and up to the limit; whatever else is in it is left out. */
-export function normalizeTags(values: unknown): string[] {
-  if (!Array.isArray(values)) return [];
-  return [...new Set(values.map(parseTag).filter((tag): tag is string => tag !== undefined))].slice(0, TAGS_PER_FRAME_LIMIT);
+/** The valid tags of a list, each once: those within the limit of a Frame, and those beyond it. */
+export function limitTags(values: readonly unknown[]): { readonly tags: string[]; readonly dropped: string[] } {
+  const valid = [...new Set(values.map(parseTag).filter((tag): tag is string => tag !== undefined))];
+  return { tags: valid.slice(0, TAGS_PER_FRAME_LIMIT), dropped: valid.slice(TAGS_PER_FRAME_LIMIT) };
 }
+
+/** The valid tags of a list, each once and up to the limit; whatever else is in it is left out. */
+export function normalizeTags(values: unknown): string[] { return Array.isArray(values) ? limitTags(values).tags : []; }
 
 /** The Frame with exactly these tags; without any, it has no `tags` at all, as a Frame that never had one. */
 export function withTags(frame: ManualFrameDefinition, tags: readonly string[]): ManualFrameDefinition {

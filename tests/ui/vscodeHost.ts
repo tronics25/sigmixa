@@ -135,6 +135,8 @@ interface CustomEditorProvider { openCustomDocument(uri: Uri, context: unknown, 
 export const host = {
   extensionPath: '',
   language: 'en',
+  /** Lines written to output channels, after the channel's name. */
+  output: [] as string[],
   messages: [] as { kind: 'error' | 'warning' | 'information'; text: string }[],
   questions: [] as Question[],
   commandsRun: [] as { id: string; args: unknown[] }[],
@@ -159,7 +161,7 @@ export const host = {
   externalLinks: [] as string[],
   /** The file patterns the extension watches. */
   watched: [] as string[],
-  reset(): void { this.messages.length = 0; this.questions.length = 0; this.commandsRun.length = 0; this.answer = undefined; },
+  reset(): void { this.messages.length = 0; this.output.length = 0; this.questions.length = 0; this.commandsRun.length = 0; this.answer = undefined; },
 };
 
 function ask(question: Question): unknown {
@@ -231,7 +233,7 @@ export const window = {
   registerCustomEditorProvider: (viewType: string, provider: CustomEditorProvider) => { host.editors.set(viewType, provider); return new Disposable(() => host.editors.delete(viewType)); },
   createTreeView: (id: string, options: { treeDataProvider: TreeProvider }) => { const view = { id, selection: [] as unknown[], visible: true, treeDataProvider: options.treeDataProvider, onDidChangeSelection: new EventEmitter<unknown>().event, onDidChangeVisibility: new EventEmitter<unknown>().event, onDidExpandElement: new EventEmitter<unknown>().event, onDidCollapseElement: new EventEmitter<unknown>().event, reveal: () => Promise.resolve(), dispose: () => undefined }; host.trees.set(id, view); return view; },
   registerWebviewViewProvider: (id: string, provider: { resolveWebviewView(view: unknown, context: unknown, token: unknown): unknown }) => { host.views.set(id, provider); return new Disposable(() => host.views.delete(id)); },
-  createOutputChannel: () => ({ append: () => undefined, appendLine: () => undefined, clear: () => undefined, show: () => undefined, dispose: () => undefined }),
+  createOutputChannel: (name?: string) => ({ append: () => undefined, appendLine: (text: string) => { host.output.push(`${name}: ${text}`); }, clear: () => undefined, show: () => undefined, dispose: () => undefined }),
   withProgress: async <T>(_options: unknown, task: (progress: { report(value: unknown): void }, token: unknown) => Promise<T>) => task({ report: () => undefined }, new CancellationTokenSource().token),
   setStatusBarMessage: () => new Disposable(),
   get activeTextEditor() { return undefined; },

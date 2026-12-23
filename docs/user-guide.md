@@ -234,7 +234,7 @@ Files written in UTF-8, Shift_JIS or Windows-1252 are read. Nested multiplexing 
 
 Enable **Match by J1939 PGN** in a Frame's properties to decode matching extended CAN IDs. An exact CAN ID match takes priority. When multiple definitions share a PGN, a frame needs an exact CAN ID match to disambiguate them.
 
-Existing matching CAN IDs require confirmation before they are replaced.
+Existing matching CAN IDs require confirmation before they are replaced. A replaced Frame keeps its own tags, and the DBC's tags are added up to 20; tags left out are listed in the **SigMixa DBC** output.
 
 Use **Common Definitions → Attribute definitions** to set the type and default for a node relation attribute. To assign a value, open the Frame or focus a Signal row, then choose the node under **Attributes → Node relation attributes**. For an independent Signal or an environment variable, select its row in **Common Definitions**. Removing a value clears that node's assignment for the selected object.
 

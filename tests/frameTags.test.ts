@@ -4,6 +4,7 @@ import { frameIdText, frameKind, frameNodes, mergeTags, normalizeTags, parseTag,
 import { emptyProject, migrateProject, serializeProject } from '../src/core/project/schema';
 import { manualAnalysisDelta } from '../src/core/project/analysisDelta';
 import { exportDbc, importDbc } from '../src/core/dbc/dbc';
+import { replaceDbcFrame } from '../src/core/dbc/database';
 import { shownAttributeDefinitions, shownAttributes } from '../src/core/dbc/attributeEditing';
 import type { ManualFrameDefinition } from '../src/core/manual/manualDefinition';
 
@@ -69,4 +70,17 @@ test('DBC: SigMixaTags round-trips and is not shown as an attribute', () => {
   assert.doesNotMatch(exportDbc([frame()], {}).text, /SigMixaTags/);
   // A list written elsewhere: spaces, repeats and empty entries.
   assert.deepEqual(importDbc(text.replace(/(BA_ "SigMixaTags" BO_ \d+ )".*";/, '$1" a, b,,a ";')).frames[0].tags, ['a', 'b']);
+});
+
+test('replacing a Frame by the one of a DBC keeps its tags, then adds those of the DBC up to the limit', () => {
+  const names = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+  const replace = (own?: string[], dbc?: string[]) => replaceDbcFrame(frame({ id: 'own', comment: 'old', e2e: undefined, ...(own ? { tags: own } : {}) }), frame({ id: 'dbc', name: 'New', ...(dbc ? { tags: dbc } : {}) }));
+  assert.deepEqual(replace(['走行', 'b'], undefined), { frame: frame({ id: 'own', name: 'New', tags: ['走行', 'b'] }), diagnostics: [] });
+  assert.deepEqual(replace(['b', 'a'], ['c', 'a']).frame.tags, ['b', 'a', 'c']); assert.deepEqual(replace(undefined, ['c']).frame.tags, ['c']); assert.ok(!('tags' in replace().frame));
+  assert.equal(replace(names('a', 18), ['a0', 'x', 'y']).diagnostics.length, 0, 'exactly the limit');
+  const over = replace(names('a', 18), ['x', 'a0', 'y', 'z', 'w']); assert.deepEqual(over.frame.tags, [...names('a', 18), 'x', 'y']);
+  assert.deepEqual(over.diagnostics.map((item) => [item.code, item.severity]), [['DBC_FRAME_TAGS_LIMIT', 'warning']]); assert.match(over.diagnostics[0].message, /“New”.*: z, w\.$/);
+  // A DBC with more than a Frame can have, written elsewhere.
+  const text = exportDbc([frame({ tags: ['t'] })], {}).text.replace(/(BA_ "SigMixaTags" BO_ \d+ )".*";/, `$1"${names('t', 22).join(',')}";`); const read = importDbc(text);
+  assert.deepEqual(read.frames[0].tags, names('t', 20)); assert.match(read.diagnostics.find((item) => item.code === 'DBC_FRAME_TAGS_LIMIT')?.message ?? '', /: t20, t21\.$/);
 });

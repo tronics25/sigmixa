@@ -1,3 +1,4 @@
+import { TAGS_PER_FRAME_LIMIT } from '../frame/frameTags';
 import type { SendMode } from '../timing/sendingPattern';
 import { createDiagnostic, type Diagnostic } from '../diagnostics/diagnostic';
 import type { ManualFrameDefinition, ManualSignalDefinition, DbcAttributeValue } from '../manual/manualDefinition';
@@ -18,6 +19,8 @@ export const SIGNAL_ACTIVE_WHEN = 'SigMixaActiveWhen';
 export const J1939_SOURCE = 'SigMixaJ1939Source';
 /** BO_ STRING: the user's tags of a Frame, separated by commas. */
 export const FRAME_TAGS = 'SigMixaTags';
+/** Why tags of a DBC are not in the Frame. */
+export const tagsLimitMessage = (frame: string, dropped: readonly string[]) => `Frame “${frame}” can have ${TAGS_PER_FRAME_LIMIT} tags; these were not imported: ${dropped.join(', ')}.`;
 export const LONG_SYMBOL = { node: 'SystemNodeLongSymbol', frame: 'SystemMessageLongSymbol', signal: 'SystemSignalLongSymbol', environmentVariable: 'SystemEnvVarLongSymbol' } as const;
 
 /** The GenMsgSendType values written on export, in this order. */

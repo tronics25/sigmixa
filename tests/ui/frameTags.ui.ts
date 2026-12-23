@@ -265,3 +265,21 @@ test('thousands of Frames: searching, tagging and moving stay quick', async () =
     await harness.waitFor(() => tagsOf(harness, 'Message_4999').includes('Group 3'), 'the tag saved'); assert.deepEqual(harness.screens.flatMap((item) => item.errors), []);
   } finally { host.answer = undefined; await harness.close(); }
 });
+
+test('importing a DBC again: Replace keeps the tags of the list and adds those of the DBC, Skip changes nothing', async () => {
+  await withList(async (harness, _screen, page) => {
+    // Tagged in the list as a user does it, then imported again.
+    await row(page, 'ET1').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'タグ', exact: true }).click(); await page.getByRole('menuitemcheckbox', { name: 'Drive', exact: true }).click(); await harness.waitFor(() => tagsOf(harness, 'ET1').includes('Drive'), 'tagged');
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    const id = extended(0x18feee00); const many = Array.from({ length: 21 }, (_, index) => `t${index}`);
+    const importAs = async (tags: string | undefined, choice: string) => {
+      const file = harness.file('again.dbc'); writeFileSync(file, ['BU_: Engine', `BO_ ${id} ET1: 8 Engine`, 'BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";', 'BA_DEF_ BO_ "SigMixaTags" STRING ;', `BA_ "VFrameFormat" BO_ ${id} 3;`, `CM_ BO_ ${id} "from ${choice} ${tags ?? 'none'}";`, ...(tags ? [`BA_ "SigMixaTags" BO_ ${id} "${tags}";`] : []), ''].join('\n'));
+      host.output.length = 0; host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : question.kind === 'warning' ? choice : undefined; await harness.execute('sigmixa.importDbc'); host.answer = undefined;
+      return project(harness).frames.find((frame) => frame.name === 'ET1') as SavedFrame & { comment?: string };
+    };
+    const before = JSON.stringify(project(harness).frames.find((frame) => frame.name === 'ET1')); assert.equal(JSON.stringify(await importAs('Other', '重複をスキップ')), before);
+    const kept = await importAs(undefined, '手動定義を置換'); assert.deepEqual(kept.tags, ['Drive']); assert.equal(kept.comment, 'from 手動定義を置換 none', 'the rest is replaced');
+    assert.deepEqual((await importAs('Cooling,Drive', '手動定義を置換')).tags, ['Drive', 'Cooling']); await until(async () => JSON.stringify(await chips(page, 'ET1')) === JSON.stringify(['PGN', 'Engine', 'Drive', 'Cooling']), 'the list shows both');
+    assert.deepEqual((await importAs(many.slice(0, 19).join(','), '手動定義を置換')).tags, ['Drive', 'Cooling', ...many.slice(0, 18)]); assert.ok(host.output.some((line) => /DBC_FRAME_TAGS_LIMIT.*: t18\.$/.test(line)), host.output.join('\n'));
+  });
+});
