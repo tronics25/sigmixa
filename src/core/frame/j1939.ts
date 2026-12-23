@@ -127,16 +127,6 @@ export function sourceAddressText(address: number): string { return address.toSt
 /** A PGN as written in the editor: hexadecimal, at least four digits ("F004"). */
 export function pgnText(pgn: number): string { return pgn.toString(16).toUpperCase().padStart(4, '0'); }
 
-/**
- * How a J1939 Frame is named in titles and lists: "PGN F004 EEC1", followed by its source where it has one
- * (" · Engine" for a node that has the address, else " · SA 00"). Undefined for a Frame matched by CAN ID.
- */
-export function j1939FrameLabel(frame: ManualFrameDefinition, nodeOfAddress?: (address: number) => string | undefined): string | undefined {
-  if (!matchesByPgn(frame) || !Number.isInteger(frame.canId)) return undefined;
-  const source = frame.j1939Source === undefined ? '' : ` · ${nodeOfAddress?.(frame.j1939Source) ?? `SA ${sourceAddressText(frame.j1939Source)}`}`;
-  return `PGN ${pgnText(j1939Pgn(frame.canId))}${frame.name ? ` ${frame.name}` : ''}${source}`;
-}
-
 /** The node attribute J1939 DBCs keep a node's source address in (Vector's J1939 template). */
 export const NODE_SOURCE_ADDRESS = 'NmStationAddress';
 /** The nodes that have a source address, by address (the first node of an address). */

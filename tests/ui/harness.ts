@@ -73,6 +73,13 @@ export class Harness {
     return screen;
   }
 
+  /** Shows a view of the sidebar that is a page of its own (FRAME DEFINITIONS), as wide as given. */
+  async openView(id: string, size: { width: number; height: number } = { width: 320, height: 700 }): Promise<Screen> {
+    const panel = host.openView(id); const screen = await this.waitFor(() => this.pages.get(panel), `the view ${id}`);
+    await screen.page.setViewportSize(size); await this.waitFor(() => screen.received.some((message) => message.type === 'ready'), `the view ${id} to start`); await this.settle(50);
+    return screen;
+  }
+
   private logUri(relative: string, level: string): Uri {
     const fragment = `sigmixa-level=${encodeURIComponent(level === '.' ? '' : level)}`;
     return Uri.file(this.file(relative)).with({ fragment });
@@ -159,7 +166,7 @@ export class Harness {
     for (const panel of [...host.panels]) panel.dispose();
     await this.settle(50);
     for (const item of this.disposables.splice(0)) { try { item.dispose(); } catch { /* already gone */ } }
-    host.panels.length = 0; host.commands.clear(); host.editors.clear(); host.trees.clear(); host.reset(); host.clipboard = ''; host.workspaceState.clear(); host.watched.length = 0;
+    host.panels.length = 0; host.commands.clear(); host.editors.clear(); host.trees.clear(); host.views.clear(); host.reset(); host.clipboard = ''; host.workspaceState.clear(); host.watched.length = 0;
     await this.browser?.close();
     await fsp.rm(this.workspacePath, { recursive: true, force: true });
   }

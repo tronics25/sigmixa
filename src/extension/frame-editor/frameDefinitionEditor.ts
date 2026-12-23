@@ -5,7 +5,7 @@ import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { formatCanId } from '../../core/frame/canId';
-import { j1939FrameLabel, j1939MatchKey, j1939Pgn, nodesBySourceAddress } from '../../core/frame/j1939';
+import { j1939MatchKey, j1939Pgn } from '../../core/frame/j1939';
 import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition, type ManualSignalDefinition } from '../../core/manual/manualDefinition';
 import { reconcileFrameTableReferences } from '../../core/dbc/valueTableReferences';
 import { validNodeAttributes } from '../../core/dbc/attributeEditing';
@@ -28,6 +28,9 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly identityChanges: DefinitionIdentityEdit[] = [];
   private identityWrite = Promise.resolve();
+  private readonly registered = new vscode.EventEmitter<string>();
+  /** A Frame registered in the workspace's own definitions, by its ID. */
+  readonly onDidRegister = this.registered.event;
 
   private readonly awaitingReady = new Map<vscode.WebviewPanel, ManualSignalDefinition[]>();
 
@@ -71,12 +74,8 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       signals: [], derivedSignals: [], origin: { type: 'manual' },
     };
     await this.store.update((project) => prefill.groupId ? updateGroup(project, prefill.groupId, (group) => ({ ...group, frames: [...group.frames, frame] })) : ({ ...project, frames: [...project.frames, frame] }));
+    if (!prefill.groupId) this.registered.fire(frame.id);
     this.open(frame.id, undefined, prefill.groupId, false, true);
-  }
-
-  /** A J1939 Frame's tab is titled as its PGN ("PGN F004 EEC1"); other Frames by name. */
-  private panelTitle(frame: ManualFrameDefinition): string {
-    return j1939FrameLabel(frame, (address) => nodesBySourceAddress(this.store.current.database?.nodes).get(address)) ?? frame.name;
   }
 
   private readonly pendingFocus = new WeakMap<vscode.WebviewPanel,string>();
@@ -112,7 +111,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       }
       return;
     }
-    const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', this.panelTitle(frame), { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
+    const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', frame.name, { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
     this.awaitingReady.set(panel, []);
@@ -157,14 +156,14 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   /** Shows a definition changed elsewhere (renamed in the sidebar) in its open page. */
   reload(frameId: string, groupId?: string): void {
     const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`); const frame = this.frames(groupId).find((item) => item.id === frameId); if (!panel || !frame) return;
-    panel.title = this.panelTitle(frame); void this.send(panel, { type: 'init', ...this.properties(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
+    panel.title = frame.name; void this.send(panel, { type: 'init', ...this.properties(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
   }
 
   close(frameId: string, groupId?: string): void { this.panels.get(`${groupId ?? 'common'}:${frameId}`)?.dispose(); }
 
   private frames(groupId?: string): readonly ManualFrameDefinition[] { return groupId ? this.store.current.analysisGroups?.find((group) => group.id === groupId)?.frames ?? [] : this.store.current.frames; }
 
-  dispose(): void { this.changes.dispose(); for (const panel of this.panels.values()) panel.dispose(); this.panels.clear(); }
+  dispose(): void { this.changes.dispose(); this.registered.dispose(); for (const panel of this.panels.values()) panel.dispose(); this.panels.clear(); }
 
   private async save(panel: vscode.WebviewPanel, frameId: string, revision: number, identityRevision: number, candidate: ManualFrameDefinition, groupId?: string): Promise<void> {
     await this.identityWrite.catch(() => undefined);
@@ -224,7 +223,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const missing = added.filter(name => !nodes.some(node => node.name === name));
         return missing.length ? { ...next, database: { ...next.database, nodes: [...nodes, ...missing.map(name => ({ name }))] } } : next;
       });
-      panel.title = this.panelTitle(frame);
+      panel.title = frame.name;
       await this.send(panel, { type: 'saveResult', revision, identityRevision: this.identityChanges.length, saved: true, diagnostics: [], frame: this.frames(groupId).find(item => item.id === frameId) ?? frame });
       // Started from the definition above: its Signals are shown at once.
       if (template) this.reload(frameId, groupId);

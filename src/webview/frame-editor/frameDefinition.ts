@@ -4,7 +4,8 @@ import { FRAME_TABLE_STYLES, definitionTableHeading, DEFINITION_NAME_MIN_WIDTH, 
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
-import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939FrameLabel, j1939Pgn, j1939Priority, j1939SourceAddress, nodesBySourceAddress, pgnText, sourceAddressText, usesJ1939 } from '../../core/frame/j1939';
+import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, nodesBySourceAddress, pgnText, sourceAddressText, usesJ1939 } from '../../core/frame/j1939';
+import { frameIdText } from '../../core/frame/frameTags';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
 import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
@@ -765,7 +766,7 @@ function renderFrameHeader(): void {
   const openList = (level: string) => () => vscode.postMessage({ type: 'openList', level });
   // Every step above the Frame links to a Frame definitions page: the workspace's, a group's, or the list this Frame is in.
   const nodes = nodesBySourceAddress(propertyCatalog.nodes);
-  const label = j1939FrameLabel(frame, (address) => nodes.get(address)) ?? `${formatCanId(frame.canId, frame.extended)} ${frame.name}`;
+  const label = `${frameIdText(frame)} ${frame.name}`;
   const title = definitionPageTitle([...crumbs.map((crumb) => ({ label: crumb.label, open: crumb.level === undefined ? undefined : openList(crumb.level) })), { label: t('Frame Definitions', 'フレーム定義'), open: openList(listLevel) }, { label }]);
   const fields = headerFields();
   const pluginOwned = frame.origin?.type === 'plugin';

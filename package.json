@@ -112,6 +112,7 @@
           "name": "%sigmixa.views.analysisGroups%"
         },
         {
+          "type": "webview",
           "id": "sigmixa.frames",
           "name": "%sigmixa.views.frames%"
         },
@@ -381,16 +382,6 @@
           "group": "inline"
         },
         {
-          "command": "sigmixa.deleteFrame",
-          "when": "view == sigmixa.frames && viewItem == sigmixa.manualFrame",
-          "group": "inline"
-        },
-        {
-          "command": "sigmixa.exportDbc",
-          "when": "view == sigmixa.frames",
-          "group": "navigation"
-        },
-        {
           "command": "sigmixa.openGroupDefinitions",
           "when": "view == sigmixa.analysisGroups && viewItem == sigmixa.analysisGroup",
           "group": "inline"
@@ -484,16 +475,6 @@
           "command": "sigmixa.pasteLogs",
           "when": "view == sigmixa.analysisGroups && !listMultiSelection",
           "group": "5_transfer"
-        },
-        {
-          "command": "sigmixa.renameFrame",
-          "when": "view == sigmixa.frames && viewItem == sigmixa.manualFrame && !listMultiSelection",
-          "group": "2_edit@1"
-        },
-        {
-          "command": "sigmixa.deleteFrame",
-          "when": "view == sigmixa.frames && viewItem == sigmixa.manualFrame",
-          "group": "2_edit@2"
         },
         {
           "command": "sigmixa.unregisterPlugins",
@@ -618,17 +599,6 @@
         "key": "ctrl+v",
         "mac": "cmd+v",
         "when": "focusedView == sigmixa.analysisGroups && !inputFocus"
-      },
-      {
-        "command": "sigmixa.renameFrame",
-        "key": "f2",
-        "when": "focusedView == sigmixa.frames"
-      },
-      {
-        "command": "sigmixa.deleteFrame",
-        "key": "delete",
-        "mac": "cmd+backspace",
-        "when": "focusedView == sigmixa.frames"
       },
       {
         "command": "sigmixa.unregisterPlugins",

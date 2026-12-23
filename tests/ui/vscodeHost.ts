@@ -144,6 +144,12 @@ export const host = {
   editors: new Map<string, CustomEditorProvider>(),
   trees: new Map<string, { id: string; selection: unknown[]; treeDataProvider: TreeProvider }>(),
   panels: [] as FakePanel[],
+  /** The views that are pages of their own, by ID; `openView` shows one. */
+  views: new Map<string, { resolveWebviewView(view: unknown, context: unknown, token: unknown): unknown }>(),
+  openView(id: string): FakePanel {
+    const provider = this.views.get(id); if (!provider) throw new Error(`No view ${id}`);
+    const panel = new FakePanel(id, id); this.panels.push(panel); void provider.resolveWebviewView(panel, {}, new CancellationTokenSource().token); return panel;
+  },
   htmlChanged: new EventEmitter<FakePanel>(),
   toPage: new EventEmitter<{ panel: FakePanel; message: unknown }>(),
   panelClosed: new EventEmitter<FakePanel>(),
@@ -224,6 +230,7 @@ export const window = {
   createWebviewPanel: (viewType: string, title: string) => { const panel = new FakePanel(viewType, title); host.panels.push(panel); return panel; },
   registerCustomEditorProvider: (viewType: string, provider: CustomEditorProvider) => { host.editors.set(viewType, provider); return new Disposable(() => host.editors.delete(viewType)); },
   createTreeView: (id: string, options: { treeDataProvider: TreeProvider }) => { const view = { id, selection: [] as unknown[], visible: true, treeDataProvider: options.treeDataProvider, onDidChangeSelection: new EventEmitter<unknown>().event, onDidChangeVisibility: new EventEmitter<unknown>().event, onDidExpandElement: new EventEmitter<unknown>().event, onDidCollapseElement: new EventEmitter<unknown>().event, reveal: () => Promise.resolve(), dispose: () => undefined }; host.trees.set(id, view); return view; },
+  registerWebviewViewProvider: (id: string, provider: { resolveWebviewView(view: unknown, context: unknown, token: unknown): unknown }) => { host.views.set(id, provider); return new Disposable(() => host.views.delete(id)); },
   createOutputChannel: () => ({ append: () => undefined, appendLine: () => undefined, clear: () => undefined, show: () => undefined, dispose: () => undefined }),
   withProgress: async <T>(_options: unknown, task: (progress: { report(value: unknown): void }, token: unknown) => Promise<T>) => task({ report: () => undefined }, new CancellationTokenSource().token),
   setStatusBarMessage: () => new Disposable(),

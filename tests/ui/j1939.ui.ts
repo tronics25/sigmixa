@@ -69,7 +69,7 @@ test('＋ registers a Frame at once; its ID kind, PGN and Source are edited in t
     const engine = await harness.waitFor(() => project().frames.find((frame) => frame.name === 'New Frame' && frame.j1939Source === 0), 'source saved');
     assert.equal(engine.canId, '18F00400'); assert.equal(engine.transmitter, 'Engine'); assert.equal(engine.j1939, true);
     assert.equal(await pgn.getAttribute('aria-invalid'), null);
-    assert.equal(await page.getByRole('heading', { level: 1 }).innerText().then((text) => text.includes('PGN F004 New Frame · Engine')), true);
+    assert.equal(await page.getByRole('heading', { level: 1 }).innerText().then((text) => text.includes('F004 New Frame') && !text.includes('PGN F004') && !text.includes('Engine')), true);
     // The menu as it opens (a native menu is not captured: shown as a list for the picture).
     const menu = page.locator('select[data-source-select]');
     await menu.evaluate((select: HTMLSelectElement) => {

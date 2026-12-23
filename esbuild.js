@@ -37,6 +37,7 @@ const logWorkerConfig = { ...extensionConfig, entryPoints: [path.join(__dirname,
 // directly into its webview's <script> tag (IIFE, no module system needed).
 const webviewEntries = [
   { name: 'rawLog', source: 'webview/raw/rawLog' },
+  { name: 'frameList', source: 'webview/frame-list/frameList' },
   { name: 'valueLabels', source: 'webview/frame-editor/valueLabels' },
   { name: 'frameDefinition', source: 'webview/frame-editor/frameDefinition' },
   { name: 'pluginEditor', source: 'webview/plugin-editor/pluginEditor' },

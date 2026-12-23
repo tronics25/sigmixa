@@ -6,5 +6,10 @@ export const CONTEXT_MENU_STYLES = `
 .visualize-context-menu button .codicon{flex:0 0 16px;font-size:var(--sm-font-heading)}.visualize-context-menu button .submenu-arrow{margin-left:auto}.visualize-context-menu button[aria-expanded=true]{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground))}
 .visualize-context-menu button.is-full{color:var(--vscode-errorForeground)}
 .visualize-context-menu button:disabled{opacity:.4;background:transparent;cursor:default}
+.visualize-context-menu button.is-kept-open>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.context-menu-input{box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--sm-space-md);min-height:28px;padding:0 var(--sm-space-md)}
+.context-menu-input>.codicon{flex:0 0 16px;font-size:var(--sm-font-heading)}
+.context-menu-input>input{flex:1 1 0;min-width:0;height:var(--sm-control-height-compact)!important;padding:0 var(--sm-space-xs);font-size:var(--sm-font-small)!important;border:1px solid var(--vscode-focusBorder);outline:none!important}
+.context-menu-problem{flex:1 0 100%;padding-left:24px;font-size:var(--sm-font-caption);color:var(--vscode-errorForeground)}.context-menu-problem:empty{display:none}
 .visualize-context-menu [role=separator]{height:1px;background:var(--vscode-menu-separatorBackground,var(--vscode-panel-border));margin:var(--sm-space-xs) var(--sm-space-sm)}
 `;

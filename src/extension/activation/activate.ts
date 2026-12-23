@@ -1,4 +1,3 @@
-import { nodesBySourceAddress } from '../../core/frame/j1939';
 import { clipRangeLabel } from '../../core/project/schema';
 import * as vscode from 'vscode';
 import { t, errorText } from '../i18n';
@@ -14,7 +13,8 @@ import { isAddedOnlyLogFileName, isOpenableLogFileName, levelOf } from '../../co
 import { clipKey, findClip, isClip } from '../../core/project/clipIdentity';
 import { refuseTransfer, type TransferRefusal } from '../../core/project/logTransfer';
 import { portableClipPath } from '../clips/clipPaths';
-import { FrameDefinitionsProvider, PluginsProvider } from '../sidebar/projectProviders';
+import { FrameListView } from '../sidebar/frameListView';
+import { PluginsProvider } from '../sidebar/projectProviders';
 import { ProjectStore } from '../storage/projectStore';
 import { CommonDefinitionsEditor } from '../frame-editor/commonDefinitionsEditor';
 import { FrameDefinitionEditor, type NewFramePrefill } from '../frame-editor/frameDefinitionEditor';
@@ -29,7 +29,6 @@ import { ComparisonEditor } from '../comparison/comparisonEditor';
 import { SOURCE_SCHEME, SourceFileSystem } from '../storage/sourceUri';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const frames = new FrameDefinitionsProvider();
   const plugins = new PluginsProvider();
   const projectStore = new ProjectStore();
   projectStore.setExternalLogHints(context.workspaceState.get<string[]>('sigmixa.recentLogs', []));
@@ -38,7 +37,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const logFiles = new AnalysisGroupsProvider(projectStore);
   // Logs dragged onto a group or folder are added as links, moved or copied (asked on drop): logs of this pane, and log
   // files dragged in from the Explorer or the OS file manager.
-  const frameTree = vscode.window.createTreeView('sigmixa.frames', { treeDataProvider: frames, canSelectMany: true });
+  const frameList = new FrameListView(context.extensionUri, projectStore);
   const pluginTree = vscode.window.createTreeView('sigmixa.plugins', { treeDataProvider: plugins, canSelectMany: true });
   const TREE_MIME = 'application/vnd.code.tree.sigmixa.analysisgroups';
   let dropLogs: ((nodes: readonly AnalysisTreeNode[], target?: AnalysisTreeNode) => void) | undefined;
@@ -193,7 +192,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   const dbcOutput = vscode.window.createOutputChannel('SigMixa DBC');
   const refreshProjectViews = () => {
-    frames.setItems(projectStore.current.frames, nodesBySourceAddress(projectStore.current.database?.nodes));
+    frameList.refresh();
     logFiles.refresh();
     plugins.setItems(projectStore.current.plugins);
   };
@@ -217,7 +216,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     dbcOutput,
     projectStore.onDidChange(() => void pluginManager.sync()),
     projectStore.onDidChange(refreshProjectViews),
-    frameTree,
+    vscode.window.registerWebviewViewProvider(FrameListView.viewId, frameList),
+    // A Frame just registered (＋, or from a log) is shown in the list even where its search or filters would leave it out.
+    frameEditor.onDidRegister((id) => frameList.reveal(id)),
     pluginTree,
     vscode.workspace.registerFileSystemProvider(SOURCE_SCHEME, new SourceFileSystem(() => projectStore.sourceEntries()), { isReadonly: true }),
     vscode.window.registerCustomEditorProvider(
@@ -469,9 +470,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // From the sidebar, focus stays in the list (as in the Explorer), so Delete and F2 act on the clicked row.
     vscode.commands.registerCommand('sigmixa.openFrame', (frameId: string, options?: { preserveFocus?: boolean }) => frameEditor.open(frameId, undefined, undefined, options?.preserveFocus)),
     vscode.commands.registerCommand('sigmixa.deleteFrame', async (frame?: { id?: string; name?: string } | string, selected?: readonly { id?: string }[]) => {
-      // The row's button or the menu: the selected Frames when the row is one of several selected, else that row. The Delete
-      // key passes nothing: every selected Frame.
-      const ids = selected && selected.length > 1 ? selected.map((item) => item.id) : frame ? [typeof frame === 'string' ? frame : frame.id] : frameTree.selection.map((item) => item.id);
+      // The row's button or the menu: the selected Frames when the row is one of several selected, else that row. Run from
+      // the Command Palette it gets nothing: every selected Frame.
+      const ids = selected && selected.length > 1 ? selected.map((item) => item.id) : frame ? [typeof frame === 'string' ? frame : frame.id] : frameList.selection;
       const targets = projectStore.current.frames.filter((item) => ids.includes(item.id) && item.origin?.type !== 'plugin');
       if (!targets.length) return;
       const remove = t('Delete', '削除');
@@ -482,7 +483,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       for (const id of removed) frameEditor.close(id);
     }),
     vscode.commands.registerCommand('sigmixa.renameFrame', async (frame?: { id?: string }) => {
-      const current = projectStore.current.frames.find((item) => item.id === (frame?.id ?? frameTree.selection[0]?.id)); if (!current) return;
+      const current = projectStore.current.frames.find((item) => item.id === (frame?.id ?? frameList.selection[0])); if (!current) return;
       const name = await vscode.window.showInputBox({ title: t('Rename Frame', 'フレーム名を変更'), value: current.name, validateInput: (text) => text.trim() ? undefined : t('Enter a name.', '名前を入力してください') });
       if (name === undefined || name.trim() === current.name) return;
       await projectStore.update((project) => ({ ...project, frames: project.frames.map((item) => item.id === current.id ? { ...item, name: name.trim() } : item) }));

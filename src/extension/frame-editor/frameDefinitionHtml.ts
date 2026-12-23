@@ -4,7 +4,7 @@ function nonce(): string {
   return Array.from({ length: 32 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 62)]).join('');
 }
 
-export function frameDefinitionHtml(webview: vscode.Webview, extensionUri: vscode.Uri, title: string, locale: string, entry: 'frameDefinition' | 'valueLabels' = 'frameDefinition', section = ''): string {
+export function frameDefinitionHtml(webview: vscode.Webview, extensionUri: vscode.Uri, title: string, locale: string, entry: 'frameDefinition' | 'valueLabels' | 'frameList' = 'frameDefinition', section = ''): string {
   const script = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'out', 'webview', `${entry}.js`));
   const codicons = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'codicons', 'codicon.css'));
   const token = nonce();
