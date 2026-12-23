@@ -7,7 +7,14 @@ import type { Pressed } from './harness';
 import { isOpenableLogFileName } from '../../src/core/project/folderLevels';
 
 export const repository = process.env.SIGMIXA_REPOSITORY!;
-export const start = (language: 'en' | 'ja' = 'en') => Harness.start({ repository, buildPath: process.env.SIGMIXA_UI_BUILD!, language });
+export const start = (language: 'en' | 'ja' = 'en', prepare?: (workspacePath: string) => void) => Harness.start({ repository, buildPath: process.env.SIGMIXA_UI_BUILD!, language, prepare });
+
+/** For `start`: takes the J1939 sample out of the copy, for tests that count tags and nodes and know only those they import. */
+export function withoutJ1939Sample(workspacePath: string): void {
+  fs.rmSync(path.join(workspacePath, 'j1939'), { recursive: true });
+  const file = path.join(workspacePath, '.sigmixa', 'project.json'); const { database: _nodes, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  fs.writeFileSync(file, JSON.stringify(rest, null, 2));
+}
 
 /** Checks the results of each view (results.ts), then presses everything on the screen and fails with the list of what went wrong: an error, or a press that did nothing. */
 export async function pressEverything(harness: Harness, screen: Screen, name: string): Promise<Pressed[]> {

@@ -1908,6 +1908,43 @@
   "clips": [],
   "lookupTables": [],
   "calculations": [],
+  "database": {
+    "nodes": [
+      {
+        "name": "Engine1",
+        "attributes": {
+          "NmStationAddress": 0
+        }
+      },
+      {
+        "name": "Engine2",
+        "attributes": {
+          "NmStationAddress": 1
+        }
+      },
+      {
+        "name": "Transmission",
+        "attributes": {
+          "NmStationAddress": 3
+        }
+      },
+      {
+        "name": "Brakes",
+        "attributes": {
+          "NmStationAddress": 11
+        }
+      }
+    ],
+    "attributeDefinitions": [
+      {
+        "name": "NmStationAddress",
+        "objectType": "BU_",
+        "valueType": "HEX",
+        "minimum": 0,
+        "maximum": 255
+      }
+    ]
+  },
   "viewStates": {
     "frame-definition-columns": {
       "name": 203,

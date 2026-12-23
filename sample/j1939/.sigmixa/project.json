@@ -1,0 +1,375 @@
+{
+  "schemaVersion": 4,
+  "plugins": [],
+  "pluginBindings": [],
+  "externalCsvSources": [],
+  "clips": [],
+  "lookupTables": [],
+  "calculations": [],
+  "frames": [
+    {
+      "id": "ff-j1939-eec1-1",
+      "name": "EEC1 Engine 1",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-j1939-engine-1-speed",
+          "name": "Engine 1 Speed",
+          "unit": "rpm",
+          "byteOffset": 3,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.125,
+            "lsbText": "0.125",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-j1939-engine-1-torque",
+          "name": "Engine 1 Actual Torque",
+          "unit": "%",
+          "byteOffset": 2,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": -125
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "expectedPeriodMs": 50,
+      "j1939": true,
+      "j1939Source": 0,
+      "transmitter": "Engine1",
+      "tags": [
+        "Powertrain"
+      ],
+      "canId": "CF00400"
+    },
+    {
+      "id": "ff-j1939-eec1-2",
+      "name": "EEC1 Engine 2",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-j1939-engine-2-speed",
+          "name": "Engine 2 Speed",
+          "unit": "rpm",
+          "byteOffset": 3,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.125,
+            "lsbText": "0.125",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-j1939-engine-2-torque",
+          "name": "Engine 2 Actual Torque",
+          "unit": "%",
+          "byteOffset": 2,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": -125
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "expectedPeriodMs": 50,
+      "j1939": true,
+      "j1939Source": 1,
+      "transmitter": "Engine2",
+      "tags": [
+        "Powertrain"
+      ],
+      "canId": "CF00401"
+    },
+    {
+      "id": "ff-j1939-ccvs1",
+      "name": "CCVS1",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-j1939-wheel-speed",
+          "name": "Wheel-Based Vehicle Speed",
+          "unit": "km/h",
+          "byteOffset": 1,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.00390625,
+            "lsbText": "0.00390625",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-j1939-brake-switch",
+          "name": "Brake Switch",
+          "unit": "",
+          "byteOffset": 3,
+          "bitOffset": 4,
+          "lengthBits": 2,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          },
+          "valueLabels": {
+            "0": "Released",
+            "1": "Pressed",
+            "2": "Error",
+            "3": "Not Available"
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "expectedPeriodMs": 100,
+      "j1939": true,
+      "tags": [
+        "Chassis"
+      ],
+      "canId": "18FEF1FE"
+    },
+    {
+      "id": "ff-j1939-pump",
+      "name": "Hydraulic Pump Status",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-j1939-pump-pressure",
+          "name": "Pump Pressure",
+          "unit": "bar",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 16,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.1,
+            "lsbText": "0.1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-j1939-oil-temp",
+          "name": "Hydraulic Oil Temperature",
+          "unit": "°C",
+          "byteOffset": 2,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": -40
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "expectedPeriodMs": 100,
+      "tags": [
+        "Hydraulics"
+      ],
+      "canId": "120"
+    },
+    {
+      "id": "ff-j1939-climate",
+      "name": "Cab Climate",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-j1939-cab-temp",
+          "name": "Cab Temperature",
+          "unit": "°C",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 0.5,
+            "lsbText": "0.5",
+            "offset": -40
+          }
+        },
+        {
+          "id": "sig-j1939-fan",
+          "name": "Fan Level",
+          "unit": "",
+          "byteOffset": 1,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "expectedPeriodMs": 1000,
+      "tags": [
+        "Cab"
+      ],
+      "canId": "18FF6121"
+    }
+  ],
+  "viewStates": {
+    "group-view": {
+      "activeTab": "visualize-view",
+      "visualizeViews": [
+        {
+          "id": "view-j1939-engines",
+          "kind": "graph",
+          "name": "Engine Speeds",
+          "height": 260,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-j1939-engine-1-speed",
+              "sig-j1939-engine-2-speed"
+            ],
+            "chartColors": {
+              "sig-j1939-engine-1-speed": "#2563eb",
+              "sig-j1939-engine-2-speed": "#f97316"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "family:rotational-speed"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        },
+        {
+          "id": "view-j1939-speed",
+          "kind": "graph",
+          "name": "Vehicle Speed",
+          "height": 220,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-j1939-wheel-speed@18FEF100",
+              "sig-j1939-wheel-speed@18FEF10B"
+            ],
+            "chartColors": {
+              "sig-j1939-wheel-speed@18FEF100": "#2563eb",
+              "sig-j1939-wheel-speed@18FEF10B": "#f97316"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "family:speed"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        },
+        {
+          "id": "view-j1939-brake",
+          "kind": "stateTimeline",
+          "name": "Brake Switch",
+          "settings": {
+            "stateTimelineIds": [
+              "sig-j1939-brake-switch@18FEF100",
+              "sig-j1939-brake-switch@18FEF10B"
+            ]
+          }
+        },
+        {
+          "id": "view-j1939-timing",
+          "kind": "frameTiming",
+          "name": "Frame Timing",
+          "settings": {
+            "frameTimingHiddenKeys": []
+          }
+        }
+      ],
+      "visualizeSelectedViewId": "view-j1939-engines",
+      "visualizeOptionsCollapsed": true,
+      "chartSignalGrouping": "frame",
+      "tableSignalGrouping": "frame",
+      "traceSettings": {
+        "pinnedIds": [
+          "e:217056256",
+          "e:217056257",
+          "e:419361024",
+          "e:419361035",
+          "e:418383107",
+          "s:288"
+        ],
+        "defaultMode": "decoded",
+        "columns": [
+          "channel",
+          "direction",
+          "receivedAt",
+          "age",
+          "count",
+          "interval",
+          "minInterval",
+          "maxInterval",
+          "expected",
+          "deviation"
+        ],
+        "sort": "canId",
+        "descending": false
+      }
+    }
+  }
+}

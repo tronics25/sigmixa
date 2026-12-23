@@ -199,8 +199,10 @@ test('project.json keeps the database and every DBC field; a project without DBC
   const files = (directory: string): string[] => readdirSync(directory).flatMap((name) => { const file = path.join(directory, name); return statSync(file).isDirectory() ? files(file) : name === 'project.json' ? [file] : []; });
   const samples = files(path.resolve('sample')); assert.ok(samples.length >= 5);
   for (const file of samples) {
-    const once = JSON.stringify(serializeProject(parseProjectJson(readFileSync(file, 'utf8'))), null, 2);
-    assert.doesNotMatch(once, /"(database|receivers|transmitter|extraTransmitters|nodeAttributes|valueTableName|canFd|signalGroups|unsupportedStatements)"/, file);
+    const shipped = readFileSync(file, 'utf8'); const once = JSON.stringify(serializeProject(parseProjectJson(shipped)), null, 2);
+    // The J1939 sample has nodes and transmitters of its own; no DBC field appears that the file does not have.
+    const dbcFields = (text: string) => [...new Set(text.match(/"(database|receivers|transmitter|extraTransmitters|nodeAttributes|valueTableName|canFd|signalGroups|unsupportedStatements)"/g))].sort();
+    assert.deepEqual(dbcFields(once), dbcFields(shipped), file);
     assert.equal(JSON.stringify(serializeProject(parseProjectJson(once)), null, 2), once, file);
   }
 });

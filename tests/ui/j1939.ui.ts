@@ -62,12 +62,13 @@ test('＋ registers a Frame at once; its ID kind, PGN and Source are edited in t
     const pgn = page.getByRole('textbox', { name: 'PGN', exact: true });
     await pgn.fill('F004'); await pgn.press('Enter');
     const source = page.getByRole('combobox', { name: 'Source', exact: true });
-    assert.deepEqual(await source.locator('option').allTextContents(), ['Any', 'Engine (00)', 'Retarder (0F)', 'Enter SA…']);
+    assert.deepEqual(await source.locator('option').allTextContents(), ['Any', 'Engine1 (00)', 'Engine2 (01)', 'Transmission (03)', 'Brakes (0B)', 'Retarder (0F)', 'Enter SA…']);
+    // The sample workspace has nodes too: its Engine1 has address 00 before the imported Engine.
     // Any with EEC1 (any source) registered: the same PGN twice is red.
     await until(async () => (await pgn.getAttribute('aria-invalid')) === 'true', 'duplicate PGN is red');
-    await source.selectOption({ label: 'Engine (00)' });
+    await source.selectOption({ label: 'Engine1 (00)' });
     const engine = await harness.waitFor(() => project().frames.find((frame) => frame.name === 'New Frame' && frame.j1939Source === 0), 'source saved');
-    assert.equal(engine.canId, '18F00400'); assert.equal(engine.transmitter, 'Engine'); assert.equal(engine.j1939, true);
+    assert.equal(engine.canId, '18F00400'); assert.equal(engine.transmitter, 'Engine1'); assert.equal(engine.j1939, true);
     assert.equal(await pgn.getAttribute('aria-invalid'), null);
     assert.equal(await page.getByRole('heading', { level: 1 }).innerText().then((text) => text.includes('F004 New Frame') && !text.includes('PGN F004') && !text.includes('Engine')), true);
     // The menu as it opens (a native menu is not captured: shown as a list for the picture).
