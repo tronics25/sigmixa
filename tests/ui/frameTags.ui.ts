@@ -124,6 +124,7 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
     // An ID that cannot be is red on the card of either colour, and is not saved.
     const red = () => id.evaluate((item) => [item.getAttribute('aria-invalid'), getComputedStyle(item).boxShadow !== 'none']);
     await id.fill('1B0'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'a used ID is red'); assert.deepEqual(await red(), ['true', true]); await picture(page, 'header-error-standard');
+    await id.fill('18FF50E5'); await id.press('Enter'); await until(async () => (await state()).card === 'extended' && (await red())[0] === 'true', 'a used extended ID is red'); assert.deepEqual(await red(), ['true', true]); await picture(page, 'header-error-extended');
     await id.fill('FFFFFFFFF'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'an impossible ID is red'); assert.equal(saved(), '18FF1234');
     await id.fill('18FF1234'); await id.press('Enter'); await until(async () => (await red())[0] === null, 'right again');
 
