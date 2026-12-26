@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 4,
+  "plugins": [],
+  "pluginBindings": [],
+  "externalCsvSources": [],
+  "clips": [],
+  "lookupTables": [],
+  "calculations": [],
+  "frames": [
+    {
+      "id": "ff-cond-eec1",
+      "name": "EEC1",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "tags": [
+        "Engine"
+      ],
+      "signals": [
+        {
+          "id": "sig-eec1-speed",
+          "name": "Speed",
+          "unit": "km/h",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-eec1-torque",
+          "name": "Torque",
+          "unit": "%",
+          "byteOffset": 1,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "canId": "100"
+    },
+    {
+      "id": "ff-cond-eec2",
+      "name": "EEC2",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "tags": [
+        "Engine",
+        "Important"
+      ],
+      "signals": [
+        {
+          "id": "sig-eec2-speed",
+          "name": "Speed",
+          "unit": "km/h",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        },
+        {
+          "id": "sig-eec2-torque",
+          "name": "Torque",
+          "unit": "%",
+          "byteOffset": 1,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "canId": "200"
+    },
+    {
+      "id": "ff-cond-tcu",
+      "name": "TCU",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "tags": [
+        "Gearbox"
+      ],
+      "signals": [
+        {
+          "id": "sig-tcu-gear",
+          "name": "Gear",
+          "unit": "",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          },
+          "valueLabels": {
+            "1": "N",
+            "2": "D"
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "canId": "300"
+    },
+    {
+      "id": "ff-cond-speed",
+      "name": "Speed",
+      "frameLength": 8,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-cond-x",
+          "name": "X",
+          "unit": "",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "canId": "400"
+    }
+  ],
+  "viewStates": {
+    "group-view": {
+      "activeTab": "visualize-view",
+      "visualizeViews": [
+        {
+          "id": "view-cond-speed",
+          "kind": "graph",
+          "name": "Speeds",
+          "height": 200,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-eec1-speed",
+              "sig-eec2-speed"
+            ],
+            "chartColors": {
+              "sig-eec1-speed": "#2563eb",
+              "sig-eec2-speed": "#f97316"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "family:speed"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        }
+      ],
+      "visualizeSelectedViewId": "view-cond-speed",
+      "visualizeOptionsCollapsed": true,
+      "chartSignalGrouping": "frame",
+      "tableSignalGrouping": "frame",
+      "traceSettings": {
+        "pinnedIds": [
+          "s:256",
+          "s:512",
+          "s:768"
+        ],
+        "defaultMode": "decoded",
+        "columns": [
+          "channel",
+          "direction",
+          "receivedAt",
+          "age",
+          "count",
+          "interval",
+          "minInterval",
+          "maxInterval",
+          "expected",
+          "deviation"
+        ],
+        "sort": "canId",
+        "descending": false
+      }
+    }
+  }
+}

@@ -13,6 +13,7 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `e2e-check/e2e.asc` | the E2E check: CRC and alive counter faults in protected Frames |
 | `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
 | `j1939/twin-engine.asc` | J1939: Frames matched by PGN, from one source or any, next to standard and extended Frames |
+| `condition-search/conditions.asc` | the condition language on eight rows: names, tags, channels, `and` and `while` |
 
 Each folder is an analysis group. Its logs open with the views the group shares, except the CAN logs in `basic/`, which open with their own views. Switch the view settings between **This file** and **Shared in group** to see the other ones.
 
@@ -110,3 +111,27 @@ Open the city drive and write a condition in the box above the RAW log or the Ta
 - `[Forward Collision Warning] == "Collision Warning" for 0.5s`: the warning once it has lasted half a second.
 - `id == 0x300 and [Brake Pressure] > 50`: frame fields and Signals together.
 - In Visualize, open **Condition search**, give `[Brake Phase] == "Hard Braking"` as the start and `[Front Left Wheel Speed] < 1` as the end: each result runs from the hard braking to the stop, and **All to Clips** cuts them out.
+
+## Conditions row by row — `condition-search/conditions.asc`
+
+Seven frames and an error frame, few enough to check each result by eye. Write a condition in the box above the RAW log; the rows are told by their time in seconds.
+
+| Condition | Rows | Why |
+|---|---|---|
+| `[Speed]` | 2, 3, 5, 6, 7 | `Speed` is a Signal of `EEC1` and `EEC2` and also a Frame |
+| `[Speed(signal)]` | 2, 3, 5, 7 | only the Signal |
+| `[Speed] > 50` | 2, 5, 7 | each row by the value it carries |
+| `not [Speed] > 50` | 3 | rows without a Speed are left out |
+| `[EEC*].[Speed] > 50` | 2, 5, 7 | `*` stands for any characters |
+| `[EEC2(ch:2)]` | 7 | one channel of a Frame |
+| `tag == "Engine" and [Speed] > 50` | 2, 5, 7 | Frames by their tag |
+| `[*(tag:Engine, tag:Important)]` | 3, 7 | Frames with both tags |
+| `[Speed] > 50 and [Torque] > 50` | 5 | both in the same row |
+| `[Speed] > 50 and [Gear] == 2` | none | no row carries both Signals: use `while` |
+| `[Speed] > 50 while [Gear] == 2` | 5, 7 | rows received while the last Gear is 2 |
+| `(frames or bus events) while [Gear] == "D"` | 4, 5, 5.5, 6, 7 | the error frame too (RAW Log only) |
+| `frames while [Gear] == 2 for 2s` | 6, 7 | the Gear has been 2 for two seconds |
+| `([EEC1] or [EEC2]) while [EEC1].[Speed] > [EEC2].[Speed]` | 3, 5 | two Frames compared by their last values |
+| `[EEC2] while [EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]` | 7 | two channels of one Frame compared |
+
+`and` looks at one row. `while` keeps the rows on its left that are received while the condition on its right holds, read from the last value of every Frame.

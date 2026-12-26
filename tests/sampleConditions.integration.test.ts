@@ -45,3 +45,16 @@ test('the condition search examples of the sample README find rows in the city d
     }
   } finally { doc.dispose(); }
 });
+
+test('the conditions in the sample README\'s table give the rows it says', async () => {
+  const sample = path.resolve('sample'); const file = path.join(sample, 'condition-search', 'conditions.asc');
+  const project = parseProjectJson(fs.readFileSync(path.join(sample, 'condition-search', '.sigmixa', 'project.json'), 'utf8'));
+  const readme = fs.readFileSync(path.join(sample, 'README.md'), 'utf8');
+  const rows = [...readme.matchAll(/^\| `(.+?)` \| (none|[\d., ]+) \| /gm)].map(([, condition, times]) => ({ condition, times: times === 'none' ? [] : times.split(', ').map(Number) }));
+  assert.equal(rows.length, 15);
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
+  try {
+    await doc.whenReady();
+    for (const { condition, times } of rows) assert.deepEqual(doc.query({ offset: 0, limit: 100, filter: { condition } }, project, 1).rows.map((row) => row.time), times, condition);
+  } finally { doc.dispose(); }
+});

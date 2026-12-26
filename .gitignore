@@ -30,6 +30,8 @@ README_INTERNAL.md
 !sample/bus-errors/.sigmixa/project.json
 !sample/j1939/.sigmixa/
 !sample/j1939/.sigmixa/project.json
+!sample/condition-search/.sigmixa/
+!sample/condition-search/.sigmixa/project.json
 # Backups and temp files written by ProjectStore (migration, recovery, atomic save)
 sample/.sigmixa/*.bak
 sample/.sigmixa/*.tmp
