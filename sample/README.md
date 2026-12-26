@@ -12,6 +12,7 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `city-drive/drive.asc` again | condition search: find the moments a condition holds in the RAW log, the Table and Visualize |
 | `e2e-check/e2e.asc` | the E2E check: CRC and alive counter faults in protected Frames |
 | `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
+| `networks/two-networks.asc`, `networks/swapped/swapped.asc` | two CAN networks in one log, where one CAN ID means something else on each channel |
 
 Each folder is an analysis group. Its logs open with the views the group shares, except the CAN logs in `basic/`, which open with their own views. Switch the view settings between **This file** and **Shared in group** to see the other ones.
 
@@ -70,6 +71,20 @@ Ten seconds of a bus where a loose connector starts destroying frames at 4 s.
 - Click an event to see its row in the RAW log among the frames. **Bus events** in the frame filter lists them alone.
 - In **Visualize**, each event is a line across the graphs; point at one to see what it is, click it to move the Trace there.
 - `bus-errors.blf` holds the same traffic. Its error frames also name the frame they hit and the error (stuff, form, CRC, bit), and it has an overload frame at 7.4 s. BLF records the error counters as one byte each, so Bus Off itself cannot be told from them: the BLF shows Error Warning, Error Passive and the return to Error Active.
+
+## Two networks — `networks/two-networks.asc`
+
+Ten seconds of a powertrain network (J1939) on CH 1 and a body network (CAN FD) on CH 2. CAN ID `100` is the vehicle speed on CH 1 and the door state on CH 2.
+
+1. Import `networks/powertrain.dbc` with **Import DBC** and choose **New network: Powertrain**.
+2. Import `networks/body.dbc` and choose **New network: Body**. CAN ID `100` is already defined, so SigMixa asks for the channels of this network: enter `2`.
+3. In **Common Definitions**, enter `1` as the CH of Powertrain. NETWORKS now lists three networks: the one of the other sample logs, Powertrain and Body.
+4. Open `networks/two-networks.asc`. `100` is **VehicleSpeed** on CH 1 and **DoorState** on CH 2, and **Frame timing** has a row for each.
+5. `networks/swapped/swapped.asc` has the same traffic with the channels the other way round. Open the Frame definitions of the group `swapped` and set **Network channels** to `2` for Powertrain and `1` for Body, then open the log: the names and values are right again.
+6. Open the Frame definition of **VehicleSpeed**. The **Network** box beside the CAN ID / J1939 PGN buttons moves the Frame to another network; one it does not fit cannot be chosen.
+7. **Export DBC** asks for a folder and writes one DBC per network.
+
+To go back, delete the imported Frames, then the two networks in Common Definitions.
 
 ## Trajectories — `parking-drive/parking-garage.asc`
 

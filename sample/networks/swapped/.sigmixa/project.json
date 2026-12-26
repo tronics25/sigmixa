@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 4,
+  "frames": [],
+  "plugins": [],
+  "pluginBindings": [],
+  "externalCsvSources": [],
+  "lookupTables": [],
+  "calculations": [],
+  "clips": [],
+  "viewStates": {
+    "group-view": {
+      "activeTab": "visualize-view",
+      "visualizeViews": [
+        {
+          "id": "view-swapped-timing",
+          "kind": "frameTiming",
+          "name": "Frame Timing",
+          "settings": {
+            "frameTimingHiddenKeys": []
+          }
+        }
+      ],
+      "visualizeSelectedViewId": "view-swapped-timing",
+      "visualizeOptionsCollapsed": true,
+      "chartSignalGrouping": "frame",
+      "tableSignalGrouping": "frame"
+    }
+  }
+}
