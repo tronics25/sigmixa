@@ -5,10 +5,10 @@ import { exportDbc, importDbc } from '../src/core/dbc/dbc';
 import { exportNetworkDbcs, exportFrameDbc } from '../src/core/dbc/networkExport';
 import { importsToFirstNetwork, networkOfDbc, planDbcImport } from '../src/core/dbc/networkImport';
 import { FrameDefinitions } from '../src/core/frame/definitionSet';
-import { frameConflicts } from '../src/core/project/networkConflicts';
+import { frameConflicts, newFrameConflicts } from '../src/core/project/networkConflicts';
 import { applyNetworks, moveFramesToNetwork, networkMoves } from '../src/core/project/networkEdits';
 import { busTypeAllowsFd, isFdFrame, networkMisfit, networkOnChannel, networkOf, parseChannels, projectNetworks, projectUsesJ1939, protocolAllowsPgn, type ProjectNetwork } from '../src/core/project/networks';
-import { overrideTemplate, promoteGroupFrames, resolveGroupProject } from '../src/core/project/analysisGroups';
+import { overrideTemplate, promoteGroupFrames, resolveGroupProject, sharedSignalIds } from '../src/core/project/analysisGroups';
 import { composeWorkspace, splitWorkspace } from '../src/core/project/folderLevels';
 import { emptyProject, parseProjectJson, serializeProject, type AnalysisGroup, type SigMixaProject } from '../src/core/project/schema';
 
@@ -126,6 +126,29 @@ test('the Frames chosen in the list move together or not at all', () => {
   const signal = { id: 's', name: 'S', unit: '', byteOffset: 0, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'little', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } } as const;
   const over = project([network('a'), network('b')], [frame('x', 0x100, undefined, { signals: [signal] })], [{ frames: [frame('own', 0x100, undefined, { signals: [signal] })] }]);
   assert.equal(networkMoves(over, new Set(['x'])).find((item) => item.id === 'b')?.overridden, 1);
+});
+
+test('what keeps Frames from moving is the same as comparing the whole project before and after: groups, their channels, PGN, CAN FD', () => {
+  const signals = (id: string) => ({ signals: [{ id, name: id }] as unknown as ManualFrameDefinition['signals'] });
+  const value = project([network('a', [1]), network('b', [2], { ProtocolType: 'CAN' }), network('c', [3], { BusType: 'CAN' }), network('d')], [
+    frame('x', 0x100, undefined, signals('sx')), frame('xb', 0x100, 'b', signals('sxb')), frame('xc', 0x100, 'c'), frame('fd', 0x200, undefined, { canFd: true, ...signals('sfd') }), frame('fdb', 0x200, 'b', { frameLength: 16 }),
+    pgn('p', 0x18f004fe), pgn('pc', 0x0cf004fe, 'c'), pgn('src', 0x0cf00400, 'd', 0), pgn('src2', 0x18f00400, 'a', 0), frame('far', 0x18ff1234, 'c', signals('far')),
+    // Two of one CAN ID in one network: the later hides the other in a group until it is moved away.
+    pgn('under', 0x18f00511), pgn('over', 0x18f00511), pgn('meets', 0x0cf00522, 'b')], [
+    { id: 'G', frames: [frame('own', 0x100, undefined, signals('sx')), frame('other', 0x300, 'b', signals('sfd'))] },
+    { id: 'H', parentId: 'G', networkChannels: { a: [2], b: [1], c: [2] }, frames: [pgn('hp', 0x18f004fe, 'b')] }, { id: 'I', networkChannels: { a: [2] } }]);
+  const place = (item: ReturnType<typeof sharedSignalIds>[number]) => JSON.stringify([item.place, item.signalId]);
+  const known = new Set(sharedSignalIds(value).map(place)); const names = value.frames.map((item) => item.id); let conflicts = 0; let overridden = 0;
+  for (const chosen of [...names.map((name) => [name]), ...names.slice(1).map((name, index) => [names[index], name]), names]) {
+    const ids = new Set(chosen);
+    for (const move of networkMoves(value, ids)) {
+      const moved = moveFramesToNetwork(value, ids, move.id);
+      const met = new Set(newFrameConflicts(value, moved).map((item) => item.frames.find((entry) => ids.has(entry.id))?.id ?? item.frames[0].id));
+      const shared = new Set(sharedSignalIds(moved).filter((item) => !known.has(place(item))).flatMap((item) => item.frames.map((entry) => entry.id)).filter((id) => ids.has(id)));
+      assert.deepEqual([move.conflicts, move.overridden], [met.size, shared.size], `${chosen} to ${move.id}`); conflicts += met.size; overridden += shared.size;
+    }
+  }
+  assert.ok(conflicts && overridden);
 });
 
 test('the network of a received channel', () => {

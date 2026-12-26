@@ -45,7 +45,8 @@ export function frameConflicts(project: SigMixaProject): FrameConflict[] {
   return found;
 }
 
-const conflictKey = (conflict: FrameConflict) => JSON.stringify([conflict.kind, conflict.place, ...conflict.frames.map((frame) => frame.id).sort()]);
+/** What a conflict is told by in the project before and after a change. */
+export const conflictKey = (conflict: FrameConflict) => JSON.stringify([conflict.kind, conflict.place, ...conflict.frames.map((frame) => frame.id).sort()]);
 /** The conflicts a change makes: those already there are left to be put right one by one. */
 export function newFrameConflicts(before: SigMixaProject, after: SigMixaProject): FrameConflict[] {
   const next = frameConflicts(after); if (!next.length) return next;
