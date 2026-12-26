@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { host, Uri } from './vscodeHost';
 import { repository, start } from './check';
+import { firstNetwork } from './prepare';
 
 /** Screenshots of the Frame editor's ID fields, kept out of git (work/ is ignored). */
 const shots = path.join(repository, 'work', 'j1939-ui');
@@ -32,7 +33,7 @@ test('＋ registers a Frame at once; its ID kind, PGN and Source are edited in t
     writeFileSync(dbc, ['BU_: Engine Retarder', `BO_ ${(0x0cf004fe | 0x80000000) >>> 0} EEC1: 8 Engine`, ' SG_ EngineSpeed : 24|16@1+ (0.125,0) [0|8031.875] "rpm" Retarder',
       'BA_DEF_ BU_ "NmStationAddress" HEX 0 255;', 'BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";',
       `BA_ "VFrameFormat" BO_ ${(0x0cf004fe | 0x80000000) >>> 0} 3;`, 'BA_ "NmStationAddress" BU_ Engine 0;', 'BA_ "NmStationAddress" BU_ Retarder 15;', ''].join('\n'));
-    host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(dbc)] : question.kind === 'warning' ? 'Skip Duplicates' : undefined;
+    host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(dbc)] : question.kind === 'warning' ? 'Skip Duplicates' : firstNetwork(question);
     await harness.execute('sigmixa.importDbc');
     const project = () => JSON.parse(readFileSync(harness.file('.sigmixa/project.json'), 'utf8')) as { frames: { id: string; name: string; canId: string; j1939?: boolean; j1939Source?: number; transmitter?: string }[] };
     await harness.waitFor(() => project().frames.some((frame) => frame.name === 'EEC1'), 'imported EEC1');

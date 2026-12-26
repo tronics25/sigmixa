@@ -79,6 +79,8 @@ export class WorkspaceEdit {
 }
 export class CancellationTokenSource { readonly token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable() }; cancel(): void { this.token.isCancellationRequested = true; } dispose(): void { /* nothing held */ } }
 
+export const QuickPickItemKind = { Separator: -1, Default: 0 };
+
 /** One question VS Code would put to the user, as the extension asked it. */
 export interface Question { readonly kind: 'quickPick' | 'saveDialog' | 'openDialog' | 'inputBox' | 'warning' | 'information' | 'error'; readonly title?: string; readonly items?: readonly unknown[]; readonly message?: string }
 /** How a test answers a question: a value to return, or a function of the question. Unanswered questions are cancelled. */

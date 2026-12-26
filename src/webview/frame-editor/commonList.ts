@@ -70,6 +70,8 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-card .definition-subtable td textarea{resize:none}
 /* Too many columns for a narrow editor: this table scrolls sideways instead of squeezing them. */
 .common-card .network-table.definition-subtable{min-width:900px!important}
+/* Wider than a narrow page: its add button stays in view while the table scrolls sideways. */
+.network-table button.add-row-button{position:sticky;left:var(--sm-space-md);width:min(100%,calc(100vw - 110px))}
 .network-table>colgroup>col:nth-child(1){width:180px!important}
 .network-table>colgroup>col:nth-child(2){width:80px!important}
 .network-table>colgroup>col:nth-child(3),.network-table>colgroup>col:nth-child(4){width:122px!important}

@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import type { Page } from 'playwright';
 import { host, Uri } from './vscodeHost';
 import { repository, start } from './check';
+import { firstNetwork } from './prepare';
 import type { Harness, Screen } from './harness';
 import { rows } from './sidebar';
 
@@ -50,7 +51,7 @@ async function importTagged(harness: Harness): Promise<void> {
     'BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";', 'BA_DEF_ BO_ "SigMixaTags" STRING ;',
     ...[0x0cf00400, 0x18f0010b, 0x18feee00].map((id) => `BA_ "VFrameFormat" BO_ ${extended(id)} 3;`),
     `BA_ "SigMixaTags" BO_ ${extended(0x0cf00400)} "Drive, <b>bold</b>";`, `BA_ "SigMixaTags" BO_ ${extended(0x18f0010b)} "Drive";`, ''].join('\n'));
-  host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : question.kind === 'warning' ? 'Skip Duplicates' : undefined;
+  host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : question.kind === 'warning' ? 'Skip Duplicates' : firstNetwork(question);
   await harness.execute('sigmixa.importDbc'); await harness.waitFor(() => project(harness).frames.some((frame) => frame.name === 'EEC1'), 'the imported Frames');
   host.answer = undefined;
 }
@@ -299,7 +300,7 @@ test('right-click: one menu holds the tags, which scroll by themselves and alway
     // Thirty tags, one of them as long as a tag can be.
     const long = `長いタグ名 ${'とても'.repeat(11)}`; const known = [...Array.from({ length: 29 }, (_, index) => `Tag ${String(index + 1).padStart(2, '0')}`), long];
     writeFileSync(harness.file('thirty.dbc'), ['BU_: Engine', 'BA_DEF_ BO_ "SigMixaTags" STRING ;', ...[0, 1].flatMap((part) => [`BO_ ${1500 + part} Tagged${part}: 8 Engine`]), ...[0, 1].map((part) => `BA_ "SigMixaTags" BO_ ${1500 + part} "${known.slice(part * 15, part * 15 + 15).join(',')}";`), ''].join('\n'));
-    host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(harness.file('thirty.dbc'))] : question.kind === 'warning' ? 'Skip Duplicates' : undefined; await harness.execute('sigmixa.importDbc'); host.answer = undefined; await until(async () => await row(page, 'Tagged1').count() === 1, 'thirty tags');
+    host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(harness.file('thirty.dbc'))] : question.kind === 'warning' ? 'Skip Duplicates' : firstNetwork(question); await harness.execute('sigmixa.importDbc'); host.answer = undefined; await until(async () => await row(page, 'Tagged1').count() === 1, 'thirty tags');
     await open('ET1'); assert.equal(await ticks.count(), 30); let now = await geometry(); assert.deepEqual([now.inside, now.wide, now.menuScrolls, now.last, now.rows], [true, false, false, true, 6.5]); await picture(page, 'menu-many');
 
     // ↑↓ go on from the actions into the tags and out at the end, each in view.
@@ -487,7 +488,7 @@ test('thousands of Frames: searching, tagging and moving stay quick', async () =
   try {
     const file = harness.file('many.dbc'); const count = 5000;
     writeFileSync(file, ['BU_: ECU1 ECU2 ECU3', ...Array.from({ length: count }, (_, index) => `BO_ ${extended(0x10000000 + index)} Message_${index}: 8 ECU${index % 3 + 1}`), 'BA_DEF_ BO_ "SigMixaTags" STRING ;', ...Array.from({ length: count }, (_, index) => `BA_ "SigMixaTags" BO_ ${extended(0x10000000 + index)} "Group ${index % 20}";`), ''].join('\n'));
-    host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : question.kind === 'warning' ? 'Skip Duplicates' : undefined;
+    host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : question.kind === 'warning' ? 'Skip Duplicates' : firstNetwork(question);
     await harness.execute('sigmixa.importDbc'); await harness.waitFor(() => project(harness).frames.length > count, 'the imported Frames'); host.answer = undefined;
     const { page } = await harness.openView('sigmixa.frames'); await until(async () => await page.locator('.frame-row').count() > count, 'every row');
     // From the action until the browser has laid out and painted the result.
@@ -511,7 +512,7 @@ test('importing a DBC again: Replace keeps the tags of the list and adds those o
     const id = extended(0x18feee00); const many = Array.from({ length: 21 }, (_, index) => `t${index}`);
     const importAs = async (tags: string | undefined, choice: string) => {
       const file = harness.file('again.dbc'); writeFileSync(file, ['BU_: Engine', `BO_ ${id} ET1: 8 Engine`, 'BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG";', 'BA_DEF_ BO_ "SigMixaTags" STRING ;', `BA_ "VFrameFormat" BO_ ${id} 3;`, `CM_ BO_ ${id} "from ${choice} ${tags ?? 'none'}";`, ...(tags ? [`BA_ "SigMixaTags" BO_ ${id} "${tags}";`] : []), ''].join('\n'));
-      host.output.length = 0; host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : question.kind === 'warning' ? choice : undefined; await harness.execute('sigmixa.importDbc'); host.answer = undefined;
+      host.output.length = 0; host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : question.kind === 'warning' ? choice : firstNetwork(question); await harness.execute('sigmixa.importDbc'); host.answer = undefined;
       return project(harness).frames.find((frame) => frame.name === 'ET1') as SavedFrame & { comment?: string };
     };
     const before = JSON.stringify(project(harness).frames.find((frame) => frame.name === 'ET1')); assert.equal(JSON.stringify(await importAs('Other', '重複をスキップ')), before);
