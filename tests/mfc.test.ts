@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -99,6 +99,27 @@ test('MFC file: the fixture expands to its MF4 source and reads the same frames;
     removeExpandedMfcFiles();
     assert.ok(!existsSync(path.dirname(expanded!.filePath)), 'removed when the extension ends');
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('an expanded copy whose removal is still running, or failed, is removed when the extension ends', async () => {
+  const running = await expandMfcToTemp(FIXTURE);
+  const removal = running!.remove();
+  removeExpandedMfcFiles();
+  assert.ok(!existsSync(path.dirname(running!.filePath)), 'removed although the removal had not ended');
+  await removal;
+
+  // A folder without write permission keeps its file (not so for root or on Windows).
+  if (process.platform === 'win32' || process.getuid?.() === 0) return;
+  const failed = await expandMfcToTemp(FIXTURE);
+  const folder = path.dirname(failed!.filePath);
+  try {
+    chmodSync(folder, 0o500);
+    await failed!.remove();
+    assert.ok(existsSync(failed!.filePath), 'the removal failed');
+    chmodSync(folder, 0o700);
+    removeExpandedMfcFiles();
+    assert.ok(!existsSync(folder), 'removed at the second try');
+  } finally { if (existsSync(folder)) { chmodSync(folder, 0o700); rmSync(folder, { recursive: true, force: true }); } }
 });
 
 test('an .MFC log opens in the RAW log as its MF4 content; the expanded copy goes when the document closes', async () => {
