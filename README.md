@@ -23,7 +23,7 @@ A free, open-source alternative for offline CAN log analysis.
 - Define Signals visually with Intel/Motorola byte order, signed values, Scale/Offset, value labels and Multiplexing; import or export DBC definitions.
 - Create Derived Signals with expressions, linear interpolation, low-pass filters and moving averages.
 - Inspect RAW Logs and Signal Tables with filtering, multi-row copy, VS Code text-editor integration and CSV export.
-- Find the moments a condition holds, such as `[Speed] > 100 and [Gear] == "D" for 3s`, in the RAW Log and the Table, step through them with a find bar, and find them as intervals in Visualize that can become Clips.
+- Find the moments a condition holds, such as `[Speed] > 100 for 3s`, in the RAW Log and the Table, step through them with a find bar, and find them as intervals in Visualize that can become Clips.
 - Check Frames protected by AUTOSAR E2E (CRC and alive counter) and see bus events: error frames, Error Warning, Error Passive and Bus Off.
 - Visualize any number of graphs and 2D/3D trajectories, including GNSS routes on an optional OpenStreetMap background, in one view, with unit conversion, vertical zoom, received values marked as dots, pinned values and a trace of every CAN ID's latest values, intervals and expected periods.
 - Check frame timing and receive intervals per CAN ID, follow states on a timeline, and read the distribution and statistics of Signals over the time span shown.
