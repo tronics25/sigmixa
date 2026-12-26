@@ -70,22 +70,40 @@ function receptionsOf(node: ConditionNode, names: readonly ConditionSignalName[]
   };
 }
 
+/** The samples of a series at `at`, as a series of its own. */
+const samplesAt = (series: ConditionSeries, at: Uint32Array): ConditionSeries => ({ length: at.length, time: (index) => series.time(at[index]), value: (index) => series.value(at[index]), label: (index) => series.label(at[index]), usable: (index) => series.usable(at[index]) });
+/** The samples that give a value other than the one before: a held value reads the same from them. */
+function changesOf(series: ConditionSeries): ConditionSeries {
+  const kept = new Uint32Array(series.length); let count = 0; let value = Number.NaN; let label: string | undefined;
+  for (let index = 0; index < series.length; index++) {
+    if (!series.usable(index)) continue;
+    const next = series.value(index); const text = series.label(index);
+    if (count && next === value && text === label) continue;
+    kept[count++] = index; value = next; label = text;
+  }
+  return samplesAt(series, kept.slice(0, count));
+}
+
 /** The samples each operand of Visualize's search reads (see `Receptions`), for `ConditionRunner`. */
 export function momentSeries(node: ConditionNode, log: ConditionLog): (combination: ConditionCombination) => (signalId: string, operand: SignalOperand) => ConditionSeries | undefined {
-  const receptions = receptionsOf(node, log.names); const made = new Map<Receptions, ConditionSeries | undefined>();
+  const receptions = receptionsOf(node, log.names); const made = new Map<Receptions, { series: ConditionSeries | undefined; readonly by: ConditionCombination; short?: boolean }>();
   return (combination) => {
     const own = receptions(combination);
     return (signalId, operand) => {
       const wanted = own.get(operand); if (!wanted) return undefined;
-      if (made.has(wanted)) return made.get(wanted);
+      const before = made.get(wanted);
+      if (before) {
+        // Read again by another combination: from now on only where its value changes.
+        if (before.series && before.by !== combination && !before.short) { before.series = changesOf(before.series); before.short = true; }
+        return before.series;
+      }
       const series = wanted.none ? undefined : log.series(signalId); let result: ConditionSeries | undefined = series;
       if (series && !wanted.all) {
         const kept = new Uint32Array(series.length); let count = 0;
         for (let index = 0; index < series.length; index++) { const ordinal = series.frameOrdinal(index); if (wanted.accepts(ordinal < 0 ? undefined : log.frame(ordinal))) kept[count++] = index; }
-        const at = kept.slice(0, count);
-        result = { length: count, time: (index) => series.time(at[index]), value: (index) => series.value(at[index]), label: (index) => series.label(at[index]), usable: (index) => series.usable(at[index]) };
+        result = samplesAt(series, kept.slice(0, count));
       }
-      made.set(wanted, result); return result;
+      made.set(wanted, { series: result, by: combination }); return result;
     };
   };
 }

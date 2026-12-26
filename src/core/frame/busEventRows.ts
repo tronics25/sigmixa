@@ -17,20 +17,23 @@ export function busEventSearchText(event: BusEvent): string {
   return [BUS_EVENT_LABELS[event.kind], event.canId === undefined ? '' : formatCanId(event.canId, event.extended ?? false), busEventDetail(event), event.tec === undefined ? '' : `TEC ${event.tec}`, event.rec === undefined ? '' : `REC ${event.rec}`].filter(Boolean).join(' ');
 }
 
-/** What the right side of a `while` says at a bus event (see `MomentSide`). */
-export type EventMoments = (side: ConditionNode) => (event: BusEvent) => Truth;
+/**
+ * What the right side of a `while` says at a bus event (see `MomentSide`). `ready`: reads the log for it until a deadline
+ * (as `performance.now()` counts); true once `at` can tell at once.
+ */
+export type EventMoments = (side: ConditionNode) => { at(event: BusEvent): Truth; ready(deadline: number): boolean };
 
 /**
  * What a condition says of a bus event. It has a time, a channel, a direction and a text; it is no frame, and what is
  * read from frames or Signals is neither true nor false of it.
  */
-function eventTruth(node: ConditionNode, event: BusEvent, signals: ResolvedSignals, times: ReadonlyMap<ConditionOperand, number>, reference: TimeReference | undefined, moment: ReadonlyMap<ConditionNode, (event: BusEvent) => Truth>): Truth {
+function eventTruth(node: ConditionNode, event: BusEvent, signals: ResolvedSignals, times: ReadonlyMap<ConditionOperand, number>, reference: TimeReference | undefined, moment: ReadonlyMap<ConditionNode, ReturnType<EventMoments>>): Truth {
   const judge = (item: ConditionNode) => eventTruth(item, event, signals, times, reference, moment);
   switch (node.kind) {
     case 'and': return Math.min(...node.items.map(judge)) as Truth;
     case 'or': return Math.max(...node.items.map(judge)) as Truth;
     case 'not': return -judge(node.item) as Truth;
-    case 'while': return Math.min(judge(node.left), moment.get(node.right)?.(event) ?? 0) as Truth;
+    case 'while': return Math.min(judge(node.left), moment.get(node.right)?.at(event) ?? 0) as Truth;
     case 'frames': return -1;
     case 'state': return node.state === 'bus' ? 1 : 0;
     case 'text': return truthOf(textMatches(busEventSearchText(event), node.value, node.regex));
@@ -52,20 +55,21 @@ function textMatches(text: string, search: string, regex: boolean): boolean {
 }
 
 const NO_NAMES: readonly ConditionSignalName[] = [];
-let eventCondition: { readonly text: string; readonly names: readonly ConditionSignalName[]; readonly reference: TimeReference | undefined; readonly end: number | undefined; readonly moments: EventMoments | undefined; readonly test?: (event: BusEvent) => boolean } | undefined;
+interface EventTest { (event: BusEvent): boolean; readonly sides: readonly ReturnType<EventMoments>[] }
+let eventCondition: { readonly text: string; readonly names: readonly ConditionSignalName[]; readonly reference: TimeReference | undefined; readonly end: number | undefined; readonly moments: EventMoments | undefined; readonly test?: EventTest } | undefined;
 /**
  * How a condition decides bus events (see `eventTruth`); an invalid one lists none. Signals are resolved against `names`
  * as on frames, so a name means the same on both.
  */
-function eventConditionOf(text: string, names: readonly ConditionSignalName[], reference: TimeReference | undefined, end: number | undefined, moments: EventMoments | undefined): ((event: BusEvent) => boolean) | undefined {
+function eventConditionOf(text: string, names: readonly ConditionSignalName[], reference: TimeReference | undefined, end: number | undefined, moments: EventMoments | undefined): EventTest | undefined {
   if (eventCondition?.text === text && eventCondition.names === names && eventCondition.reference === reference && eventCondition.end === end && eventCondition.moments === moments) return eventCondition.test;
   const { node } = readCondition(text, 'raw', names, reference, end);
   const resolved = node ? resolveConditionSignals(node, names) : undefined;
-  let test: ((event: BusEvent) => boolean) | undefined;
+  let test: EventTest | undefined;
   if (node && resolved && 'signals' in resolved) {
-    const times = conditionTimeValues(node, reference, end); const sides = new Map<ConditionNode, (event: BusEvent) => Truth>();
+    const times = conditionTimeValues(node, reference, end); const sides = new Map<ConditionNode, ReturnType<EventMoments>>();
     if (moments) walkCondition(node, (item) => { if (item.kind === 'while') sides.set(item.right, moments(item.right)); });
-    test = (event) => eventTruth(node, event, resolved.signals, times, reference, sides) === 1;
+    test = Object.assign((event: BusEvent) => eventTruth(node, event, resolved.signals, times, reference, sides) === 1, { sides: [...sides.values()] });
   }
   eventCondition = { text, names, reference, end, moments, test };
   return test;
@@ -92,6 +96,12 @@ export function busEventMatches(event: BusEvent, filter: BusEventFilter | undefi
   const search = filter.search?.trim();
   if (search && !textMatches(busEventSearchText(event), search, Boolean(filter.searchRegex))) return false;
   return true;
+}
+
+/** Reads what the filter's condition needs for the bus events until `deadline`; true once `busEventMatches` can tell at once. */
+export function busEventsReady(filter: BusEventFilter | undefined, names: readonly ConditionSignalName[], reference: TimeReference | undefined, end: number | undefined, moments: EventMoments | undefined, deadline: number): boolean {
+  const condition = filter?.condition?.trim(); if (!condition) return true;
+  return (eventConditionOf(condition, names, reference, end, moments)?.sides ?? []).every((side) => side.ready(deadline));
 }
 
 /** One row of a page that mixes frames and bus events: event `index` of the listed events, or the next frame. */

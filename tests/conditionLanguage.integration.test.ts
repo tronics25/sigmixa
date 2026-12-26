@@ -19,7 +19,7 @@ const FRAMES = [
   frame('speed', 'Speed', 0x400, [signal('x', 'X', 0)]),
 ];
 type Line = readonly [time: number, channel: number, id: number, bytes: readonly number[], direction?: string] | string;
-interface Log { readonly doc: RawLogDocument; raw(text: string): number[]; box(text: string): number[]; table(text: string): number[]; find(text: string): number[]; tableFind(text: string): Promise<number>; csv(text: string): Promise<number>; search(text: string): Promise<unknown>; problem(text: string, place?: 'table' | 'search'): string | undefined }
+interface Log { readonly doc: RawLogDocument; raw(text: string): number[]; box(text: string): number[]; table(text: string): number[]; find(text: string): number[]; findCount(text: string): number; tableFind(text: string): Promise<number>; csv(text: string): Promise<number>; search(text: string): Promise<unknown>; problem(text: string, place?: 'table' | 'search'): string | undefined }
 
 /** Rows are told by their time (every line has its own). */
 async function withLog(lines: readonly Line[], run: (log: Log) => Promise<void> | void, frames: readonly object[] = FRAMES): Promise<void> {
@@ -37,6 +37,7 @@ async function withLog(lines: readonly Line[], run: (log: Log) => Promise<void> 
       raw: (text) => page({ condition: text }).map((row) => row.time),
       box: (text) => page(filterOf(text)).map((row) => row.time),
       find: (text) => page({}, filterOf(text)).filter((row) => row.found).map((row) => row.time),
+      findCount: (text) => { const found = doc.rawFind({ find: filterOf(text), direction: 'count' }, project, 1); assert.equal(found.complete, true); return found.total; },
       table: (text) => { doc.setTableCondition(text); try { return doc.signalTablePage(ids, 0, 1000).rows.map((row) => row.timestamp); } finally { doc.setTableCondition(''); } },
       tableFind: async (text) => (await doc.signalTableFind(ids, text, undefined, 'count'))!.total,
       csv: async (text) => { const out = path.join(root, 'out.csv'); await doc.prepareSignalCsv(ids, undefined, text)(out); return fs.readFileSync(out, 'utf8').trim().split(/\r?\n/).length - 1; },
@@ -50,7 +51,7 @@ async function withLog(lines: readonly Line[], run: (log: Log) => Promise<void> 
 async function same(log: Log, text: string, expected: readonly number[], rowsOnly = false): Promise<void> {
   assert.equal(log.problem(text), undefined, `${text}: ${log.problem(text)}`);
   assert.deepEqual(log.raw(text), expected, `RAW: ${text}`);
-  if (text !== 'frames') { assert.deepEqual(log.box(text), expected, `box: ${text}`); assert.deepEqual(log.find(text), expected, `find: ${text}`); }
+  if (text !== 'frames') { assert.deepEqual(log.box(text), expected, `box: ${text}`); assert.deepEqual(log.find(text), expected, `find: ${text}`); assert.equal(log.findCount(text), expected.length, `find count: ${text}`); }
   if (rowsOnly) return;
   assert.equal(log.problem(text, 'table'), undefined, text);
   assert.deepEqual(log.table(text), expected, `Table: ${text}`);
@@ -137,6 +138,15 @@ test('names that stand for several Signals: one at a time for the whole expressi
   await withLog([[1, 1, 0x100, [10, 90]], [2, 1, 0x100, [50, 1]], [3, 1, 0x100, [1, 1]]], async (log) => {
     await same(log, '[Wheel*] > 5', [1, 2]); await same(log, '[Wheel*] > 5 and [Wheel*] < 20', [1]); await same(log, '[Wheel*] > 40 and [Wheel*] < 60', [2]); await same(log, 'not [Wheel*] > 5', [2, 3]); await same(log, 'data[0] == [WheelL]', [1, 2, 3]);
   }, [wheels]);
+  // The Gear is read with both Speeds: each result ends and is timed as when its frame is written.
+  const shared: Line[] = [[1, 1, 0x100, [60]], [1.5, 1, 0x200, [70]], [2, 1, 0x300, [2]], [3, 1, 0x300, [2]], [4, 1, 0x100, [60]], [5, 1, 0x300, [1]], [6, 1, 0x300, [2]], [7, 1, 0x200, [1]], [8, 1, 0x300, [2]], [9, 1, 0x100, [1]], [10, 1, 0x300, [1]]];
+  await withLog(shared, async (log) => {
+    for (const rest of ['[Gear] == 2', '[Gear] == 2 for 1.5s', '[Gear] changes', 'not [Gear] == 2']) {
+      const alone = [await log.search(`[EEC1].[Speed] > 50 and ${rest}`), await log.search(`[EEC2].[Speed] > 50 and ${rest}`)] as number[][][];
+      assert.ok(alone[0].length && alone[1].length, rest);
+      const sorted = (items: number[][]) => items.map(String).sort(); assert.deepEqual(sorted(await log.search(`[Speed] > 50 and ${rest}`) as number[][]), sorted(alone.flat()), rest);
+    }
+  });
   await withLog(LOG_A, async (log) => { await same(log, 'frames while [Speed] > 65 and [Torque] < 50', [7]); await same(log, 'frames while [Speed] > 50 and [Torque] > 50', [5, 6, 7]); });
 });
 

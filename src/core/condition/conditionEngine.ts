@@ -208,12 +208,13 @@ export class MomentCondition {
     }
   }
 
-  private value(operand: ConditionOperand, frame: ConditionFrame | undefined): ConditionValue {
-    return operandValue(operand, this.plan.timeValues, (signal) => {
-      if (this.names.has(signal)) return { text: signal.name }; // Rx / Tx beside `dir`
-      const held = this.cells(signal); return held?.has ? { number: held.value, text: held.label } : undefined;
-    }, frame, () => timeFromStart(this.time, this.plan.reference));
-  }
+  private value(operand: ConditionOperand, frame: ConditionFrame | undefined): ConditionValue { return operandValue(operand, this.plan.timeValues, this.signalValue, frame, this.seconds); }
+  // Made once: they are asked at every evaluation.
+  private readonly signalValue = (signal: SignalOperand): ConditionValue => {
+    if (this.names.has(signal)) return { text: signal.name }; // Rx / Tx beside `dir`
+    const held = this.cells(signal); return held?.has ? { number: held.value, text: held.label } : undefined;
+  };
+  private readonly seconds = (): number => timeFromStart(this.time, this.plan.reference);
 }
 const NO_OPERANDS: ReadonlySet<SignalOperand> = new Set();
 
@@ -307,7 +308,7 @@ export const CONDITION_STEP = 50_000;
  * when its condition turns true (from false; at the first sample, from "no value yet"); the end is the first time after
  * that its condition turns true. Evaluation includes samples, clock transitions and duration deadlines.
  */
-export function* findIntervals(search: IntervalSearch): Generator<void, IntervalResult> {
+export function* findIntervals(search: IntervalSearch, startsBy = Infinity): Generator<void, IntervalResult> {
   const intervals: ConditionInterval[] = []; let truncated = false;
   const { start, end, within, range } = search;
   const reference = start.timeReference;
@@ -323,6 +324,7 @@ export function* findIntervals(search: IntervalSearch): Generator<void, Interval
   const push = (from: number, to: number): boolean => {
     if (intervals.length >= search.limit) { truncated = true; return false; }
     const first = Math.min(upper, Math.max(lower, from - search.margin));
+    if (first > startsBy) { truncated = true; return false; }
     const last = Math.max(first, Math.min(upper, to + search.margin));
     intervals.push({ start: first, end: last }); return true;
   };
@@ -361,11 +363,13 @@ export interface FoundInterval extends ConditionInterval { readonly search: numb
  * The intervals of several searches (a condition read with each combination of frames), by their start: the first
  * `limit` of them all. Each search is read on its own, so a start is never paired with another combination's end.
  */
-export function* findIntervalsOfEach(searches: readonly IntervalSearch[], limit: number): Generator<void, { readonly intervals: FoundInterval[]; readonly truncated: boolean }> {
+export function* findIntervalsOfEach(searches: readonly (() => IntervalSearch)[], limit: number): Generator<void, { readonly intervals: FoundInterval[]; readonly truncated: boolean }> {
   let intervals: FoundInterval[] = []; let truncated = false;
   const keepFirst = () => { intervals.sort((a, b) => a.start - b.start || a.end - b.end || a.search - b.search); if (intervals.length > limit) { intervals = intervals.slice(0, limit); truncated = true; } };
   for (let search = 0; search < searches.length; search++) {
-    const found = yield* findIntervals({ ...searches[search], limit }); truncated ||= found.truncated;
+    // With the limit reached, only what starts by the last one kept can still take a place.
+    if (intervals.length >= limit) keepFirst();
+    const found = yield* findIntervals({ ...searches[search](), limit }, intervals.length >= limit ? intervals[limit - 1].start : Infinity); truncated ||= found.truncated;
     for (const { start, end } of found.intervals) intervals.push({ start, end, search });
     if (searches.length > 1) { if (intervals.length > limit) keepFirst(); yield; }
   }

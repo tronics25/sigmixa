@@ -48,7 +48,7 @@ import { frameActivation } from '../../core/manual/frameActivation';
 import type { CanFrame } from '../../core/frame/canFrame';
 import { formatCanId } from '../../core/frame/canId';
 import { BUS_EVENT_LABELS, BusEventList, busEventDetail, busEventOf, type BusEvent } from '../../core/frame/busEvent';
-import { busEventMatches, mergedSlice, monotonicRanks, type BusEventFilter, type EventMoments } from '../../core/frame/busEventRows';
+import { busEventMatches, busEventsReady, mergedSlice, monotonicRanks, type BusEventFilter, type EventMoments } from '../../core/frame/busEventRows';
 import { InMemorySignalStore, type SignalFrameRef } from '../../core/signal/signalStore';
 import { PluginFrameTags } from './pluginFrameTags';
 import { signalDefinitionFor } from '../../core/manual/manualDefinition';
@@ -324,12 +324,39 @@ export class RawLogDocument implements vscode.CustomDocument {
   private queryNow(query: FramePageQuery, project: SigMixaProject, revision: number, find?: FrameFilter): { rows: RawRowDto[]; offset: number; total: number; events: number; generation: number; complete?: boolean } {
     this.setProject(project, revision);
     const page = this.mergedPage(query);
-    if (page.complete === false) this.continueSearch();
-    const found = find ? this.findTests(find) : undefined;
+    if (page.complete === false && !page.waiting) this.continueSearch();
+    const found = find && this.marksReady(find, page.items) ? this.findTests(find) : undefined;
     return { offset: page.offset, total: page.total, events: page.events, generation: page.generation, ...(page.complete === undefined ? {} : { complete: page.complete }), rows: page.items.map((item) => {
       const row = 'frame' in item ? this.toRow(item.frame) : this.toEventRow(item.event, item.index);
       return found && ('frame' in item ? found.frame(item.frame) : found.event(item.index)) ? { ...row, found: true } : row;
     }) };
+  }
+
+  /** Whether the find can mark these rows now; if not, the log is read on for it and the screen asks for the rows again. */
+  private marksReady(find: FrameFilter, items: readonly ({ readonly frame: CanFrame } | { readonly event: BusEvent })[]): boolean {
+    let last = -1; let events = false;
+    for (const item of items) { if ('frame' in item) last = Math.max(last, this.store.ordinalOf(item.frame) ?? -1); else events = true; }
+    const { condition } = this.queryContext(find);
+    return this.prepared('marks', (deadline) => (last < 0 || !condition || condition.ready(last, deadline)) && (!events || this.eventsReady(find, deadline)), () => this.updates.fire({ type: 'searchProgress', complete: true }));
+  }
+
+  /** What a screen waits for while the log is read for a condition (`prepared`). */
+  private readonly preparing = new Map<'page' | 'marks' | 'find', { readonly ready: (deadline: number) => boolean; readonly done: () => void }>();
+  /** True when `ready` is done within this request; otherwise it goes on in short steps, then `done` tells the screen. */
+  private prepared(purpose: 'page' | 'marks' | 'find', ready: (deadline: number) => boolean, done: () => void): boolean {
+    if (ready(performance.now() + SEARCH_STEP_MS)) { this.preparing.delete(purpose); return true; }
+    const running = this.preparing.has(purpose); this.preparing.set(purpose, { ready, done }); if (running) return false;
+    const step = () => {
+      const job = this.preparing.get(purpose); if (!job || this.disposed) return;
+      if (!job.ready(performance.now() + SEARCH_STEP_MS)) { setImmediate(step); return; }
+      this.preparing.delete(purpose); job.done();
+    };
+    setImmediate(step); return false;
+  }
+  /** Reads the log for the values a filter asks for at the bus events. */
+  private eventsReady(filter: BusEventFilter | undefined, deadline: number): boolean {
+    if (!this.busEvents.length || !filter?.condition?.trim()) return true;
+    const { names, moments } = this.eventReading(); return busEventsReady(filter, names, this.reference, this.wholeRange()?.end, moments, deadline);
   }
 
   /** Whether a frame (and a bus event, by its index in `busEvents.all()`) matches the find bar's search. */
@@ -364,6 +391,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   rawFind(request: { readonly filter?: FrameFilter; readonly find: FrameFilter; readonly from?: number; readonly direction: FindDirection | 'count' }, project: SigMixaProject, revision: number): FindResult {
     return this.serving(() => {
       this.setProject(project, revision);
+      const scoped = this.scopedFilter(request.filter) as BusEventFilter | undefined;
+      if (!this.prepared('find', (deadline) => this.eventsReady(scoped, deadline) && this.eventsReady(request.find, deadline), () => this.updates.fire({ type: 'findProgress', complete: false }))) return { total: 0, complete: false };
       const state = this.rawFindScan(request.filter, request.find);
       const complete = state.scan?.step(FIND_REQUEST_MS) ?? true;
       if (!complete) this.continueFind();
@@ -375,7 +404,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   /** The find bar was closed: its scan is dropped. */
-  closeFind(): void { this.rawFindState = undefined; if (this.findStepHandle) { clearImmediate(this.findStepHandle); this.findStepHandle = undefined; } }
+  closeFind(): void { this.rawFindState = undefined; this.preparing.delete('find'); this.preparing.delete('marks'); if (this.findStepHandle) { clearImmediate(this.findStepHandle); this.findStepHandle = undefined; } }
 
   private rawFindScan(filter: FrameFilter | undefined, find: FrameFilter): NonNullable<RawLogDocument['rawFindState']> {
     const scoped = this.scopedFilter(filter) as BusEventFilter | undefined; const frames = this.frameFilter(scoped);
@@ -437,11 +466,13 @@ export class RawLogDocument implements vscode.CustomDocument {
    * Rows `offset`… of the RAW log: the frames the filter shows, with each bus event it shows after the frames up to its
    * time (or the events alone when it asks for them). `wait`: the filter is applied as far as the rows need, however long.
    */
-  private mergedPage(query: FramePageQuery, wait = false): { readonly items: readonly ({ readonly frame: CanFrame } | { readonly event: BusEvent; readonly index: number })[]; readonly offset: number; readonly total: number; readonly events: number; readonly generation: number; readonly complete?: boolean } {
+  private mergedPage(query: FramePageQuery, wait = false): { readonly items: readonly ({ readonly frame: CanFrame } | { readonly event: BusEvent; readonly index: number })[]; readonly offset: number; readonly total: number; readonly events: number; readonly generation: number; readonly complete?: boolean; /** The bus events are not decided yet: the screen is told once they are. */ readonly waiting?: true } {
     const scoped = this.scopedFilter(query.filter) as BusEventFilter | undefined; const filter = this.frameFilter(scoped); const context = this.queryContext(filter);
     const offset = Math.max(0, Math.floor(query.offset)); const limit = Math.min(2000, Math.max(1, Math.floor(query.limit)));
     const all = this.busEvents.all();
+    const waiting = !wait && !this.prepared('page', (deadline) => this.eventsReady(scoped, deadline), () => this.updates.fire({ type: 'searchProgress', complete: true }));
     if (scoped?.busEvents) {
+      if (waiting) return { offset, total: 0, events: 0, generation: this.store.generation, complete: false, waiting, items: [] };
       const listed = this.listedBusEvents(scoped);
       return { offset, total: listed.length, events: listed.length, generation: this.store.generation, items: listed.slice(offset, offset + limit).map((index) => ({ event: all[index], index })) };
     }
@@ -451,6 +482,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     }
     // The filter is applied as far as these rows need first, so the events are placed among the frames found.
     const probe = this.store.query({ offset, limit, filter }, context, { wait });
+    if (waiting) return { offset, total: probe.total, events: 0, generation: probe.generation, complete: false, ...(probe.complete === false ? {} : { waiting }), items: probe.rows.map((frame) => ({ frame })) };
     const { indexes, ranks } = this.busEventPlaces(scoped, probe.total);
     const slice = mergedSlice(ranks, probe.total, offset, limit);
     const frameCount = slice.items.filter((item) => 'frame' in item).length;
@@ -464,14 +496,17 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   /** The indexes (in `busEvents.all()`) of the events the RAW filter shows. */
-  private listedBusEvents(filter: BusEventFilter | undefined): number[] {
+  private listedBusEvents(filter: BusEventFilter | undefined): readonly number[] {
+    // The same events are asked for at every step of a search.
+    const key = JSON.stringify([filter ?? {}, this.conditionKey(), this.busEvents.generation]); if (this.eventsListed?.key === key) return this.eventsListed.listed;
     const all = this.busEvents.all(); const listed: number[] = [];
     // The condition's Signals are resolved as for the frames, so a Signal named Rx or Tx is not read as a direction.
     const { names, moments } = filter?.condition?.trim() ? this.eventReading() : NO_READING;
     const end = this.wholeRange()?.end;
     for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter, names, this.reference, end, moments)) listed.push(index);
-    return listed;
+    this.eventsListed = { key, listed }; return listed;
   }
+  private eventsListed?: { readonly key: string; readonly listed: readonly number[] };
 
   /** The events the filter shows and, for each, the frames it shows at or before its time (the last page query's filter). */
   private busEventPlaces(scoped: BusEventFilter | undefined, matched: number): { readonly indexes: readonly number[]; readonly ranks: Int32Array } {
@@ -1638,15 +1673,27 @@ export class RawLogDocument implements vscode.CustomDocument {
   private eventReading(): { readonly names: readonly ConditionSignalName[]; readonly moments: EventMoments } {
     const key = JSON.stringify([this.conditionKey(), this.busEvents.generation]); if (this.eventReadingCache?.key === key) return this.eventReadingCache;
     const names = this.conditionElements();
+    const made = new Map<string, ReturnType<EventMoments>>(); const all = this.busEvents.all();
     const moments: EventMoments = (side) => {
-      let truths: Map<BusEvent, Truth> | undefined;
-      const read = () => {
-        const found = new Map<BusEvent, Truth>(); const combined = conditionCombinations([side], names); if ('error' in combined) return found;
-        const values = new MomentSide(side, combined.combinations, this.conditionLog()); const lastFrame = this.lastFrameAt();
-        for (const event of this.busEvents.all()) found.set(event, values.at(lastFrame(event.timestamp), event.timestamp));
-        return found;
+      const text = JSON.stringify(side); const known = made.get(text); if (known) return known;
+      const truths = new Map<BusEvent, Truth>(); let next = 0; let values: MomentSide | undefined; let lastFrame: (time: number) => number; let at = -1;
+      const ready = (deadline: number): boolean => {
+        if (!values && next < all.length) {
+          const combined = conditionCombinations([side], names); if ('error' in combined) { next = all.length; return true; }
+          values = new MomentSide(side, combined.combinations, this.conditionLog()); lastFrame = this.lastFrameAt(); at = lastFrame(all[next].timestamp);
+        }
+        while (next < all.length) {
+          const event = all[next];
+          if (!values!.prepare(at, deadline)) return false;
+          truths.set(event, values!.at(at, event.timestamp));
+          if (++next < all.length) at = lastFrame(all[next].timestamp);
+          if (performance.now() >= deadline) break;
+        }
+        return next >= all.length;
       };
-      return (event) => (truths ??= read()).get(event) ?? 0;
+      const read = { ready, at: (event: BusEvent) => { ready(Infinity); return truths.get(event) ?? 0; } };
+      made.set(text, read); if (made.size > 8) made.delete(made.keys().next().value!);
+      return read;
     };
     this.eventReadingCache = { key, names, moments }; return this.eventReadingCache;
   }
@@ -1675,7 +1722,8 @@ export class RawLogDocument implements vscode.CustomDocument {
       return (combination: typeof combinations[number]) => new ConditionRunner(node, combination.ids, series(combination), { timeReference: log.reference, timeEnd: log.end });
     };
     const startOf = runners(start); const endOf = end && runners(end);
-    const searches = combinations.map((combination) => ({ start: startOf(combination), end: endOf?.(combination), within, margin, range: this.scope, bounds, limit: CONDITION_SEARCH_LIMIT }));
+    // Made when its turn comes: many at once would block the screen.
+    const searches = combinations.map((combination) => () => ({ start: startOf(combination), end: endOf?.(combination), within, margin, range: this.scope, bounds, limit: CONDITION_SEARCH_LIMIT }));
     const result = await runScan(findIntervalsOfEach(searches, CONDITION_SEARCH_LIMIT), () => stopped() || changed());
     if (!result || changed()) return undefined;
     return { truncated: result.truncated, intervals: result.intervals.map(({ start, end, search }) => ({ start, end, ...(combinations.length > 1 ? { frame: combinations[search].frames.join(' · ') } : {}) })) };
