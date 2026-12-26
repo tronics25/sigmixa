@@ -57,8 +57,8 @@ export function definitionProblem(definition: DbcAttributeDefinition): Definitio
   return undefined;
 }
 
-function* assignedAttributes(database: DbcDatabase, frames: readonly ManualFrameDefinition[], type: DbcAttributeDefinition['objectType']): Generator<DbcAttributes | undefined> {
-  if (type === '') yield database.attributes;
+function* assignedAttributes(database: DbcDatabase, frames: readonly ManualFrameDefinition[], networks: readonly Pick<DbcDatabase, 'attributes'>[], type: DbcAttributeDefinition['objectType']): Generator<DbcAttributes | undefined> {
+  if (type === '') for (const network of networks) yield network.attributes;
   if (type === 'BU_') for (const node of database.nodes ?? []) yield node.attributes;
   for (const variable of database.environmentVariables ?? []) {
     if (type === 'EV_') yield variable.attributes;
@@ -81,7 +81,7 @@ function* assignedAttributes(database: DbcDatabase, frames: readonly ManualFrame
   }
 }
 
-export function applyAttributeDefinition(database: DbcDatabase, frames: readonly ManualFrameDefinition[], edit: AttributeDefinitionEdit):
+export function applyAttributeDefinition(database: DbcDatabase, frames: readonly ManualFrameDefinition[], edit: AttributeDefinitionEdit, networks: readonly Pick<DbcDatabase, 'attributes'>[] = []):
   { database: DbcDatabase } | { error: 'conflict' | 'assigned' | 'default' } | { error: 'definition'; problem: DefinitionProblem } {
   const { value } = edit;
   const problem = definitionProblem(value);
@@ -92,7 +92,7 @@ export function applyAttributeDefinition(database: DbcDatabase, frames: readonly
   if ((edit.create ? current !== undefined : current === undefined) || JSON.stringify(family) !== JSON.stringify(edit.before)) return { error: 'conflict' };
   const defaultValue = value.default;
   if (defaultValue !== undefined && family.some(item => item !== current && !accepts(item, defaultValue))) return { error: 'default' };
-  for (const attributes of assignedAttributes(database, frames, value.objectType)) {
+  for (const attributes of assignedAttributes(database, frames, networks, value.objectType)) {
     if (attributes && Object.hasOwn(attributes, value.name) && !accepts(value, attributes[value.name])) return { error: 'assigned' };
   }
   const next = definitions.map(item => {

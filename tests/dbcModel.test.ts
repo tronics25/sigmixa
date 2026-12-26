@@ -6,6 +6,8 @@ import { decodeDbcText, exportDbc, importDbc, readDbcStatements } from '../src/c
 import { shownAttributeDefinitions, shownAttributes, validNodeAttributes, withNodeAttributes } from '../src/core/dbc/attributeEditing';
 import { applyAttributeDefinition, sameDefault } from '../src/core/dbc/attributeDefinitionEdit';
 import { applyCommonMetadata } from '../src/core/dbc/commonMetadata';
+import { applyNetworks } from '../src/core/project/networkEdits';
+import { networkDatabase, projectNetworks, splitDatabase } from '../src/core/project/networks';
 import { applyIndependentList, applyStandaloneEdit } from '../src/core/dbc/standaloneEditing';
 import { hasCommonDbcDefinitions, mergeDbcDatabase, type DbcAttributeDefinition, type DbcDatabase } from '../src/core/dbc/database';
 import { createManualSignal, decodeProjection } from '../src/core/manual/manualDefinition';
@@ -189,7 +191,9 @@ test('project.json keeps the database and every DBC field; a project without DBC
   assert.deepEqual(restored.frames.map((frame) => [frame.transmitter, frame.extraTransmitters, frame.nodeAttributes, frame.canFd]), frames.map((frame) => [frame.transmitter, frame.extraTransmitters, frame.nodeAttributes, frame.canFd]));
   assert.deepEqual(restored.frames.map((frame) => [frame.comment, frame.attributes, frame.signalGroups, frame.unsupportedStatements, frame.signals.map((signal) => [signal.receivers, signal.comment, signal.attributes, signal.nodeAttributes, signal.valueTableName])]),
     frames.map((frame) => [frame.comment, frame.attributes, frame.signalGroups, frame.unsupportedStatements, frame.signals.map((signal) => [signal.receivers, signal.comment, signal.attributes, signal.nodeAttributes, signal.valueTableName])]));
-  assert.deepEqual(JSON.parse(JSON.stringify(restored.database)), JSON.parse(JSON.stringify(database)));
+  // A database saved with its network's values in it (as before there were networks): the first network has them, and none is lost.
+  assert.deepEqual(JSON.parse(JSON.stringify(networkDatabase(restored.database, restored.networks![0]))), JSON.parse(JSON.stringify(database)));
+  assert.deepEqual(Object.keys(restored.database!).filter((key) => ['version', 'bitTiming', 'comment', 'attributes', 'sourceEncoding'].includes(key)), []);
   assert.deepEqual(restored.analysisGroups?.[0].database, { version: 'group' });
   // Malformed DBC data is dropped instead of failing the project.
   const odd = parseProjectJson(JSON.stringify({ schemaVersion: 4, frames: [{ id: 'f', name: 'F', canId: '0x1', frameLength: 8, signals: [], comment: 5, attributes: { a: {}, b: 'ok' }, signalGroups: [{ name: 1 }] }], database: { nodes: [{}, { name: 'N' }], attributeDefinitions: [{ name: 'X', objectType: 'XX', valueType: 'INT' }] } }));
@@ -200,7 +204,7 @@ test('project.json keeps the database and every DBC field; a project without DBC
   const samples = files(path.resolve('sample')); assert.ok(samples.length >= 5);
   for (const file of samples) {
     const once = JSON.stringify(serializeProject(parseProjectJson(readFileSync(file, 'utf8'))), null, 2);
-    assert.doesNotMatch(once, /"(database|receivers|transmitter|extraTransmitters|nodeAttributes|valueTableName|canFd|signalGroups|unsupportedStatements)"/, file);
+    assert.doesNotMatch(once, /"(database|networks|networkId|networkChannels|receivers|transmitter|extraTransmitters|nodeAttributes|valueTableName|canFd|signalGroups|unsupportedStatements)"/, file);
     assert.equal(JSON.stringify(serializeProject(parseProjectJson(once)), null, 2), once, file);
   }
 });
@@ -325,11 +329,13 @@ test('editing common definitions without Frames survives project storage and DBC
   assert.ok('database' in saved);
   assert.deepEqual(applyCommonMetadata(saved.database, edit), { error: 'conflict' });
   assert.deepEqual(applyCommonMetadata(imported.database, { ...edit, value: { ...edit.value, attributes: { Priority: 8 } } }), { error: 'attribute' });
-  const network = applyCommonMetadata(saved.database, { type: 'saveNetwork', before: {}, value: { version: '2.7', comment: '社内 "CAN"' } });
-  assert.ok('database' in network);
-  const stored = parseProjectJson(JSON.stringify(serializeProject({ ...emptyProject(), database: network.database })));
-  const again = importDbc(exportDbc([], stored.database).text);
-  assert.deepEqual(again.database, stored.database);
+  const project = { ...emptyProject(), database: splitDatabase(saved.database).shared };
+  const network = applyNetworks(project, projectNetworks(project), [{ ...projectNetworks(project)[0], version: '2.7', comment: '社内 "CAN"' }]);
+  assert.ok('project' in network);
+  const stored = parseProjectJson(JSON.stringify(serializeProject(network.project)));
+  const database = networkDatabase(stored.database, stored.networks![0]);
+  const again = importDbc(exportDbc([], database).text);
+  assert.deepEqual(again.database, database);
   assert.deepEqual(again.diagnostics, []);
 });
 
@@ -359,10 +365,8 @@ test('switching the last Frame with an inherited send mode and period back to au
 
 test('full and single Frame exports keep the J1939 protocol and imported Frame format', () => {
   const { frames, database } = importDbc('BO_ 256 Message: 8 Node\nBA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","J1939PG";\nBA_ "VFrameFormat" BO_ 256 1;\n');
-  const edit = applyCommonMetadata(database, { type: 'saveNetwork', before: {}, value: { attributes: { ProtocolType: 'J1939' } } });
-  assert.ok('database' in edit);
   for (const selection of [true, false]) {
-    const written = exportDbc(frames, edit.database, { selection });
+    const written = exportDbc(frames, { ...database, attributes: { ProtocolType: 'J1939' } }, { selection });
     assert.deepEqual(written.diagnostics, []);
     const again = importDbc(written.text);
     assert.equal(again.database.attributes?.ProtocolType, 'J1939');

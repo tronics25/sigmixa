@@ -1,5 +1,6 @@
 import { applyAttributeDefinition, DEFINITION_PROBLEM_TEXT, sameDefault, type AttributeDefinitionEdit } from '../../core/dbc/attributeDefinitionEdit';
 import type { DbcAttributeDefinition } from '../../core/dbc/database';
+import { projectNetworks } from '../../core/project/networks';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import type { DefineAttributeRequest } from './labelProtocol';
@@ -15,7 +16,7 @@ export async function defineAttribute(store: ProjectStore, request: DefineAttrib
     // DBC keeps one default per name: a new definition takes the one its namesakes already share.
     const shared = before[0]?.default;
     const result = applyAttributeDefinition(database, [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)],
-      { type: 'saveDefinition', create: true, before, value: shared === undefined ? value : { ...value, default: shared } });
+      { type: 'saveDefinition', create: true, before, value: shared === undefined ? value : { ...value, default: shared } }, projectNetworks(project));
     if ('error' in result) {
       if (result.error === 'definition' && 'problem' in result) { const [en, ja] = DEFINITION_PROBLEM_TEXT[result.problem]; throw new Error(t(en, ja)); }
       throw new Error(result.error === 'conflict' ? t('This attribute is already defined.', 'この属性はすでに定義されています。')
@@ -29,7 +30,7 @@ export async function defineAttribute(store: ProjectStore, request: DefineAttrib
 export async function saveAttributeDefinition(store: ProjectStore, edit: AttributeDefinitionEdit): Promise<void> {
   if (edit.create) throw new Error(t('This attribute is not defined.', 'この属性は定義されていません。'));
   await store.update(project => {
-    const result = applyAttributeDefinition(project.database ?? {}, [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)], edit);
+    const result = applyAttributeDefinition(project.database ?? {}, [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)], edit, projectNetworks(project));
     if ('error' in result) {
       if (result.error === 'definition' && 'problem' in result) { const [en, ja] = DEFINITION_PROBLEM_TEXT[result.problem]; throw new Error(t(en, ja)); }
       throw new Error(result.error === 'assigned' ? t('An assigned value does not fit this definition.', '設定済みの属性値がこの定義に一致しません。')

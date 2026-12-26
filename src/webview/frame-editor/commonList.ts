@@ -64,17 +64,20 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-container{width:100%;display:flex;flex-direction:column;gap:16px}
 .common-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;background:var(--common-card);border:1px solid var(--common-border);border-radius:var(--sm-radius-card)}
 .definition-page .common-card>.section-heading{margin:0;min-height:0}
-.network-fields{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:12px;align-items:end}
-.network-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-width:0}
-@container (max-width:720px){.network-fields{grid-template-columns:minmax(0,1fr)}}
-.network-fields .field{display:flex;flex-direction:column;gap:4px;min-width:0}
-.network-fields .field>span{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.network-fields :is(select,textarea){width:100%;height:var(--sm-control-height);padding:0 8px;box-sizing:border-box}
-.network-fields textarea{resize:none;line-height:calc(var(--sm-control-height) - 2px);white-space:pre;overflow:hidden}
 .common-card .definition-table-scroll{flex:none;overflow:auto hidden;border:1px solid var(--common-border);border-radius:4px;background:var(--vscode-editor-background)}
 /* Rows, cells and controls are the shared table's own; only the column widths below are this page's. */
 .common-card .definition-subtable{width:100%!important;min-width:0!important}
 .common-card .definition-subtable td textarea{resize:none}
+/* Too many columns for a narrow editor: this table scrolls sideways instead of squeezing them. */
+.common-card .network-table.definition-subtable{min-width:900px!important}
+.network-table>colgroup>col:nth-child(1){width:180px!important}
+.network-table>colgroup>col:nth-child(2){width:80px!important}
+.network-table>colgroup>col:nth-child(3),.network-table>colgroup>col:nth-child(4){width:122px!important}
+.network-table>colgroup>col:nth-child(5){width:134px!important}
+.network-table>colgroup>col:nth-child(6){width:auto!important}
+.network-table>colgroup>col:nth-child(7){width:76px!important}
+.network-table>tbody>tr>td:nth-child(7),.network-table>thead>tr>th:nth-child(7){text-align:center}
+.network-table>colgroup>col:nth-child(8){width:40px!important}
 .node-table>colgroup>col:nth-child(1){width:180px!important}
 .node-table[data-source-address]>colgroup>col:nth-child(2){width:130px!important}
 .node-table>colgroup>col:nth-last-child(3){width:auto!important}

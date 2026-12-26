@@ -1,5 +1,6 @@
 import type { SigMixaProject } from './schema';
 import { decodeProjection, type ManualFrameDefinition } from '../manual/manualDefinition';
+import { projectNetworks } from './networks';
 import { usesJ1939 } from '../frame/j1939';
 
 export interface ManualAnalysisDelta {
@@ -15,7 +16,8 @@ export function manualAnalysisDelta(previous: SigMixaProject, next: SigMixaProje
   if (JSON.stringify(previous.plugins) !== JSON.stringify(next.plugins)
     || JSON.stringify(previous.pluginBindings) !== JSON.stringify(next.pluginBindings)
     || JSON.stringify(previous.externalCsvSources) !== JSON.stringify(next.externalCsvSources)
-    || pluginRoutingSignature(previous) !== pluginRoutingSignature(next)) return undefined;
+    || pluginRoutingSignature(previous) !== pluginRoutingSignature(next)
+    || channelSignature(previous) !== channelSignature(next)) return undefined;
   const before = new Map(previous.frames.map((frame) => [frame.id, frame]));
   const after = new Map(next.frames.map((frame) => [frame.id, frame]));
   const frameIds = new Set<string>();
@@ -24,9 +26,20 @@ export function manualAnalysisDelta(previous: SigMixaProject, next: SigMixaProje
   for (const id of new Set([...before.keys(), ...after.keys()])) if (decoded(before.get(id)) !== decoded(after.get(id))) frameIds.add(id);
   // Exact matches can displace a wildcard, so a change in a J1939 definition set can affect extra IDs in the log.
   if (frameIds.size && (previous.frames.some(usesJ1939) || next.frames.some(usesJ1939))) return undefined;
+  // Where networks name channels, one CAN ID can be several Frames: the others' values would have to be read again too.
+  if (frameIds.size && projectNetworks(next).some((network) => network.channels?.length)) {
+    const changed = [...frameIds].flatMap((id) => [before.get(id), after.get(id)]); const keys = new Set(changed.flatMap((frame) => frame ? [canKey(frame.canId, frame.extended)] : []));
+    if ([...frameIds].some((id) => before.has(id) && after.has(id) && before.get(id)!.networkId !== after.get(id)!.networkId)
+      || [...previous.frames, ...next.frames].some((frame) => !frameIds.has(frame.id) && keys.has(canKey(frame.canId, frame.extended)))) return undefined;
+  }
   const refs = new Map<string, { readonly canId: number; readonly extended: boolean }>();
   for (const id of frameIds) for (const frame of [before.get(id), after.get(id)]) if (frame) refs.set(canKey(frame.canId, frame.extended), { canId: frame.canId, extended: frame.extended });
   return { frameIds, canRefs: [...refs.values()] };
+}
+
+/** Which network's Frames apply on which channel; nothing while no network names one. */
+function channelSignature(project: SigMixaProject): string {
+  const networks = projectNetworks(project); return networks.some((network) => network.channels?.length) ? JSON.stringify(networks.map(({ id, channels }) => [id, channels ?? []])) : '';
 }
 
 function pluginRoutingSignature(project: SigMixaProject): string {

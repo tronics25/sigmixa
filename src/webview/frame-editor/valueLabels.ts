@@ -6,7 +6,7 @@ import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { DESIGN_TOKENS } from '../shared/designTokens';
 import { BREADCRUMB_STYLES } from '../shared/breadcrumb';
 import { t } from '../shared/i18n';
-import { networkFields } from './networkFields';
+import { networkTable } from './networkTable';
 import { nodeTable } from './nodeTable';
 import { valueTableBrowser } from './valueTableBrowser';
 import { button, el } from './valueLabelGrid';
@@ -50,8 +50,6 @@ function leave(open: () => void): void {
   destination = open;
   save(true);
 }
-const isJ1939 = (protocol: unknown) => protocol === 'J1939';
-
 /** One section of the page in a card: its heading, then its fields or table. */
 function card(title: string, ...content: HTMLElement[]): HTMLElement {
   const section = el('section'); section.className = 'common-card';
@@ -88,25 +86,25 @@ function render(retainScroll = false): void {
     }, saved: () => { render(true); then?.(); } };
     api.postMessage(request);
   });
-  const network = networkFields(page, changed);
-  const shownJ1939 = isJ1939(page.network.attributes?.ProtocolType);
+  const networks = networkTable(page, { changed, openFrame: use => leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId, groupId: use.groupId })) });
+  const shownJ1939 = !!page.usesJ1939;
   const nodes = nodeTable(page, shownJ1939, { changed, changeIdentity,
     openFrame: use => leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId, groupId: use.groupId })) });
   const tables = valueTableBrowser(page, changed, use => {
     if (use.frameId) leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId!, signalId: use.signalId, groupId: use.groupId }));
     else leave(() => api.postMessage({ type: 'openSection', section: 'independent', listState: { section: 'independent', key: use.signalId } }));
   });
-  const tags = () => shell.tags.replaceChildren(...[...network.summary(), page.nodes.length + ' Nodes', page.tables.length + ' Value Tables']
+  const tags = () => shell.tags.replaceChildren(...[...networks.summary(), page.nodes.length + ' Nodes', page.tables.length + ' Value Tables']
     .map(text => { const tag = el('span', text); tag.className = 'common-tag'; return tag; }));
-  tags(); network.host.addEventListener('change', tags);
+  tags(); networks.records.addEventListener('change', tags);
   const container = el('div'); container.className = 'common-container';
-  container.append(card('NETWORK', network.host), card('NODES', nodes.records), card('VALUE TABLES', tables.records), feedback);
+  container.append(card('NETWORKS', networks.records), card('NODES', nodes.records), card('VALUE TABLES', tables.records), feedback);
   shell.main.append(container);
   shell.main.scrollTop = scrollTop;
 
-  const valid = () => nodes.valid() && tables.valid();
-  const problem = () => nodes.problem();
-  const editing = () => nodes.editing() || tables.editingNewKey();
+  const valid = () => networks.valid() && nodes.valid() && tables.valid();
+  const problem = () => networks.problem() ?? nodes.problem();
+  const editing = () => networks.editing() || nodes.editing() || tables.editingNewKey();
   save = force => {
     clearTimeout(timer);
     if (!dirty || pending || composing || (!force && editing())) return;
@@ -115,13 +113,13 @@ function render(retainScroll = false): void {
       showProblem(problem() ?? t('Unsaved edits. Check the highlighted fields.', '未保存の変更があります。入力値を確認してください。')); return;
     }
     const parts: { edits: readonly CommonRowEdit[]; saved(next: LabelPage): void; rejected?(): void }[] =
-      [...(network.dirty() ? [network.prepare()] : []), nodes.prepare(), tables.prepare()];
+      [networks.prepare(), nodes.prepare(), tables.prepare()];
     const edits: CommonRowEdit[] = parts.flatMap(part => part.edits);
     if (!edits.length) { dirty = false; return; }
     pending = { revision, rejected: () => parts.forEach(part => part.rejected?.()), saved(next) {
       parts.forEach(part => part.saved(next));
       shell.update(next); tags();
-      if (isJ1939(next.network.attributes?.ProtocolType) !== shownJ1939) rerender = true;
+      if (!!next.usesJ1939 !== shownJ1939) rerender = true;
     } };
     api.postMessage({ type: 'saveCommonRows', edits, selected: '', join: !startsStep });
     startsStep = false;

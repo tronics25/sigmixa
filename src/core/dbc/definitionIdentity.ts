@@ -92,10 +92,10 @@ function rewriteProject(project: SigMixaProject, edit: DefinitionIdentityEdit) {
     references: changes.references,
     project: {
       ...project, frames: project.frames.map(frame => changes.frame(frame)),
+      ...(project.networks ? { networks: project.networks.map(network => ({ ...network, attributes: changes.attributes(network.attributes, '') })) } : {}),
       analysisGroups: project.analysisGroups?.map(group => ({ ...group, frames: group.frames.map(frame => changes.frame(frame)) })),
       database: {
         ...database,
-        attributes: changes.attributes(database.attributes, ''),
         nodes: database.nodes?.map(node => ({ ...node, attributes: changes.attributes(node.attributes, 'BU_') })),
         environmentVariables: database.environmentVariables?.map(variable => ({ ...variable,
           accessNodes: changes.nodes(variable.accessNodes),

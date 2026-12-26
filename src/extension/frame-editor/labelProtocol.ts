@@ -1,7 +1,8 @@
 import type { ClipboardRequest } from './definitionClipboard';
 import type { StandaloneEdit } from '../../core/dbc/standaloneEditing';
 import type { AttributeDefinitionEdit } from '../../core/dbc/attributeDefinitionEdit';
-import type { CommonMetadataEdit, NetworkFields } from '../../core/dbc/commonMetadata';
+import type { ProjectNetwork } from '../../core/project/networks';
+import type { CommonMetadataEdit } from '../../core/dbc/commonMetadata';
 import type { DefinitionIdentity } from '../../core/dbc/definitionIdentity';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcAttributeValueType, DbcNode, DbcEnvironmentVariable, DbcValueTable } from '../../core/dbc/database';
 import type { ManualSignalDefinition } from '../../core/manual/manualDefinition';
@@ -21,10 +22,12 @@ export interface ValueTableUse {
 }
 /** A Frame that refers to a node: as its transmitter or a receiver of one of its Signals. */
 export interface NodeUse { readonly node: string; readonly label: string; readonly frameId: string; readonly groupId?: string }
+/** A Frame of a network; pgn, fd: what the network's protocol and bus type have to allow for it. */
+export interface NetworkUse { readonly network: string; readonly label: string; readonly frameId: string; readonly groupId?: string; readonly pgn?: boolean; readonly fd?: boolean }
 export type LabelPage = { readonly type: 'common'; readonly tableUses?: readonly ValueTableUse[]; readonly nodeUses?: readonly NodeUse[];
   readonly listState?: CommonListState; readonly workspaceName?: string; readonly tables: readonly DbcValueTable[];
   readonly environmentVariables: readonly DbcEnvironmentVariable[]; readonly independentSignals: readonly ManualSignalDefinition[];
-  readonly network: NetworkFields; readonly nodes: readonly DbcNode[]; readonly attributeDefinitions: readonly DbcAttributeDefinition[] };
+  readonly networks: readonly ProjectNetwork[]; readonly networkUses?: readonly NetworkUse[]; /** Nodes show their source address. */ readonly usesJ1939?: boolean; readonly nodes: readonly DbcNode[]; readonly attributeDefinitions: readonly DbcAttributeDefinition[] };
 /** undone: an undo or redo changed the definitions (the page is drawn again). */
 export type CommonSaveResult = { readonly type: 'commonSaved'; readonly name: string; readonly ok: boolean; readonly error?: string; readonly page: LabelPage; readonly undone?: boolean };
 /** A new attribute defined from the row "+ Add attribute" opens. */
@@ -38,6 +41,8 @@ export interface DefineAttributeRequest {
 /** The answer to defineAttribute: the new attribute's name, or the reason it was refused. */
 export type AttributeDefined = { readonly type: 'attributeDefined'; readonly objectType: DbcAttributeObjectType; readonly name?: string; readonly error?: string; readonly page: LabelPage };
 export type CommonRowEdit = CommonMetadataEdit | Extract<StandaloneEdit, { type: 'saveEnvironment' }> | AttributeDefinitionEdit
+  /** The whole table of networks: two rows may swap their channels. */
+  | { readonly type: 'saveNetworks'; readonly before: readonly ProjectNetwork[]; readonly value: readonly ProjectNetwork[] }
   /** unlink: the Signals using the table keep its labels as their own (asked first by the extension). */
   | { readonly type: 'deleteTable'; readonly name: string; readonly before: Labels; readonly unlink?: boolean }
   /** at: where a new table was inserted among the tables, when not after the last one. */

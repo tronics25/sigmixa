@@ -5,12 +5,20 @@ import type { SigMixaProject } from '../../core/project/schema';
 import { sameDefault, applyAttributeDefinition, DEFINITION_PROBLEM_TEXT } from '../../core/dbc/attributeDefinitionEdit';
 import { applyCommonMetadata, insertAt } from '../../core/dbc/commonMetadata';
 import { parseValueLabelRaw, supportsLabelRaw } from '../../core/manual/manualDefinition';
+import { applyNetworks } from '../../core/project/networkEdits';
+import { projectNetworks } from '../../core/project/networks';
+import { networkErrorText } from './networkText';
 import { t } from '../i18n';
 import type { LabelMessage, CommonRowEdit } from './labelProtocol';
 
-export function applyCommonRows(project: SigMixaProject, edits: readonly CommonRowEdit[]): SigMixaProject {
+export function applyCommonRows(project: SigMixaProject, edits: readonly CommonRowEdit[], placeLabel: (id: string) => string = id => id): SigMixaProject {
   let next = project;
   for (const edit of edits) {
+    if (edit.type === 'saveNetworks') {
+      const result = applyNetworks(next, edit.before, edit.value);
+      if ('error' in result) throw new Error(networkErrorText(result, placeLabel));
+      next = result.project; continue;
+    }
     if (edit.type !== 'saveDefinition') { next = applyCommonEdit(next, edit); continue; }
     // Earlier rows of this paste may already have updated this family's shared DBC default.
     const family = (p: SigMixaProject) => (p.database?.attributeDefinitions ?? []).filter(d => sameDefault(d, edit.value));
@@ -51,7 +59,7 @@ export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Ext
   if (message.type !== 'saveTable') {
     const result = message.type === 'saveIndependentList' ? applyIndependentList(project.database ?? {}, message.before, message.values)
       : message.type === 'saveDefinition'
-      ? applyAttributeDefinition(project.database ?? {}, [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)], message)
+      ? applyAttributeDefinition(project.database ?? {}, [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)], message, projectNetworks(project))
       : message.type === 'saveEnvironment' || message.type === 'saveIndependent'
         ? applyStandaloneEdit(project.database ?? {}, message)
         : applyCommonMetadata(project.database, message);
@@ -65,7 +73,6 @@ export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Ext
         conflict: t('This definition has changed. Discard edits to reload it.', '定義が変更されました。変更を破棄して再読み込みしてください。'),
         nodeName: t('Enter an available node name.', '使用可能なノード名を入力してください。'),
         attribute: t('Check the attribute type and range.', '属性の型と範囲を確認してください。'),
-        version: t('Enter the version on one line.', 'バージョンは1行で入力してください。'),
       };
       if (result.error === 'definition' && 'problem' in result) { const [en, ja] = DEFINITION_PROBLEM_TEXT[result.problem]; throw new Error(t(en, ja)); }
       throw new Error(messages[result.error as Exclude<typeof result.error, 'definition'>]);

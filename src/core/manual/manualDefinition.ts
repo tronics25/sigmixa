@@ -102,6 +102,8 @@ export interface ManualFrameDefinition {
   readonly nodeAttributes?: DbcNodeAttributes;
   /** A CAN FD Frame of 8 bytes or less (DBC VFrameFormat StandardCAN_FD / ExtendedCAN_FD); a longer Frame is always CAN FD. */
   readonly canFd?: boolean;
+  /** The network it belongs to; absent: the workspace's first one. */
+  readonly networkId?: string;
   /** Match a 29-bit identifier by J1939 parameter group in addition to exact CAN ID. */
   readonly j1939?: boolean;
   /** J1939: the source address (0–255) a frame must come from to match; absent: any source. */

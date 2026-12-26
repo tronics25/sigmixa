@@ -1,8 +1,14 @@
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
+import { networkOf, projectNetworks, type ProjectNetwork } from './networks';
 import type { AnalysisGroup, PluginRegistration, SigMixaProject } from './schema';
 
 export function frameKey(frame: Pick<ManualFrameDefinition, 'canId' | 'extended'>): string {
   return `${frame.extended ? 'e' : 's'}:${frame.canId}`;
+}
+/** What a group's Frame overrides a Frame above it by: the CAN ID and the network (a Plugin's Frame is on every network). */
+export function overrideKey(project: Pick<SigMixaProject, 'networks'>): (frame: ManualFrameDefinition) => string {
+  const networks = projectNetworks(project); if (networks.length === 1) return frameKey;
+  return (frame) => { const network = frame.origin?.type === 'plugin' ? networks[0] : networkOf(networks, frame); return network === networks[0] ? frameKey(frame) : `${frameKey(frame)}@${network.id}`; };
 }
 
 /** The levels from the one directly below the common definitions down to `groupId`. */
@@ -18,9 +24,15 @@ export function resolveGroupProject(project: SigMixaProject, groupId?: string): 
   return groupChain(project, groupId).reduce(overlayGroup, project);
 }
 
+/** The networks as a group's logs have them: on the group's channels where it gives them, else as in the level above. */
+export function groupNetworks(above: readonly ProjectNetwork[], group: Pick<AnalysisGroup, 'networkChannels'>): readonly ProjectNetwork[] {
+  return above.map((network) => { const channels = group.networkChannels?.[network.id]; return channels?.length ? { ...network, channels } : network; });
+}
+
 function overlayGroup(project: SigMixaProject, group: AnalysisGroup): SigMixaProject {
-  const frames = new Map(project.frames.map((frame) => [frameKey(frame), frame]));
-  for (const frame of group.frames) frames.set(frameKey(frame), frame);
+  const key = overrideKey(project);
+  const frames = new Map(project.frames.map((frame) => [key(frame), frame]));
+  for (const frame of group.frames) frames.set(key(frame), frame);
   const resolved = [...frames.values()];
   const ids = new Set(resolved.map((frame) => frame.id));
   // A log must stay openable after the receiver changes or removes a Plugin: skip the group's bindings to it instead of failing.
@@ -34,18 +46,20 @@ function overlayGroup(project: SigMixaProject, group: AnalysisGroup): SigMixaPro
     externalCsvSources: overlayById(project.externalCsvSources, group.definitionDependencies?.externalCsvSources ?? []),
     plugins: overlayById(project.plugins, usable),
     frames: resolved,
+    ...(group.networkChannels ? { networks: groupNetworks(projectNetworks(project), group) } : {}),
     pluginBindings: overlayById(project.pluginBindings, (group.definitionDependencies?.pluginBindings ?? []).filter((binding) => !unusable.has(binding.pluginId))).filter((binding) => ids.has(binding.frameId)),
   };
 }
 
 /**
- * The definition a new Frame in `groupId` would override: the one with the same CAN ID in the levels above it.
+ * The definition a new Frame in `groupId` would override: the one with the same CAN ID and network in the levels above it.
  * Its copy is the starting point of the override, so it starts with the same name, length and Signals (same Signal IDs,
  * so graphs and tables that show them keep working) and only the differences have to be edited.
  */
-export function overrideTemplate(project: SigMixaProject, groupId: string, canId: number, extended: boolean, id: string): ManualFrameDefinition | undefined {
+export function overrideTemplate(project: SigMixaProject, groupId: string, canId: number, extended: boolean, id: string, networkId?: string): ManualFrameDefinition | undefined {
   const group = project.analysisGroups?.find((item) => item.id === groupId); if (!group) return undefined;
-  const above = resolveGroupProject(project, group.parentId).frames.find((frame) => frame.canId === canId && frame.extended === extended);
+  const key = overrideKey(project); const wanted = key({ canId, extended, networkId } as ManualFrameDefinition);
+  const above = resolveGroupProject(project, group.parentId).frames.find((frame) => key(frame) === wanted);
   return above ? { ...structuredClone(above), id, origin: { type: 'manual' } } : undefined;
 }
 
@@ -91,8 +105,8 @@ export function promoteGroupFrames(project: SigMixaProject, groupId: string, acc
   }
   const accepted = new Set(acceptedIds);
   const moving = group.frames.filter((frame) => accepted.has(frame.id));
-  const keys = new Set(moving.map(frameKey));
-  const frames = [...project.frames.filter((frame) => !keys.has(frameKey(frame))), ...moving];
+  const key = overrideKey(project); const keys = new Set(moving.map(key));
+  const frames = [...project.frames.filter((frame) => !keys.has(key(frame))), ...moving];
   if (!moving.length) return project;
   const ids = new Set(frames.map((frame) => frame.id));
   if (ids.size !== frames.length) throw new Error('Frame ID conflicts with an unrelated common Frame.');

@@ -135,3 +135,17 @@ test('A counter jump across a frame too short to check is shown on its RAW row, 
     assert.equal((await doc.lastFrames(1)).find((item) => item.row.canIdValue === 0x2a0)?.e2eFailures, 1);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('E2E settings of a CAN ID are those of its network: checked on each channel with its own, and not where it has none', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-e2e-networks-')); const file = path.join(root, 'e2e.asc'); writeLog(file);
+  const networks = [{ id: 'a', name: 'A', channels: [1] }, { id: 'b', name: 'B', channels: [2] }];
+  const other = (e2e?: E2EConfig): ManualFrameDefinition => ({ ...frame(e2e), id: 'g', networkId: 'b', signals: frame().signals.map((item) => ({ ...item, id: `g-${item.id}` })) });
+  const project: SigMixaProject = { ...emptyProject(), networks, frames: [frame(P01), other({ ...P01, crcSignalId: 'g-crc', counterSignalId: 'g-ctr', dataId: 0x456 })] };
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
+  const failed = (value: SigMixaProject, revision: number) => { const rows = doc.query({ offset: 0, limit: 200, filter: { e2eFailures: true } }, value, revision).rows; return [1, 2].map((channel) => rows.filter((row) => row.channel === channel).length); };
+  try {
+    await settle(doc); assert.deepEqual(failed(project, 1), [3, 50], 'another Data ID on channel 2');
+    const without = { ...project, frames: [project.frames[0], other()] };
+    await doc.rebuildSignals(without, 2, true); await doc.e2eReady(); assert.deepEqual(failed(without, 2), [3, 0]);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
