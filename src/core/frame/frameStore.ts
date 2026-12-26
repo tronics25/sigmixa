@@ -31,8 +31,8 @@ export interface FrameQueryContext {
   readonly additionalSearchText?: (frame: CanFrame) => string;
   readonly isDecoded?: (frame: CanFrame) => boolean;
   readonly isE2EFailure?: (frame: CanFrame) => boolean;
-  /** The rows `FrameFilter.condition` matches; absent (or an invalid condition): none. `candidates`: the only rows it can match, ascending. */
-  readonly condition?: { matches(ordinal: number): boolean; readonly candidates?: ArrayLike<number> };
+  /** The rows `FrameFilter.condition` matches; absent (or an invalid condition): none. `candidates`: the only rows it can match, ascending; `ready`: works towards an answer until a deadline (as `performance.now()` counts), true once `matches` gives it at once. */
+  readonly condition?: { matches(ordinal: number): boolean; ready?(ordinal: number, deadline: number): boolean; readonly candidates?: ArrayLike<number> };
   /** The log's clock, by which the time bounds are compared with rows at the log's time resolution (`withinTimeFilter`). */
   readonly timeReference?: TimeReference;
 }
@@ -429,7 +429,7 @@ export class ChunkedFrameStore implements FrameStore {
       this.cachedContext = activeContext;
       this.cachedSearchPattern = compileSearchPattern(query.filter);
       this.cachedMatches = new OrdinalIndex(); this.appendedMatches = new OrdinalIndex();
-      this.scanLimit = this.count; this.scan = this.candidateOrdinals(query.filter, activeContext)[Symbol.iterator]();
+      this.waiting = undefined; this.scanLimit = this.count; this.scan = this.candidateOrdinals(query.filter, activeContext)[Symbol.iterator]();
     }
     // Read only as far as this page needs, and for a short time: the rest is read by `continueScan`, so a search over a
     // large log never holds up the extension.
@@ -446,16 +446,20 @@ export class ChunkedFrameStore implements FrameStore {
   /** Applies the current filter to more frames, for about `budgetMs`; true once every frame has been read. */
   continueScan(budgetMs: number): boolean { this.advanceScan(Infinity, performance.now() + budgetMs); return !this.scan; }
 
+  /** The ordinal the scan stopped at before it was decided. */
+  private waiting?: IteratorResult<number>;
   private advanceScan(needed: number, deadline: number): void {
     const scan = this.scan; if (!scan) return;
     let read = 0;
     while (this.cachedMatches.length < needed) {
-      const next = scan.next();
+      const next = this.waiting ?? scan.next(); this.waiting = undefined;
       if (next.done || next.value >= this.scanLimit) {
         // Frames that arrived while reading were matched as they came; they follow every frame read here.
         for (const ordinal of this.appendedMatches.values()) this.cachedMatches.push(ordinal);
         this.appendedMatches = new OrdinalIndex(); this.scan = undefined; return;
       }
+      // A row may need much of the log read first (the right side of `while`): it waits for the next step.
+      if (deadline !== Infinity && this.cachedFilter?.condition?.trim() && this.cachedContext?.condition?.ready?.(next.value, deadline) === false) { this.waiting = next; return; }
       // A condition decides from the ordinal alone, before the frame is made.
       if (this.cachedFilter?.condition?.trim() && !this.cachedContext?.condition?.matches(next.value)) { if (++read % 256 === 0 && performance.now() >= deadline) return; continue; }
       const frame = this.frameAt(next.value);

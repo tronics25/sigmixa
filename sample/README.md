@@ -105,7 +105,7 @@ Ten seconds of three Frames protected by AUTOSAR E2E, each with a few deliberate
 Open the city drive and write a condition in the box above the RAW log or the Table. Value labels are written as text in quotes.
 
 - `[Brake Phase] == "ABS Active"`: the moments the ABS pulses the front wheels.
-- `[Road Type] == "Highway" and [Front Left Wheel Speed] > 55`: driving fast on the bridge.
+- `[Front Left Wheel Speed] > 55 while [Road Type] == "Highway"`: driving fast on the bridge.
 - `[Transmission Gear] changes`: each gear change.
 - `[Forward Collision Warning] == "Collision Warning" for 0.5s`: the warning once it has lasted half a second.
 - `id == 0x300 and [Brake Pressure] > 50`: frame fields and Signals together.

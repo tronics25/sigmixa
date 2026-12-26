@@ -2,7 +2,7 @@ import { conditionCombinations } from '../../core/condition/conditionCombination
 import { parseCondition, type ConditionError, type ConditionSignalName } from '../../core/condition/conditionExpression';
 import { conditionChoices, type ConditionChoiceExtras, type ConditionChoices } from './conditionCompletion';
 import { t } from './i18n';
-import { conditionTimeError } from '../../core/condition/conditionTime';
+import { readCondition } from '../../core/condition/conditionCheck';
 import type { TimeReference } from '../../core/time/timeFormat';
 import { timeReference } from './timeDisplay';
 
@@ -21,25 +21,14 @@ export const CONDITION_INPUT_STYLES = `.condition-field{position:relative;displa
  * seconds in a log without a measurement start is a problem.
  */
 export function conditionProblem(text: string, names: readonly ConditionSignalName[], options: { readonly frameFields?: boolean | 'direction'; readonly signalPresence?: boolean; readonly timeReference?: TimeReference } = {}): (ConditionError & { readonly text: string }) | undefined {
-  const parsed = parseCondition(text, { signalPresence: options.signalPresence ?? options.frameFields !== false });
-  const shown = (error: ConditionError) => ({ ...error, text: t(error.message, error.japanese) });
-  if (parsed.error) return shown(parsed.error);
-  if (!parsed.node) return undefined;
-  const combined = conditionCombinations([parsed.node], names);
-  if ('error' in combined) return shown(combined.error);
-  const timeError = conditionTimeError(parsed.node, 'timeReference' in options ? options.timeReference : timeReference());
-  if (timeError) return shown(timeError);
-  if (options.frameFields === false || options.frameFields === 'direction') {
-    const field = parsed.tokens.find((token) => token.kind === 'field' && token.text.toLowerCase() !== 'time'
-      && !(options.frameFields === 'direction' && token.text.toLowerCase() === 'dir'));
-    if (field) return shown({ message: `${field.text}: frame fields are for RAW Log rows`, japanese: `${field.text}: フレームの項目は RAW ログでだけ使えます`, start: field.start, end: field.end });
-  }
-  return undefined;
+  const place = options.frameFields === false ? 'search' : options.frameFields === 'direction' ? 'table' : 'raw';
+  const { error } = readCondition(text, place, names, 'timeReference' in options ? options.timeReference : timeReference());
+  return error && { ...error, text: t(error.message, error.japanese) };
 }
 
 /** The problem two valid conditions read together have (a start and an end condition: too many combinations of frames). */
 export function conditionPairProblem(first: string, second: string, names: readonly ConditionSignalName[]): string | undefined {
-  const nodes = [first, second].flatMap((text) => parseCondition(text).node ?? []);
+  const nodes = [first, second].flatMap((text) => parseCondition(text, { signalPresence: true }).node ?? []);
   const combined = conditionCombinations(nodes, names);
   return 'error' in combined ? t(combined.error.message, combined.error.japanese) : undefined;
 }

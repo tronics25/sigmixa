@@ -1,4 +1,4 @@
-import { parseCondition } from '../../core/condition/conditionExpression';
+import { parseCondition, walkCondition } from '../../core/condition/conditionExpression';
 import { splitConditionParts } from '../shared/conditionForm';
 import { rawTimeBound, stricterTimeBound, type RawTimeBound } from './rawTimeBounds';
 import type { FrameFilter } from '../../core/frame/frameStore';
@@ -125,13 +125,20 @@ export function rawRangeInvalid(box: RawBoxFilter): boolean {
   return box.timeStart !== undefined && box.timeEnd !== undefined && (box.timeStart > box.timeEnd || (box.timeStart === box.timeEnd && Boolean(box.timeStartExclusive || box.timeEndExclusive)));
 }
 
+/** Whether a condition looks for a keyword itself (`"Door" or [Speed] > 1`), so the shown CONTENT matters to it. */
+function searchesText(condition: string): boolean {
+  const { node } = parseCondition(condition, { signalPresence: true }); let found = false;
+  if (node) walkCondition(node, (item) => { found ||= item.kind === 'text'; });
+  return found;
+}
+
 /** The frame filter a box's text stands for (the RAW Log's filter, and its find bar's search); `contentMode`: the CONTENT a keyword is looked for in. */
 export function rawFrameFilter(box: RawBoxFilter, contentMode: 'raw' | 'decoded'): FrameFilter {
   const { condition, direction, channel, timeStart, timeEnd, decoded } = box;
   const trimmedKeyword = box.keyword?.trim();
   const keyword = trimmedKeyword && box.regex ? box.keyword : trimmedKeyword;
   return {
-    ...(condition ? { condition } : {}), ...(keyword ? { search: keyword, searchRegex: Boolean(box.regex), searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
+    ...(condition ? { condition } : {}), ...(keyword ? { search: keyword, searchRegex: Boolean(box.regex), searchContent: contentMode } : condition && searchesText(condition) ? { searchContent: contentMode } : {}), ...(direction ? { direction } : {}),
     ...(Number.isFinite(channel) ? { channel } : {}), ...(Number.isFinite(timeStart) ? { timeStart, ...(box.timeStartExclusive ? { timeStartExclusive: true } : {}) } : {}), ...(Number.isFinite(timeEnd) ? { timeEnd, ...(box.timeEndExclusive ? { timeEndExclusive: true } : {}) } : {}),
     ...(decoded === 'e2e' ? { e2eFailures: true } : decoded === 'bus' ? { busEvents: true } : decoded ? { decoded: decoded === 'true' } : {}),
   };

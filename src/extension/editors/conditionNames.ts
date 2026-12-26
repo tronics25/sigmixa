@@ -1,11 +1,27 @@
-import type { ConditionSignalName } from '../../core/condition/conditionExpression';
+import { frameKeyOf, type ConditionSignalName } from '../../core/condition/conditionExpression';
+import { frameTags } from '../../core/frame/frameTags';
 import { formatCanId } from '../../core/frame/canId';
-import { concreteSignalId, matchesByPgn } from '../../core/frame/j1939';
+import { concreteSignalId, matchesByPgn, nodesBySourceAddress } from '../../core/frame/j1939';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import type { SigMixaProject } from '../../core/project/schema';
 import type { SignalDefinition } from '../../core/signal/signal';
 
 const signalsOf = (frame: ManualFrameDefinition) => [...frame.signals, ...(frame.derivedSignals ?? [])];
+
+/** What a received Frame can be called. A J1939 Frame is received with CAN IDs other than its own: each is written as `[0CF00421]`. */
+function frameNaming(frame: ManualFrameDefinition, frameRef: { readonly canId: number; readonly extended: boolean }): Required<Pick<ConditionSignalName, 'frame' | 'frameIds' | 'frameRef'>> {
+  const id = `0x${formatCanId(frameRef.canId, frameRef.extended)}`; const frameIds = matchesByPgn(frame) ? [frameRef.canId.toString(16).toUpperCase().padStart(8, '0'), id] : [id];
+  return { frame: frame.name?.trim() || frameIds[0], frameIds, frameRef: { canId: frameRef.canId, extended: frameRef.extended } };
+}
+
+/** The defined Frames a log received, as a condition can name them or tell them by their tags and nodes. */
+export function conditionFrameNames(received: readonly { readonly canId: number; readonly extended: boolean }[], definitionOf: (canId: number, extended: boolean) => ManualFrameDefinition | undefined, project: SigMixaProject): ConditionSignalName[] {
+  const nodes = nodesBySourceAddress(project.database?.nodes);
+  return received.flatMap((ref) => {
+    const definition = definitionOf(ref.canId, ref.extended); if (!definition) return [];
+    return [{ id: `frame:${frameKeyOf(ref)}`, name: '', ...frameNaming(definition, ref), absent: true as const, frameTags: frameTags(definition, (address) => nodes.get(address)) }];
+  });
+}
 
 /**
  * The names a condition can call a log's Signals by: `[Frame].[Signal]` with the frame's name (or its CAN ID, as
@@ -31,9 +47,7 @@ export function conditionSignalNames(definitions: readonly SignalDefinition[], p
     const frameRef = byPgn ? definition.frameRef! : { canId: frame.canId, extended: frame.extended };
     const key = `${frame.id}:${frameRef.canId}`; let entry = received.get(key);
     if (!entry) {
-      // A J1939 Frame is received with CAN IDs other than its own: each is written as `[0CF00421]`.
-      const id = `0x${formatCanId(frameRef.canId, frameRef.extended)}`; const frameIds = byPgn ? [frameRef.canId.toString(16).toUpperCase().padStart(8, '0'), id] : [id];
-      entry = { definition: frame, naming: { frame: frame.name?.trim() || frameIds[0], frameIds, frameRef }, idOf: byPgn && frameRef.canId !== frame.canId ? (signal) => concreteSignalId(signal, frameRef.canId) : (signal) => signal };
+      entry = { definition: frame, naming: frameNaming(frame, frameRef), idOf: byPgn && frameRef.canId !== frame.canId ? (signal) => concreteSignalId(signal, frameRef.canId) : (signal) => signal };
       received.set(key, entry);
     }
     result.push({ ...base, ...entry.naming });

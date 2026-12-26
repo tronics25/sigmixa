@@ -16,7 +16,7 @@ import { importDbc } from '../src/core/dbc/dbc';
 
 const signal = (id: string, name: string, byteOffset: number) => ({ id, name, unit: '', byteOffset, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'big', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } });
 
-test('the RAW Log keeps the rows a condition matches, reading other frames\' Signals at their last value', async () => {
+test('the RAW Log keeps the rows a condition matches, each by the values it carries', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-raw-'));
   (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
   (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
@@ -48,21 +48,22 @@ test('the RAW Log keeps the rows a condition matches, reading other frames\' Sig
     const fast = await query('[Engine].[Speed] > 190');
     assert.equal(fast.total, 45, 'speed 191..199 five times; only Engine rows, not every row while it holds');
     assert.ok(fast.rows.every((row) => row.canId === '100'), JSON.stringify(fast.rows[0]));
-    const both = await query('[Speed] > 150 and [Brake].[Pressed] == 1');
-    assert.ok(both.total > 0 && both.rows.every((row) => row.canId === '100' || row.canId === '200'), 'rows of either frame, Brake read at its last value');
+    assert.equal((await query('[Speed] > 150 and [Brake].[Pressed] == 1')).total, 0, 'no row carries both');
+    const both = await query('[Speed] > 150 while [Brake].[Pressed] == 1');
+    assert.ok(both.total > 0 && both.rows.every((row) => row.canId === '100'), 'Engine rows, Brake read at its last value');
     assert.equal((await query('[0x100].[Speed] > 190')).total, 45, 'a frame can be named by its CAN ID');
     assert.equal((await query('id == 0x200 and data[1] & 0x80 != 0 and dir == Tx')).total, 100, 'frame fields');
     assert.equal((await query('id == 0x200', { channel: 1 })).total, 0, 'with the other filters');
     assert.equal((await query('[Brake].[Pressed] changes')).total, 19, 'changes counts only the changes');
     assert.equal((await query('[Nope] > 1')).total, 0, 'an invalid condition shows nothing (the screen says why)');
     // Paging through the rows of one condition reuses what it matched: its Signals are not read again.
-    const store = (doc as unknown as { signalStore: { conditionSeries: (id: string) => unknown } }).signalStore; const read = store.conditionSeries.bind(store); let reads = 0;
-    store.conditionSeries = (id) => { reads++; return read(id); };
+    const store = (doc as unknown as { signalStore: { rowReader: (ids: readonly string[]) => unknown } }).signalStore; const read = store.rowReader.bind(store); let reads = 0;
+    store.rowReader = (ids) => { reads++; return read(ids); };
     const page = (offset: number) => doc.query({ offset, limit: 10, filter: { condition: '[Speed] > 100' } }, project, 1);
     page(0); const first = reads; page(10); page(20);
     assert.ok(first > 0); assert.equal(reads, first, 'the next pages read no Signal again');
     // The Table: rows of the chosen Signals where the condition holds, with every row's count beside.
-    doc.setTableCondition('[Speed] > 190 and [Brake].[Pressed] == 1');
+    doc.setTableCondition('[Speed] > 190 while [Brake].[Pressed] == 1');
     const table = doc.signalTablePage(['speed', 'pressed'], 0, 2000) as { total: number; unfiltered?: number; rows: readonly { timestamp: number }[] };
     assert.ok(table.total > 0 && table.total < 100, String(table.total)); assert.equal(table.unfiltered, 1100);
     doc.setTableCondition(''); assert.equal((doc.signalTablePage(['speed', 'pressed'], 0, 1) as { total: number; unfiltered?: number }).unfiltered, undefined);
@@ -367,9 +368,9 @@ test('C199: a RAW hold sees clock transitions between frames and uses the receiv
     await doc.whenReady();
     const rows = (text: string) => doc.query({ offset: 0, limit: 100, filter: rawBoxFilter(text, Number) }, project, 1).rows.map((row) => row.time);
     assert.deepEqual(rows('time >= 10 for 1s'), [15, 20, 25]);
-    assert.deepEqual(rows('dir == Rx and time >= 10 for 1s'), [15], 'the current direction still decides each row');
-    assert.deepEqual(rows('time >= data[0] for 1s'), [15, 20, 25], 'the boundary can use the previously received payload');
+    assert.deepEqual(rows('dir == Rx and time >= 10 for 1s'), [15, 25], 'the Tx row between belongs to another stream');
+    assert.deepEqual(rows('time >= data[0] for 1s'), [15, 25], 'the boundary can use the previously received payload of the same stream');
     assert.deepEqual(rows('time >= 0 for 1s'), [2, 15, 20, 25], 'a clock-only hold can start before the first frame');
-    assert.deepEqual(rows('not dir == Tx and time >= 0 for 1s'), [15], 'a frame-dependent hold cannot start before the first frame');
+    assert.deepEqual(rows('not dir == Tx and time >= 0 for 1s'), [15, 25], 'a frame-dependent hold cannot start before the first frame');
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });

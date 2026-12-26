@@ -5,8 +5,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { CONDITION_COMBINATION_LIMIT, conditionCombinations } from '../src/core/condition/conditionCombinations';
-import type { ConditionRunner } from '../src/core/condition/conditionEngine';
-import { ConditionLanes } from '../src/core/condition/conditionFrames';
 import { parseCondition, referencedSignals, type ConditionSignalName } from '../src/core/condition/conditionExpression';
 import { busEventMatches } from '../src/core/frame/busEventRows';
 import type { BusEvent } from '../src/core/frame/busEvent';
@@ -64,7 +62,9 @@ test('too many combinations are refused with a message, on the screen too', () =
   const many = (name: string, from: number, count: number) => Array.from({ length: count }, (_, index) => named(`${name}${index}`, from + index, name)[0]);
   const names = [...many('A', 0, 40), ...many('B', 100, 40), ...many('C', 200, 40)];
   assert.equal(conditionProblem('[A] > 1', names), undefined);
-  assert.match(conditionProblem('[A] > 1 and [B] > 1', names)?.message ?? '', /More than 1,000 combinations of frames/);
+  assert.equal(conditionProblem('[A] > 1 and [B] > 1', names), undefined, 'a row reads only its own frame');
+  assert.match(conditionProblem('[A] > 1 while [A] > 1 and [B] > 1', names)?.message ?? '', /More than 1,000 combinations of frames/);
+  assert.match(conditionProblem('[A] > 1 and [B] > 1', names, { frameFields: false })?.message ?? '', /More than 1,000 combinations of frames/);
   assert.match(conditionPairProblem('[A] > 1', '[B] > 1', names) ?? '', /More than 1,000/);
   assert.equal(conditionPairProblem('[A] > 1', '[A] < 1', names), undefined);
   assert.equal(combined(many('A', 0, CONDITION_COMBINATION_LIMIT), '[A] > 1').length, CONDITION_COMBINATION_LIMIT);
@@ -128,30 +128,22 @@ test('RAW Log and Table: each source\'s rows by its own values, never by what an
   await withLog([[0, '100', '0A 01'], [1, '200', '05 09'], [2, '300', '01'], [3, '100', '0A 01'], [4, '200', '05 09']], async ({ raw, table, csv }) => {
     assert.deepEqual([(await csv('')).length, (await csv('[Speed] > 4')).length, (await csv('[Speed] > 7')).length], [4, 4, 2], 'the CSV file has the Table\'s rows');
     for (const rows of [raw, table]) {
-      assert.deepEqual(rows('[Speed] > 4'), ['0:100', '1:200', '3:100', '4:200'].concat(rows === table ? ['2:300'] : []).sort((a, b) => Number(a[0]) - Number(b[0])), 'both sources');
-      assert.deepEqual(rows('[Speed] > 7').filter((row) => !row.endsWith('300')), ['0:100', '3:100'], 'ECU2 is not listed while ECU1 holds 10');
+      assert.deepEqual(rows('[Speed] > 4'), ['0:100', '1:200', '3:100', '4:200'], 'both sources');
+      assert.deepEqual(rows('[Speed] > 7'), ['0:100', '3:100'], 'ECU2 is not listed while ECU1 holds 10');
       assert.deepEqual(rows('[Speed] > 7 and [Torque] > 7'), [], 'ECU1\'s speed and ECU2\'s torque are not mixed');
-      assert.deepEqual(rows('[Speed] > 7 and [Torque] < 7').filter((row) => !row.endsWith('300')), ['0:100', '3:100']);
-      assert.deepEqual(rows('[Speed] > 7 or [Torque] > 7').filter((row) => !row.endsWith('300')), ['0:100', '1:200', '3:100', '4:200']);
-      assert.deepEqual(rows('not [Speed] > 7').filter((row) => !row.endsWith('300')), ['1:200', '4:200'], '"not" of its own value');
-      assert.deepEqual(rows('[Speed] != 10').filter((row) => !row.endsWith('300')), ['1:200', '4:200']);
+      assert.deepEqual(rows('[Speed] > 7 and [Torque] < 7'), ['0:100', '3:100']);
+      assert.deepEqual(rows('[Speed] > 7 or [Torque] > 7'), ['0:100', '1:200', '3:100', '4:200']);
+      assert.deepEqual(rows('not [Speed] > 7'), ['1:200', '4:200'], '"not" of its own value');
+      assert.deepEqual(rows('[Speed] != 10'), ['1:200', '4:200']);
       assert.deepEqual(rows('[Speed]'), ['0:100', '1:200', '3:100', '4:200'], 'a name alone: rows that carry it');
-      assert.deepEqual(rows('[Speed] > 7 and [Door] == 1').filter((row) => !row.startsWith('2')), ['3:100'], 'with another frame\'s value');
+      assert.deepEqual(rows('[Speed] > 7 and [Door] == 1'), [], 'no row carries both');
+      assert.deepEqual(rows('[Speed] > 7 while [Door] == 1'), ['3:100'], 'with another frame\'s value');
     }
-    // With a frame field every row is looked at: a source's row still by its own values, another frame's by any of them.
-    assert.deepEqual(raw('[Speed] > 7 and dir == Rx'), ['0:100', '2:300', '3:100']);
-    assert.deepEqual(raw('[ECU2].[Speed] > 4 and dir == Rx'), ['1:200', '2:300', '3:100', '4:200'], 'one frame: as before');
+    assert.deepEqual(raw('[Speed] > 7 and dir == Rx'), ['0:100', '3:100']);
+    assert.deepEqual(raw('[ECU2].[Speed] > 4 and dir == Rx'), ['1:200', '4:200'], 'one frame: its rows only');
     assert.deepEqual(raw('[Speed] > 4 and id == 0x200'), ['1:200', '4:200']);
     assert.deepEqual(raw('[0x200].[Speed] > 4'), ['1:200', '4:200']);
   });
-});
-
-test('Signals of groups (MF4, Plugin) decide the rows that carry them; a row of both groups is decided by either', () => {
-  const lane = (id: string) => ({ runner: {} as ConditionRunner, signals: [{ id, name: 'Speed', frame: id }] }); const a = lane('a'); const b = lane('b');
-  const carried: Record<number, string[]> = { 0: ['a'], 1: ['b'], 2: ['a', 'b'], 3: [] };
-  const lanes = new ConditionLanes([a, b], (row, id) => carried[row].includes(id));
-  assert.deepEqual([0, 1, 2, 3].map((row) => lanes.ofRow(undefined, row).map((item) => item === a ? 'a' : 'b').join('')), ['a', 'b', 'ab', 'ab']);
-  assert.deepEqual([0, 1, 2].map((row) => lanes.ofCarried({ canId: 1 }, row).length), [1, 1, 2]);
 });
 
 test('"changes" and "for" keep each source\'s own state', async () => {

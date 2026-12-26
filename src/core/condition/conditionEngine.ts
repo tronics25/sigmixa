@@ -1,5 +1,5 @@
-import { conditionSignals, conditionUsesFrameFields, type CompareOperator, type ConditionNode, type ConditionOperand, type SignalOperand } from './conditionExpression';
-import { conditionClockComparisons, conditionTimeValues } from './conditionTime';
+import { conditionSignals, isFilter, walkCondition, type CompareOperator, type ConditionNode, type ConditionOperand, type SignalOperand } from './conditionExpression';
+import { conditionClockComparisons, conditionTimeValues, type ClockComparison } from './conditionTime';
 import { compareTimes, timeFromStart, timeTicks, timestampAtOrAfterTicks } from '../time/timeLiteral';
 import type { TimeReference } from '../time/timeFormat';
 
@@ -23,7 +23,7 @@ export interface ConditionFrame {
  * A Signal's value at a time: its last usable sample at or before that time ("held" until the next one, never
  * interpolated). Moving forward reads on from where it was; moving back finds the place again by binary search.
  */
-class HeldValue {
+class HeldValue implements HeldCell {
   /** Samples at or before `at` are `[0, cursor)`. */
   private cursor = 0; private at = -Infinity;
   value = Number.NaN; label: string | undefined; has = false;
@@ -59,182 +59,200 @@ class HeldValue {
   }
 }
 
-type Value = { readonly number?: number; readonly text?: string } | undefined;
+/** What a condition reads somewhere: a number, a text (a state name, a direction), or both; undefined when there is nothing to read. */
+export type ConditionValue = { readonly number?: number; readonly text?: string } | undefined;
 
 /**
- * Evaluates one condition at a series of times, in time order (a time may repeat). Keeps what `changes` and `for`
- * need between calls, so call `evaluate` once per time, oldest first.
+ * What a condition says: true (1), false (-1), or neither (0) when what it reads is not there. `not` turns the sign,
+ * `and` takes the lowest and `or` the highest, so "neither" never becomes true.
  */
-export class ConditionRunner {
-  private readonly held = new Map<string, HeldValue>();
-  private readonly holds = new Map<ConditionNode, { readonly since: number; readonly deadline: number }>();
-  private lastTime = -Infinity;
-  private clockComparisons?: ReturnType<typeof conditionClockComparisons>;
-  private nextClockTime = Infinity;
-  /** When the condition became true: the start of a `for` that holds, else the last evaluated time. */
-  since = Number.NaN;
+export type Truth = 1 | 0 | -1;
+export const truthOf = (value: boolean): Truth => value ? 1 : -1;
 
-  /** The log's clock: `time` is seconds from its measurement start, at the log's time resolution (`timeFromStart`). */
-  readonly timeReference: TimeReference | undefined;
-  private readonly rowHasSignal?: (rowIndex: number, signalId: string) => boolean;
-  /** The values compared with `time`, in seconds from the start, each read by how it is written (`conditionTimeValues`). */
-  private readonly timeValues: ReadonlyMap<ConditionOperand, number>;
+/** A comparison; neither when a side has nothing to read. */
+export function compareTruth(left: ConditionValue, operator: CompareOperator, right: ConditionValue): Truth {
+  return left && right ? truthOf(compare(left, operator, right)) : 0;
+}
 
-  /**
-   * `timeReference`: the log's clock, by which `time` and the times compared with it are read (none: the log's seconds);
-   * `timeEnd`: the log's last timestamp, by which a time of day past midnight is read (see `timestampOfTimeLiteral`).
-   */
-  constructor(private readonly node: ConditionNode, private readonly signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string) => ConditionSeries | undefined, options: {
-    readonly timeReference?: TimeReference;
-    readonly timeEnd?: number;
-    readonly rowHasSignal?: (rowIndex: number, signalId: string) => boolean;
-  } = {}) {
-    this.rowHasSignal = options.rowHasSignal;
-    this.timeReference = options.timeReference;
-    this.timeValues = conditionTimeValues(node, options.timeReference, options.timeEnd);
-    for (const operand of conditionSignals(node, false)) {
-      const id = signalIds.get(operand);
-      if (id === undefined || this.held.has(id)) continue;
-      const found = series(id);
-      if (found) this.held.set(id, new HeldValue(found, this.timeReference));
-    }
-  }
-
-  /**
-   * Also evaluate clock transitions between rows. RAW needs this for holds, and cannot read frame fields until its
-   * first frame. Table and Visualize pass no frame and start at the log's start.
-   */
-  scheduleClockFrom(time: number, firstFrame?: ConditionFrame): boolean {
-    if (firstFrame && !hasHold(this.node)) return false;
-    this.clockComparisons = conditionClockComparisons(this.node);
-    if (!this.clockComparisons.length) return false;
-    this.nextClockTime = firstFrame && conditionUsesFrameFields(this.node, false) ? firstFrame.timestamp : time;
-    return true;
-  }
-
-  /**
-   * The next sample, clock transition or `for` deadline, whichever comes first. Infinity when none remains.
-   */
-  nextTime(): number {
-    let next = this.nextClockTime; for (const value of this.held.values()) next = Math.min(next, value.nextTime());
-    for (const { deadline } of this.holds.values()) if (compareTimes(deadline, this.lastTime, this.timeReference) > 0) next = Math.min(next, deadline);
-    return next;
-  }
-
-  evaluate(time: number, frame?: ConditionFrame, rowIndex?: number): boolean {
-    if (compareTimes(time, this.lastTime, this.timeReference) < 0) this.holds.clear();
-    this.lastTime = time;
-    for (const value of this.held.values()) value.moveTo(time);
-    this.since = time;
-    const result = this.test(this.node, time, frame, rowIndex);
-    if (this.clockComparisons?.length) this.nextClockTime = this.clockChangeAfter(time, this.clockComparisons, frame);
-    if (this.node.kind === 'hold' && result) this.since = this.holds.get(this.node)?.since ?? time;
-    return result;
-  }
-
-  /**
-   * Evaluates every time before `time` at which the condition may change (each sample of the Signals it reads, and the
-   * moment a holding `for` is met), so a row asked for afterwards at `time` sees what happened between rows: a `for`
-   * that stopped holding in between starts again.
-   */
-  advanceBefore(time: number, previousFrame?: ConditionFrame, previousRowIndex?: number): void {
-    for (let next = this.nextTime(); compareTimes(next, time, this.timeReference) < 0; next = this.nextTime()) this.evaluate(next, previousFrame, previousRowIndex);
-  }
-
-  private clockChangeAfter(time: number, comparisons: ReturnType<typeof conditionClockComparisons>, frame?: ConditionFrame): number {
-    const reference = this.timeReference;
-    const now = timeFromStart(time, reference);
-    let next = Infinity;
-    for (const { other, operator, timeOnLeft } of comparisons) {
-      // Between rows, the other operand is held at its last value, provided it does not itself read the clock.
-      if (readsClock(other)) continue;
-      const value = this.value(other, frame);
-      const boundary = value?.number;
-      if (boundary === undefined || !Number.isFinite(boundary) || now > boundary) continue;
-      const matchesAt = (seconds: number): boolean => {
-        const clock = { number: seconds };
-        return timeOnLeft ? compare(clock, operator, value) : compare(value, operator, clock);
-      };
-      let ticks = timeTicks(boundary, undefined);
-      let candidate = timestampAtOrAfterTicks(ticks, reference);
-      let at = timeFromStart(candidate, reference);
-      if (at < boundary) {
-        candidate = timestampAtOrAfterTicks(ticks + 1, reference);
-        at = timeFromStart(candidate, reference);
-      }
-      if (compareTimes(candidate, time, reference) > 0 && matchesAt(at) !== matchesAt(now)) {
-        next = Math.min(next, candidate);
-      } else if (at === boundary) {
-        // Inclusive comparisons and equality can turn at the first representable instant past the boundary.
-        ticks = timeTicks(candidate, reference) + 1;
-        const after = timestampAtOrAfterTicks(ticks, reference);
-        if (compareTimes(after, time, reference) > 0 && matchesAt(timeFromStart(after, reference)) !== matchesAt(now)) next = Math.min(next, after);
-      }
-    }
-    return next;
-  }
-
-  /** True when the frame carries a sample of a Signal the condition reads (its value is taken from that frame). */
-  readsSignal(signalId: string): boolean { return this.held.has(signalId); }
-
-  private test(node: ConditionNode, time: number, frame?: ConditionFrame, rowIndex?: number): boolean {
-    switch (node.kind) {
-      case 'and': { let all = true; for (const item of node.items) if (!this.test(item, time, frame, rowIndex)) all = false; return all; }
-      case 'or': { let any = false; for (const item of node.items) if (this.test(item, time, frame, rowIndex)) any = true; return any; }
-      case 'not': return !this.test(node.item, time, frame, rowIndex);
-      case 'present': {
-        const id = this.signalIds.get(node.signal);
-        return id !== undefined && rowIndex !== undefined && this.rowHasSignal?.(rowIndex, id) === true;
-      }
-      case 'changes': { const held = this.heldOf(node.signal); return Boolean(held && compareTimes(held.changedAt, time, this.timeReference) === 0); }
-      case 'hold': {
-        // Every part is evaluated each time (not short-circuited), so each `for` sees every time.
-        const inner = this.test(node.item, time, frame, rowIndex);
-        if (!inner) { this.holds.delete(node); return false; }
-        let hold = this.holds.get(node);
-        if (!hold) {
-          const ticks = timeTicks(time, this.timeReference) + timeTicks(node.seconds, undefined);
-          hold = { since: time, deadline: timestampAtOrAfterTicks(ticks, this.timeReference) };
-          this.holds.set(node, hold);
-        }
-        return compareTimes(time, hold.deadline, this.timeReference) >= 0;
-      }
-      case 'compare': return compare(this.value(node.left, frame), node.operator, this.value(node.right, frame));
-    }
-  }
-
-  private heldOf(operand: SignalOperand): HeldValue | undefined { const id = this.signalIds.get(operand); return id === undefined ? undefined : this.held.get(id); }
-
-  private value(operand: ConditionOperand, frame?: ConditionFrame): Value {
-    switch (operand.kind) {
-      case 'number': return { number: this.timeValues.get(operand) ?? operand.value };
-      case 'time': { const value = this.timeValues.get(operand); return value === undefined ? undefined : { number: value }; }
-      case 'string': return { text: operand.value };
-      case 'signal': {
-        const id = this.signalIds.get(operand);
-        if (id === undefined) return { text: operand.name }; // Rx / Tx beside `dir`
-        const held = this.held.get(id); if (!held?.has) return undefined;
-        return { number: held.value, text: held.label };
-      }
-      case 'field':
-        if (operand.field === 'time') return { number: timeFromStart(this.lastTime, this.timeReference) };
-        if (!frame) return undefined;
-        return operand.field === 'id' ? { number: frame.canId } : operand.field === 'ch' ? { number: frame.channel } : operand.field === 'dlc' ? { number: frame.dlcCode } : { text: frame.direction };
-      case 'data': return frame && operand.index < frame.data.length ? { number: frame.data[operand.index] } : undefined;
-      case 'mask': {
-        const value = this.value(operand.value, frame)?.number; const mask = this.value(operand.mask, frame)?.number;
-        if (value === undefined || mask === undefined || !Number.isFinite(value) || !Number.isFinite(mask)) return undefined;
-        // Bits of whole numbers up to 2^53, without JavaScript's 32-bit `&`.
-        return { number: bitAnd(Math.trunc(value), Math.trunc(mask)) };
-      }
+/** Reads an operand: `signal` gives a Signal's value (or a direction name's), `frame` the fields, `seconds` the clock. */
+export function operandValue(operand: ConditionOperand, timeValues: ReadonlyMap<ConditionOperand, number>, signal: (operand: SignalOperand) => ConditionValue, frame: ConditionFrame | undefined, seconds: () => number): ConditionValue {
+  switch (operand.kind) {
+    case 'number': return { number: timeValues.get(operand) ?? operand.value };
+    case 'time': { const value = timeValues.get(operand); return value === undefined ? undefined : { number: value }; }
+    case 'string': return { text: operand.value };
+    case 'signal': return signal(operand);
+    case 'field':
+      if (operand.field === 'time') return { number: seconds() };
+      if (!frame || operand.field === 'tag' || operand.field === 'node') return undefined;
+      return operand.field === 'id' ? { number: frame.canId } : operand.field === 'ch' ? { number: frame.channel } : operand.field === 'dlc' ? { number: frame.dlcCode } : { text: frame.direction };
+    case 'data': return frame && operand.index < frame.data.length ? { number: frame.data[operand.index] } : undefined;
+    case 'mask': {
+      const value = operandValue(operand.value, timeValues, signal, frame, seconds)?.number; const mask = operandValue(operand.mask, timeValues, signal, frame, seconds)?.number;
+      if (value === undefined || mask === undefined || !Number.isFinite(value) || !Number.isFinite(mask)) return undefined;
+      // Bits of whole numbers up to 2^53, without JavaScript's 32-bit `&`.
+      return { number: bitAnd(Math.trunc(value), Math.trunc(mask)) };
     }
   }
 }
 
-function hasHold(node: ConditionNode): boolean {
-  if (node.kind === 'hold') return true;
-  if ('items' in node) return node.items.some(hasHold);
-  return node.kind === 'not' && hasHold(node.item);
+/**
+ * The first time after `time` at which a comparison with the running clock turns, everything else staying as it is;
+ * Infinity when none does.
+ */
+export function nextClockChange(time: number, comparisons: readonly ClockComparison[], valueOf: (operand: ConditionOperand) => ConditionValue, reference: TimeReference | undefined): number {
+  const now = timeFromStart(time, reference);
+  let next = Infinity;
+  for (const { other, operator, timeOnLeft } of comparisons) {
+    // Between rows, the other operand is held at its last value, provided it does not itself read the clock.
+    if (readsClock(other)) continue;
+    const value = valueOf(other);
+    const boundary = value?.number;
+    if (boundary === undefined || !Number.isFinite(boundary) || now > boundary) continue;
+    const matchesAt = (seconds: number): boolean => {
+      const clock = { number: seconds };
+      return timeOnLeft ? compare(clock, operator, value) : compare(value, operator, clock);
+    };
+    let ticks = timeTicks(boundary, undefined);
+    let candidate = timestampAtOrAfterTicks(ticks, reference);
+    let at = timeFromStart(candidate, reference);
+    if (at < boundary) {
+      candidate = timestampAtOrAfterTicks(ticks + 1, reference);
+      at = timeFromStart(candidate, reference);
+    }
+    if (compareTimes(candidate, time, reference) > 0 && matchesAt(at) !== matchesAt(now)) {
+      next = Math.min(next, candidate);
+    } else if (at === boundary) {
+      // Inclusive comparisons and equality can turn at the first representable instant past the boundary.
+      ticks = timeTicks(candidate, reference) + 1;
+      const after = timestampAtOrAfterTicks(ticks, reference);
+      if (compareTimes(after, time, reference) > 0 && matchesAt(timeFromStart(after, reference)) !== matchesAt(now)) next = Math.min(next, after);
+    }
+  }
+  return next;
+}
+
+/** A `for` that is running: since when, and from when on it holds. */
+export interface RunningHold { readonly since: number; readonly deadline: number }
+export function startHold(time: number, seconds: number, reference: TimeReference | undefined): RunningHold {
+  return { since: time, deadline: timestampAtOrAfterTicks(timeTicks(time, reference) + timeTicks(seconds, undefined), reference) };
+}
+
+/** A Signal's value as last received: what a condition at a point in time reads. */
+export interface HeldCell { readonly has: boolean; readonly value: number; readonly label?: string; readonly changedAt: number }
+
+/** What conditions at a point in time share, however many combinations of frames they are read with. */
+export interface MomentPlan {
+  readonly node: ConditionNode; readonly reference: TimeReference | undefined;
+  /** The values compared with `time`, in seconds from the start, each read by how it is written (`conditionTimeValues`). */
+  readonly timeValues: ReadonlyMap<ConditionOperand, number>;
+  readonly clock: readonly ClockComparison[];
+  /** The parts that only choose whose values are read (see `momentSources`): nothing is left to judge of them. */
+  readonly filters: ReadonlySet<ConditionNode>;
+}
+export function momentPlan(node: ConditionNode, reference?: TimeReference, end?: number): MomentPlan {
+  const filters = new Set<ConditionNode>(); walkCondition(node, (item) => { if (isFilter(item)) filters.add(item); });
+  return { node, reference, timeValues: conditionTimeValues(node, reference, end), clock: conditionClockComparisons(node), filters };
+}
+
+/**
+ * A condition at a point in time, over the values last received. Call `evaluate` in time order (a time may repeat): it
+ * keeps what `for` needs between calls.
+ */
+export class MomentCondition {
+  private readonly holds = new Map<ConditionNode, RunningHold>();
+  private time = -Infinity; private changing = false;
+  /** When the condition became true: the start of a `for` that holds, else the last evaluated time. */
+  since = Number.NaN;
+
+  /** `cells`: per Signal operand its value; one without a cell never has a value. */
+  constructor(private readonly plan: MomentPlan, private readonly cells: (operand: SignalOperand) => HeldCell | undefined, private readonly names: ReadonlySet<SignalOperand> = NO_OPERANDS) {}
+
+  /** The next time the answer may change by itself: the clock passes a written time, a `for` is met, or a change is over. */
+  nextEvent(): number {
+    const { reference, clock } = this.plan;
+    let next = clock.length && this.time > -Infinity ? nextClockChange(this.time, clock, (operand) => this.value(operand, undefined), reference) : Infinity;
+    for (const { deadline } of this.holds.values()) if (compareTimes(deadline, this.time, reference) > 0) next = Math.min(next, deadline);
+    return this.changing ? Math.min(next, timestampAtOrAfterTicks(timeTicks(this.time, reference) + 1, reference)) : next;
+  }
+
+  judge(time: number, frame?: ConditionFrame): Truth {
+    if (compareTimes(time, this.time, this.plan.reference) < 0) this.holds.clear();
+    this.time = time; this.since = time; this.changing = false;
+    const { node } = this.plan; const result = this.test(node, frame);
+    if (node.kind === 'hold' && result === 1) this.since = this.holds.get(node)?.since ?? time;
+    return result;
+  }
+
+  private test(node: ConditionNode, frame?: ConditionFrame): Truth {
+    if (!frame && this.plan.filters.has(node)) return 1;
+    switch (node.kind) {
+      // Every part is evaluated each time (not short-circuited), so each `for` sees every time.
+      case 'and': { let all: Truth = 1; for (const item of node.items) { const one = this.test(item, frame); if (one < all) all = one; } return all; }
+      case 'or': { let any: Truth = -1; for (const item of node.items) { const one = this.test(item, frame); if (one > any) any = one; } return any; }
+      case 'not': return -this.test(node.item, frame) as Truth;
+      case 'compare': return compareTruth(this.value(node.left, frame), node.operator, this.value(node.right, frame));
+      case 'changes': {
+        const held = this.cells(node.signal); if (!held?.has) return 0;
+        if (compareTimes(held.changedAt, this.time, this.plan.reference) !== 0) return -1;
+        this.changing = true; return 1;
+      }
+      case 'hold': {
+        const inner = this.test(node.item, frame);
+        if (inner !== 1) { this.holds.delete(node); return inner; }
+        let hold = this.holds.get(node);
+        if (!hold) { hold = startHold(this.time, node.seconds, this.plan.reference); this.holds.set(node, hold); }
+        return truthOf(compareTimes(this.time, hold.deadline, this.plan.reference) >= 0);
+      }
+      // Parts of rows, which a point in time has not (`momentProblem`).
+      case 'present': case 'frames': case 'text': case 'state': case 'while': return 0;
+    }
+  }
+
+  private value(operand: ConditionOperand, frame: ConditionFrame | undefined): ConditionValue {
+    return operandValue(operand, this.plan.timeValues, (signal) => {
+      if (this.names.has(signal)) return { text: signal.name }; // Rx / Tx beside `dir`
+      const held = this.cells(signal); return held?.has ? { number: held.value, text: held.label } : undefined;
+    }, frame, () => timeFromStart(this.time, this.plan.reference));
+  }
+}
+const NO_OPERANDS: ReadonlySet<SignalOperand> = new Set();
+
+/** A condition at a series of times over Signals' samples, as Visualize's search reads it. */
+export class ConditionRunner {
+  private readonly held: readonly HeldValue[];
+  private readonly condition: MomentCondition;
+  private clockFrom = Infinity;
+  /** The log's clock: `time` is seconds from its measurement start, at the log's time resolution (`timeFromStart`). */
+  readonly timeReference: TimeReference | undefined;
+
+  /**
+   * `series`: the samples each operand reads. `timeReference`: the log's clock, by which `time` and the times compared
+   * with it are read (none: the log's seconds); `timeEnd`: the log's last timestamp, by which a time of day past
+   * midnight is read (see `timestampOfTimeLiteral`).
+   */
+  constructor(node: ConditionNode, signalIds: ReadonlyMap<SignalOperand, string>, series: (signalId: string, operand: SignalOperand) => ConditionSeries | undefined, options: { readonly timeReference?: TimeReference; readonly timeEnd?: number } = {}) {
+    this.timeReference = options.timeReference;
+    const cells = new Map<SignalOperand, HeldValue>(); const names = new Set<SignalOperand>(); const made = new Map<ConditionSeries, HeldValue>();
+    for (const operand of conditionSignals(node, false)) {
+      const id = signalIds.get(operand); if (id === undefined) { names.add(operand); continue; }
+      const found = series(id, operand); if (!found) continue;
+      let held = made.get(found); if (!held) { held = new HeldValue(found, this.timeReference); made.set(found, held); }
+      cells.set(operand, held);
+    }
+    this.held = [...made.values()];
+    this.condition = new MomentCondition(momentPlan(node, options.timeReference, options.timeEnd), (operand) => cells.get(operand), names);
+  }
+
+  get since(): number { return this.condition.since; }
+  /** Evaluate from `time` on, also before the first sample: a condition may read only the clock. */
+  scheduleClockFrom(time: number): void { this.clockFrom = time; }
+  /** The next sample, clock transition or `for` deadline, whichever comes first. Infinity when none remains. */
+  nextTime(): number { let next = Math.min(this.clockFrom, this.condition.nextEvent()); for (const value of this.held) next = Math.min(next, value.nextTime()); return next; }
+  evaluate(time: number, frame?: ConditionFrame): boolean {
+    if (time >= this.clockFrom) this.clockFrom = Infinity;
+    for (const value of this.held) value.moveTo(time);
+    return this.condition.judge(time, frame) === 1;
+  }
 }
 
 function readsClock(operand: ConditionOperand): boolean {
@@ -248,7 +266,7 @@ function bitAnd(a: number, b: number): number {
   return (Math.floor(a / split) & Math.floor(b / split)) * split + (((a % split) & (b % split)) >>> 0);
 }
 
-export function compare(left: Value, operator: CompareOperator, right: Value): boolean {
+export function compare(left: ConditionValue, operator: CompareOperator, right: ConditionValue): boolean {
   if (!left || !right) return false;
   // A state name is compared as text (`[Gear] == "D"`); a value with no name never equals a name.
   if (left.text !== undefined && right.number === undefined || right.text !== undefined && left.number === undefined) {

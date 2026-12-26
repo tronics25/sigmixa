@@ -14,7 +14,7 @@ export function isMultiplexer(signal: ManualSignalDefinition): boolean {
 }
 
 export function compileFrameCondition(text: string, byName: ReadonlyMap<string, ManualSignalDefinition>) {
-  const node = parseCondition(text).node;
+  const node = parseCondition(text, { definition: true }).node;
   if (!node) return undefined;
   const operands = conditionSignals(node);
   if (!operands.length || operands.some(operand => operand.frame !== undefined || !byName.has(operand.name))) return undefined;
@@ -57,8 +57,8 @@ export function compileFrameCondition(text: string, byName: ReadonlyMap<string, 
 }
 
 export function renameFrameConditionSignal(text: string, before: string, after: string): string {
-  const references = conditionSignals(parseCondition(text).node).filter(operand => operand.frame === undefined && operand.name === before);
-  for (const reference of references.reverse()) text = text.slice(0, reference.start) + `[${after}]` + text.slice(reference.end);
+  const references = conditionSignals(parseCondition(text, { definition: true }).node).filter(operand => operand.frame === undefined && operand.name === before);
+  for (const reference of references.reverse()) text = text.slice(0, reference.start) + `[${after.replace(/\]/g, ']]')}]` + text.slice(reference.end);
   return text;
 }
 

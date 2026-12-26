@@ -1,14 +1,15 @@
-import { ConditionRunner, findIntervalsOfEach } from '../../core/condition/conditionEngine';
+import { ConditionRunner, findIntervalsOfEach, type Truth } from '../../core/condition/conditionEngine';
 import { compareTimes } from '../../core/time/timeLiteral';
 import type { TrajectoryData, TrajectoryDataRequest } from '../../core/trajectory/trajectoryData';
 /** Visualize's condition search stops after this many intervals. */
 export const CONDITION_SEARCH_LIMIT = 10_000;
-import { conditionUsesFrameFields, conditionUsesSignalPresence, parseCondition, type ConditionNode, type ConditionSignalName } from '../../core/condition/conditionExpression';
-import { conditionTimeError } from '../../core/condition/conditionTime';
+import { parseCondition, walkCondition, type ConditionNode, type ConditionSignalName } from '../../core/condition/conditionExpression';
+import { readCondition } from '../../core/condition/conditionCheck';
 import { logSpan } from '../../core/timeline/timeline';
-import { conditionCombinations, type ConditionCombination } from '../../core/condition/conditionCombinations';
-import { conditionCandidates, ConditionFrameMatcher, ConditionLanes, type ConditionLane } from '../../core/condition/conditionFrames';
-import { conditionSignalNames } from './conditionNames';
+import { conditionCombinations } from '../../core/condition/conditionCombinations';
+import { MomentSide, momentSeries, type ConditionLog } from '../../core/condition/conditionMoment';
+import { ConditionFrameMatcher, RowCondition } from '../../core/condition/conditionRows';
+import { conditionFrameNames, conditionSignalNames } from './conditionNames';
 import { decodedExplanation } from '../../core/manual/decodedExplanation';
 import { TraceIndex, type TraceSnapshot } from '../../core/frame/traceIndex';
 import type { LastFrameDto } from './rawLogProtocol';
@@ -47,7 +48,7 @@ import { frameActivation } from '../../core/manual/frameActivation';
 import type { CanFrame } from '../../core/frame/canFrame';
 import { formatCanId } from '../../core/frame/canId';
 import { BUS_EVENT_LABELS, BusEventList, busEventDetail, busEventOf, type BusEvent } from '../../core/frame/busEvent';
-import { busEventMatches, mergedSlice, monotonicRanks, type BusEventFilter } from '../../core/frame/busEventRows';
+import { busEventMatches, mergedSlice, monotonicRanks, type BusEventFilter, type EventMoments } from '../../core/frame/busEventRows';
 import { InMemorySignalStore, type SignalFrameRef } from '../../core/signal/signalStore';
 import { PluginFrameTags } from './pluginFrameTags';
 import { signalDefinitionFor } from '../../core/manual/manualDefinition';
@@ -97,6 +98,8 @@ const FIND_REQUEST_MS = 40;
 
 /** Where a find stands: matches found (all of them once `complete`), and the match gone to or the one at the row asked about. */
 export interface FindResult { readonly total: number; readonly complete: boolean; readonly index?: number; readonly row?: number }
+
+const NO_READING: { readonly names?: readonly ConditionSignalName[]; readonly moments?: EventMoments } = {};
 
 export class RawLogDocument implements vscode.CustomDocument {
   readonly store = new ChunkedFrameStore();
@@ -332,10 +335,10 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** Whether a frame (and a bus event, by its index in `busEvents.all()`) matches the find bar's search. */
   private findTests(find: FrameFilter): { readonly frame: (frame: CanFrame) => boolean; readonly event: (index: number) => boolean } {
     const matcher = this.findFrameTest(find);
-    const names = find.condition?.trim() ? this.conditionNames() : undefined; const end = this.wholeRange()?.end; const all = this.busEvents.all();
+    const { names, moments } = find.condition?.trim() ? this.eventReading() : NO_READING; const end = this.wholeRange()?.end; const all = this.busEvents.all();
     return {
       frame: (frame) => matcher(this.store.ordinalOf(frame) ?? -1, () => frame),
-      event: (index) => all[index] !== undefined && busEventMatches(all[index], find, names, this.reference, end),
+      event: (index) => all[index] !== undefined && busEventMatches(all[index], find, names, this.reference, end, moments),
     };
   }
 
@@ -381,7 +384,8 @@ export class RawLogDocument implements vscode.CustomDocument {
     const key = JSON.stringify([scoped ?? {}, find, filterContext.cacheKey, findContext.cacheKey, this.parsing ? 'parsing' : this.store.generation, this.busEvents.generation]);
     if (this.rawFindState?.key === key) return this.rawFindState;
     const listed = this.busEvents.length ? this.listedBusEvents(scoped) : [];
-    const scan = scoped?.busEvents ? undefined : new FrameFindScan(this.store, frameMatcher(frames, filterContext), this.findFrameTest(find, findContext), listed.length > 0);
+    const scan = scoped?.busEvents ? undefined : new FrameFindScan(this.store, frameMatcher(frames, filterContext), this.findFrameTest(find, findContext), listed.length > 0,
+      (ordinal, deadline) => [filterContext, findContext].every(({ condition }) => condition?.ready?.(ordinal, deadline) ?? true));
     this.rawFindState = { key, find, scan, listed };
     return this.rawFindState;
   }
@@ -463,9 +467,9 @@ export class RawLogDocument implements vscode.CustomDocument {
   private listedBusEvents(filter: BusEventFilter | undefined): number[] {
     const all = this.busEvents.all(); const listed: number[] = [];
     // The condition's Signals are resolved as for the frames, so a Signal named Rx or Tx is not read as a direction.
-    const names = filter?.condition?.trim() ? this.conditionNames() : undefined;
+    const { names, moments } = filter?.condition?.trim() ? this.eventReading() : NO_READING;
     const end = this.wholeRange()?.end;
-    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter, names, this.reference, end)) listed.push(index);
+    for (let index = 0; index < all.length; index++) if (busEventMatches(all[index], filter, names, this.reference, end, moments)) listed.push(index);
     return listed;
   }
 
@@ -897,9 +901,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** The Table shows only the rows this condition matches (empty: every row). */
   setTableCondition(text: string): void { this.tableCondition = text.trim(); }
   /**
-   * The Table rows the condition matches, as positions among all its rows; undefined without a condition. Signals are
-   * read at their last value at each row's time, and every change of them between rows is seen in time order (so `for`
-   * and `changes` do not miss what happened between the shown rows). An invalid condition matches no row (the screen says why).
+   * The Table rows the condition matches, as positions among all its rows; undefined without a condition. A row is judged
+   * as the RAW Log judges its frame, whatever columns are shown. An invalid condition matches no row (the screen says why).
    */
   private tablePositions(selectedIds: readonly string[], text = this.tableCondition): Uint32Array | undefined {
     return text ? finishSteps(this.tablePositionSteps(selectedIds, text)) : undefined;
@@ -911,25 +914,15 @@ export class RawLogDocument implements vscode.CustomDocument {
 
   private *tablePositionSteps(selectedIds: readonly string[], text: string): Generator<void, Uint32Array> {
     const cached = this.tablePositionCache.get(this.tablePositionKey(selectedIds, text)); if (cached) return cached;
-    const bounds = this.wholeRange();
-    const condition = this.conditionLanes(text, { kind: 'table', selectedIds: new Set(selectedIds) });
+    const matches = this.tableRowTest(text, new Set(selectedIds));
     const rows = this.signalStore.tableRows(selectedIds, this.scope);
     let positions = new Uint32Array(0);
-    if (condition) {
-      const { lanes, readsPresence, readsDirection } = condition; const several = lanes.lanes.length > 1;
-      if (bounds && rows.length) for (const { runner } of lanes.lanes) runner.scheduleClockFrom(readsPresence || readsDirection ? rows.time(0) : bounds.start);
+    if (matches) {
       const found = new Uint32Array(rows.length); let count = 0;
-      const previous = new Map<ConditionLane, { readonly row?: number; readonly frame?: CanFrame }>();
       for (let position = 0; position < rows.length; position++) {
-        const time = rows.time(position); const index = rows.index(position); const row = readsPresence ? index : undefined;
-        const received = readsDirection || several ? this.store.frame(rows.frameOrdinal(position)) : undefined; const frame = readsDirection ? received : undefined;
-        let matched = false;
-        for (const lane of lanes.ofRow(received, index)) {
-          const last = previous.get(lane); lane.runner.advanceBefore(time, last?.frame, last?.row);
-          if (lane.runner.evaluate(time, frame, row)) matched = true;
-          if (readsPresence || readsDirection) previous.set(lane, { row, frame });
-        }
-        if (matched) found[count++] = position;
+        const ordinal = rows.frameOrdinal(position); const index = rows.index(position);
+        while (!matches.ready(ordinal, index, performance.now() + 10)) yield;
+        if (matches.matches(ordinal, index)) found[count++] = position;
         if ((position + 1) % 4096 === 0) yield;
       }
       positions = count === found.length ? found : found.slice(0, count);
@@ -1551,7 +1544,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   }
 
   private queryContext(filter?: FrameFilter) {
-    const condition = filter?.condition?.trim() ? this.conditionMatcher(filter.condition) : undefined;
+    const condition = filter?.condition?.trim() ? this.conditionMatcher(filter.condition, filter.searchContent) : undefined;
     return {
       cacheKey: `project:${this.projectRevision}:display:${this.displayRevision}:e2e:${this.e2eEpoch}:${this.e2e.failureCount}${condition ? `:condition:${condition.key}` : ''}:time:${JSON.stringify(this.reference ?? null)}`,
       ...(condition?.matcher ? { condition: condition.matcher } : {}), timeReference: this.reference,
@@ -1571,52 +1564,91 @@ export class RawLogDocument implements vscode.CustomDocument {
    * The RAW rows a condition matches, made again when the definitions or the decoded values change. An invalid
    * condition matches no row (the screen shows why).
    */
-  private conditionMatcher(text: string): { readonly key: string; readonly matcher?: ConditionFrameMatcher } {
-    const bounds = this.wholeRange();
-    const source = JSON.stringify([text, this.projectRevision, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null, bounds]);
+  private conditionMatcher(text: string, searchContent: FrameFilter['searchContent']): { readonly key: string; readonly matcher?: ConditionFrameMatcher } {
+    const node = readCondition(text, 'raw', this.conditionElements(), this.reference, this.wholeRange()?.end).node;
+    let special = false; if (node) walkCondition(node, (item) => { special ||= item.kind === 'text' || item.kind === 'state'; });
+    const source = JSON.stringify([text, this.conditionKey(), special ? [searchContent, this.displayRevision, this.e2eEpoch, this.e2e.failureCount] : []]);
     const cached = this.conditionCache.get(source); if (cached) return cached;
-    const condition = this.conditionLanes(text, { kind: 'frame' });
-    let matcher: ConditionFrameMatcher | undefined;
+    const condition = node && RowCondition.of(node, this.conditionLog()); let matcher: ConditionFrameMatcher | undefined;
     if (condition) {
-      const candidates = condition.usesFrameFields ? undefined : conditionCandidates(
-        condition.signalIds.map((id) => this.signalStore.conditionSeries(id)).filter((item) => item !== undefined), this.store.size,
-      );
-      matcher = new ConditionFrameMatcher(condition.lanes, candidates, this.store.size, (ordinal) => this.store.frame(ordinal), bounds?.start);
+      const read = this.signalStore.rowReader(condition.signalIds); const context = this.queryContext({ searchContent }); const tests = new Map<ConditionNode, ReturnType<typeof frameMatcher>>();
+      condition.use({
+        read: (ordinal, signal) => read.readFrame(signal, ordinal), carries: (ordinal, signal) => read.carriesFrame(signal, ordinal), ordinalOf: (ordinal) => ordinal,
+        special: (item, ordinal, frame) => {
+          if (item.kind === 'state') return item.state === 'decoded' ? context.isDecoded(frame as CanFrame) : item.state === 'e2e' && context.isE2EFailure(frame as CanFrame);
+          let test = tests.get(item); if (!test) { test = frameMatcher({ search: item.value, searchRegex: item.regex, searchContent }, context); tests.set(item, test); }
+          return test?.(ordinal, () => frame as CanFrame) ?? true;
+        },
+      });
+      matcher = new ConditionFrameMatcher(condition, this.store.size, (ordinal) => this.store.frame(ordinal));
     }
     const made = { key: String(hashText(source)), matcher };
     this.conditionCache.set(source, made); if (this.conditionCache.size > 4) this.conditionCache.delete(this.conditionCache.keys().next().value!);
     return made;
   }
 
-  /**
-   * A condition's tree; undefined when it is empty or invalid, also when it compares `time` with a time this log cannot
-   * read (a clock time without a measurement start).
-   */
-  private readCondition(text: string, signalPresence: boolean): ConditionNode | undefined {
-    const { node } = parseCondition(text, { signalPresence });
-    return node && !conditionTimeError(node, this.reference, this.wholeRange()?.end) ? node : undefined;
-  }
+  /** What the answers of conditions depend on, besides their text. */
+  private conditionKey(): string { return JSON.stringify([this.projectRevision, this.signalStoreEpoch, this.signalStore.generation, this.signalStore.layout, this.store.generation, this.reference ?? null, this.wholeRange()]); }
 
-  private conditionRunner(node: ConditionNode, combination: ConditionCombination, rowHasSignal?: (row: number, id: string) => boolean): ConditionRunner {
-    const store = this.signalStore;
-    return new ConditionRunner(node, combination.ids, (id) => store.conditionSeries(id), { timeReference: this.reference, timeEnd: this.wholeRange()?.end, rowHasSignal });
-  }
-
-  /** A row condition over this log's Signals, read with each combination of frames; undefined when it is empty or invalid. */
-  private conditionLanes(text: string, rows: { readonly kind: 'frame' } | { readonly kind: 'table'; readonly selectedIds: ReadonlySet<string> }): { readonly lanes: ConditionLanes; readonly signalIds: readonly string[]; readonly usesFrameFields: boolean; readonly readsPresence: boolean; readonly readsDirection: boolean } | undefined {
-    const node = this.readCondition(text, true); if (!node) return undefined;
-    const fields = parseCondition(text).tokens.filter((token) => token.kind === 'field');
-    const readsDirection = fields.some((token) => token.text.toLowerCase() === 'dir');
-    if (rows.kind === 'table' && fields.some((token) => !/^(dir|time)$/i.test(token.text))) return undefined;
-    const combined = conditionCombinations([node], this.conditionNames()); if ('error' in combined) return undefined;
-    const store = this.signalStore;
-    const readsPresence = conditionUsesSignalPresence(node);
-    const carries = rows.kind === 'table' ? store.tableRowHasSignal.bind(store) : store.frameHasSignal.bind(store);
-    const rowHasSignal = !readsPresence ? undefined : rows.kind === 'table' ? (row: number, id: string) => rows.selectedIds.has(id) && carries(row, id) : carries;
+  /** The log as conditions read it. */
+  private conditionLog(): ConditionLog {
+    const store = this.store; const signals = this.signalStore; const range = this.wholeRange();
     return {
-      lanes: new ConditionLanes(combined.combinations.map((combination) => ({ runner: this.conditionRunner(node, combination, rowHasSignal), signals: combination.signals })), carries),
-      signalIds: [...new Set(combined.combinations.flatMap(({ signals }) => signals.map((signal) => signal.id)))], usesFrameFields: conditionUsesFrameFields(node), readsPresence, readsDirection,
+      count: store.size, canRefs: store.canRefs(), names: this.conditionElements(), reference: this.reference, start: range?.start ?? 0, end: range?.end,
+      frame: (ordinal) => store.frame(ordinal), ordinals: (ref) => store.ordinalsByCanRefs([ref]), series: (id) => signals.conditionSeries(id), reader: (ids) => signals.rowReader(ids),
     };
+  }
+
+  /** The last frame received at a time, for times asked in ascending order. */
+  private lastFrameAt(): (time: number) => number {
+    const store = this.store; let next = 0;
+    return (time) => { while (next < store.size && compareTimes(store.timestampAt(next), time, this.reference) <= 0) next++; return next - 1; };
+  }
+
+  /** Whether a Table row (`ordinal`: its frame, negative without one; `row`: its number in the store) matches, for rows asked for in their order. */
+  private tableRowTest(text: string, shown: ReadonlySet<string>): { ready(ordinal: number, row: number, deadline: number): boolean; matches(ordinal: number, row: number): boolean } | undefined {
+    const log = this.conditionLog(); const { node } = readCondition(text, 'table', log.names, log.reference, log.end);
+    const frames = node && RowCondition.of(node, log); if (!frames) return undefined;
+    // A Signal written alone asks for a value the Table shows; a comparison reads any Signal of the row.
+    const isShown = frames.signalIds.map((id) => shown.has(id)); const store = this.signalStore; const read = store.rowReader(frames.signalIds);
+    frames.use({ read: (ordinal, signal) => read.readFrame(signal, ordinal), carries: (ordinal, signal) => isShown[signal] && read.readFrame(signal, ordinal) !== undefined, ordinalOf: (ordinal) => ordinal });
+    const matcher = new ConditionFrameMatcher(frames, this.store.size, (ordinal) => this.store.frame(ordinal));
+    // Rows measured apart from frames (an MF4 log's measured values, a CSV file) follow each other in time.
+    let measured: RowCondition | undefined; let next = 0; let last = false;
+    const measure = (row: number, deadline: number): boolean => {
+      if (!measured) {
+        measured = RowCondition.of(node, log)!; const values = store.rowReader(measured.signalIds); const lastFrame = this.lastFrameAt(); let at = Number.NaN; let ordinal = -1;
+        measured.use({ read: (item, signal) => values.read(signal, item), carries: (item, signal) => isShown[signal] && values.carries(signal, item), ordinalOf: (_, time) => time === at ? ordinal : ordinal = lastFrame(at = time) });
+      }
+      for (let count = 1; next <= row; next++, count++) {
+        const group = store.rowGroup(next);
+        if (group !== undefined) { const time = store.rowTime(next); if (deadline !== Infinity && !measured.prepare(next, time, deadline)) return false; last = measured.matches(next, time, undefined, group.replace(/^mdf:/, '')); }
+        if (count % 4096 === 0 && next < row && performance.now() >= deadline) { next++; return false; }
+      }
+      return true;
+    };
+    return {
+      ready: (ordinal, row, deadline) => ordinal >= 0 ? matcher.ready(ordinal, deadline) : measure(row, deadline),
+      matches: (ordinal, row) => ordinal >= 0 ? matcher.matches(ordinal) : measure(row, Infinity) && last,
+    };
+  }
+
+  private eventReadingCache?: { readonly key: string; readonly names: readonly ConditionSignalName[]; readonly moments: EventMoments };
+  /** What a condition on bus events reads: the log's names, and its values at the time of each event. */
+  private eventReading(): { readonly names: readonly ConditionSignalName[]; readonly moments: EventMoments } {
+    const key = JSON.stringify([this.conditionKey(), this.busEvents.generation]); if (this.eventReadingCache?.key === key) return this.eventReadingCache;
+    const names = this.conditionElements();
+    const moments: EventMoments = (side) => {
+      let truths: Map<BusEvent, Truth> | undefined;
+      const read = () => {
+        const found = new Map<BusEvent, Truth>(); const combined = conditionCombinations([side], names); if ('error' in combined) return found;
+        const values = new MomentSide(side, combined.combinations, this.conditionLog()); const lastFrame = this.lastFrameAt();
+        for (const event of this.busEvents.all()) found.set(event, values.at(lastFrame(event.timestamp), event.timestamp));
+        return found;
+      };
+      return (event) => (truths ??= read()).get(event) ?? 0;
+    };
+    this.eventReadingCache = { key, names, moments }; return this.eventReadingCache;
   }
 
   /**
@@ -1626,9 +1658,10 @@ export class RawLogDocument implements vscode.CustomDocument {
    * condition is invalid.
    */
   async findConditionIntervals(search: { readonly start: string; readonly end?: string; readonly within?: number; readonly margin: number }, stopped: () => boolean): Promise<{ readonly intervals: { readonly start: number; readonly end: number; readonly frame?: string }[]; readonly truncated: boolean } | undefined> {
-    const start = this.readCondition(search.start, false); const end = search.end?.trim() ? this.readCondition(search.end, false) : undefined;
+    const log = this.conditionLog(); const read = (text: string) => readCondition(text, 'search', log.names, log.reference, log.end).node;
+    const start = read(search.start); const end = search.end?.trim() ? read(search.end) : undefined;
     if (!start || (search.end?.trim() && !end)) return undefined;
-    const combined = conditionCombinations(end ? [start, end] : [start], this.conditionNames()); if ('error' in combined) return undefined;
+    const combined = conditionCombinations(end ? [start, end] : [start], log.names); if ('error' in combined) return undefined;
     const { combinations } = combined;
     // The whole log: its frames, bus events and measured values (an MF4 log may have values after its last frame).
     const bounds = this.wholeRange();
@@ -1637,7 +1670,12 @@ export class RawLogDocument implements vscode.CustomDocument {
     // Samples reordered or replaced while searching would be read at the wrong places: the search stops (and is asked again).
     const store = this.signalStore; const layout = store.layout; const reference = this.reference;
     const changed = () => this.signalStore !== store || store.layout !== layout || this.reference !== reference;
-    const searches = combinations.map((combination) => ({ start: this.conditionRunner(start, combination), end: end && this.conditionRunner(end, combination), within, margin, range: this.scope, bounds, limit: CONDITION_SEARCH_LIMIT }));
+    const runners = (node: ConditionNode) => {
+      const series = momentSeries(node, log);
+      return (combination: typeof combinations[number]) => new ConditionRunner(node, combination.ids, series(combination), { timeReference: log.reference, timeEnd: log.end });
+    };
+    const startOf = runners(start); const endOf = end && runners(end);
+    const searches = combinations.map((combination) => ({ start: startOf(combination), end: endOf?.(combination), within, margin, range: this.scope, bounds, limit: CONDITION_SEARCH_LIMIT }));
     const result = await runScan(findIntervalsOfEach(searches, CONDITION_SEARCH_LIMIT), () => stopped() || changed());
     if (!result || changed()) return undefined;
     return { truncated: result.truncated, intervals: result.intervals.map(({ start, end, search }) => ({ start, end, ...(combinations.length > 1 ? { frame: combinations[search].frames.join(' · ') } : {}) })) };
@@ -1647,6 +1685,15 @@ export class RawLogDocument implements vscode.CustomDocument {
   conditionNames(project?: SigMixaProject, revision?: number): ConditionSignalName[] {
     if (project && revision !== undefined) this.setProject(project, revision);
     return conditionSignalNames(this.signalStore.catalog(), this.currentProject, new Set(this.signalStore.measuredSignalIds()));
+  }
+
+  private elementsCache?: { readonly key: string; readonly names: readonly ConditionSignalName[] };
+  /** Everything a condition may name: this log's Signals, and its received Frames with their tags and nodes. */
+  conditionElements(project?: SigMixaProject, revision?: number): readonly ConditionSignalName[] {
+    if (project && revision !== undefined) this.setProject(project, revision);
+    const key = JSON.stringify([this.projectRevision, this.signalStoreEpoch, this.signalStore.generation, this.store.generation]);
+    if (this.elementsCache?.key !== key) this.elementsCache = { key, names: [...this.conditionNames(), ...conditionFrameNames(this.store.canRefs(), (canId, extended) => lookupFrameDefinition(this.definitions, canId, extended), this.currentProject)] };
+    return this.elementsCache.names;
   }
 
   private scopedFilter(filter: FramePageQuery['filter']): FramePageQuery['filter'] {

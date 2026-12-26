@@ -1,0 +1,174 @@
+import test from 'node:test';
+import { strict as assert } from 'node:assert';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { RawLogDocument } from '../src/extension/editors/rawLogDocument';
+import { PluginRegistry } from '../src/core/plugin/pluginHost';
+import { emptyProject } from '../src/core/project/schema';
+import { conditionProblem } from '../src/webview/shared/conditionInput';
+import { rawBoxFilter, rawFrameFilter } from '../src/webview/raw/rawFormParts';
+
+const signal = (id: string, name: string, byteOffset: number, more = {}) => ({ id, name, unit: '', byteOffset, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'big', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 }, ...more });
+const frame = (id: string, name: string, canId: number, signals: readonly object[], more = {}) => ({ id, name, canId, extended: false, frameLength: 8, origin: { type: 'manual' }, signals, ...more });
+const FRAMES = [
+  frame('eec1', 'EEC1', 0x100, [signal('speed1', 'Speed', 0), signal('torque1', 'Torque', 1)], { tags: ['エンジン'], transmitter: 'ECU_A' }),
+  frame('eec2', 'EEC2', 0x200, [signal('speed2', 'Speed', 0), signal('torque2', 'Torque', 1)], { tags: ['エンジン', '重要'], transmitter: 'ECU_B' }),
+  frame('tcu', 'TCU', 0x300, [signal('gear', 'Gear', 0, { valueLabels: { 1: 'N', 2: 'D' } })], { tags: ['変速機'] }),
+  frame('speed', 'Speed', 0x400, [signal('x', 'X', 0)]),
+];
+type Line = readonly [time: number, channel: number, id: number, bytes: readonly number[], direction?: string] | string;
+interface Log { readonly doc: RawLogDocument; raw(text: string): number[]; box(text: string): number[]; table(text: string): number[]; find(text: string): number[]; tableFind(text: string): Promise<number>; csv(text: string): Promise<number>; search(text: string): Promise<unknown>; problem(text: string, place?: 'table' | 'search'): string | undefined }
+
+/** Rows are told by their time (every line has its own). */
+async function withLog(lines: readonly Line[], run: (log: Log) => Promise<void> | void, frames: readonly object[] = FRAMES): Promise<void> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-language-')); const file = path.join(root, 'run.asc');
+  const written = lines.map((line) => typeof line === 'string' ? line : `${line[0].toFixed(6)} ${line[1]} ${line[2].toString(16)} ${line[4] ?? 'Rx'} d 8 ${Array.from({ length: 8 }, (_, at) => (line[3][at] ?? 0).toString(16).padStart(2, '0')).join(' ')}`);
+  fs.writeFileSync(file, ['base hex timestamps absolute', ...written, ''].join('\n'));
+  const project = { ...emptyProject(), frames } as never; const doc = new RawLogDocument(vscode.Uri.file(file), file, project, 1, new PluginRegistry());
+  try {
+    await doc.whenReady(); const names = doc.conditionElements(project, 1);
+    const ids = frames.flatMap((item) => (item as { signals: { id: string }[] }).signals.map(({ id }) => id));
+    const page = (filter: object, find?: object) => doc.query({ offset: 0, limit: 1000, filter }, project, 1, find as never).rows as readonly { time: number; found?: boolean }[];
+    const filterOf = (text: string) => rawFrameFilter(rawBoxFilter(text, Number), 'decoded');
+    await run({
+      doc,
+      raw: (text) => page({ condition: text }).map((row) => row.time),
+      box: (text) => page(filterOf(text)).map((row) => row.time),
+      find: (text) => page({}, filterOf(text)).filter((row) => row.found).map((row) => row.time),
+      table: (text) => { doc.setTableCondition(text); try { return doc.signalTablePage(ids, 0, 1000).rows.map((row) => row.timestamp); } finally { doc.setTableCondition(''); } },
+      tableFind: async (text) => (await doc.signalTableFind(ids, text, undefined, 'count'))!.total,
+      csv: async (text) => { const out = path.join(root, 'out.csv'); await doc.prepareSignalCsv(ids, undefined, text)(out); return fs.readFileSync(out, 'utf8').trim().split(/\r?\n/).length - 1; },
+      search: async (text) => (await doc.findConditionIntervals({ start: text, margin: 0 }, () => false))?.intervals.map(({ start, end }) => [start, end]),
+      problem: (text, place) => conditionProblem(text, names, place === 'table' ? { frameFields: 'direction' } : place === 'search' ? { frameFields: false } : {})?.message,
+    });
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+}
+
+/** The rows of a condition, the same in the RAW Log, its box and find bar, the Table, its find and its CSV file. */
+async function same(log: Log, text: string, expected: readonly number[], rowsOnly = false): Promise<void> {
+  assert.equal(log.problem(text), undefined, `${text}: ${log.problem(text)}`);
+  assert.deepEqual(log.raw(text), expected, `RAW: ${text}`);
+  if (text !== 'frames') { assert.deepEqual(log.box(text), expected, `box: ${text}`); assert.deepEqual(log.find(text), expected, `find: ${text}`); }
+  if (rowsOnly) return;
+  assert.equal(log.problem(text, 'table'), undefined, text);
+  assert.deepEqual(log.table(text), expected, `Table: ${text}`);
+  assert.equal(await log.tableFind(text), expected.length, `Table find: ${text}`); assert.equal(await log.csv(text), expected.length, `CSV: ${text}`);
+}
+
+const LOG_A: readonly Line[] = [[1, 1, 0x300, [1]], [2, 1, 0x100, [60, 10]], [3, 1, 0x200, [40, 80]], [4, 1, 0x300, [2]], [5, 1, 0x100, [70, 90]], [6, 1, 0x400, [0]], [7, 2, 0x200, [80, 20]]];
+const EXAMPLES_A: readonly (readonly [string, readonly number[]])[] = [
+  ['[Speed]', [2, 3, 5, 6, 7]], ['[Speed(frame)]', [6]], ['[Speed(signal)]', [2, 3, 5, 7]], ['[Speed] > 50', [2, 5, 7]], ['not [Speed] > 50', [3]],
+  ['[EEC1].[Speed] > 50', [2, 5]], ['[EEC*].[Speed] > 50', [2, 5, 7]], ['not [EEC1]', [1, 3, 4, 6, 7]], ['time >= 3 and time <= 5', [3, 4, 5]], ['ch == 1 and [Speed] > 50', [2, 5]],
+  ['[EEC2(ch:2)]', [7]], ['tag == "エンジン"', [2, 3, 5, 7]], ['tag == "エンジン" and [Speed] > 50', [2, 5, 7]], ['[*(tag:エンジン)].[Speed] > 50', [2, 5, 7]],
+  ['tag == "エンジン" and tag == "重要"', [3, 7]], ['[*(tag:エンジン, tag:重要)]', [3, 7]], ['(tag == "重要" or tag == "変速機") and [Speed] > 50', [7]],
+  ['tag != "エンジン"', [1, 4, 6]], ['tag != "重要" and [Speed] > 50', [2, 5]], ['tag != "*"', [6]], ['tag == "エン*"', [2, 3, 5, 7]],
+  ['[Speed] > 50 and [Torque] > 50', [5]], ['[Speed] > 50 or [Gear] == 2', [2, 4, 5, 7]], ['[Speed] > 50 and [Gear] == 2', []], ['[Speed] > 50 while [Gear] == 2', [5, 7]],
+  ['[EEC1] while [Gear] == 2', [5]], ['[EEC1] while not [Gear] == 2', [2]], ['not ([EEC1] while [Gear] == 2)', [1, 2, 3, 4, 6, 7]], ['frames while [Gear] == 2', [4, 5, 6, 7]],
+  ['frames while [Gear] == 2 for 2s', [6, 7]], ['frames while [Speed] > 50 and [Gear] == 2', [4, 5, 6, 7]], ['ch == 1 while [Gear] == 2', [4, 5, 6]], ['tag == "エンジン" while [Gear] == 2', [5, 7]],
+  ['[EEC1] while ch == 2 and [Gear] == 2', []], ['[EEC1] while time >= 3 and time <= 5', [5]], ['[EEC1].[Speed] > [EEC2].[Speed]', []],
+  ['([EEC1] or [EEC2]) while [EEC1].[Speed] > [EEC2].[Speed]', [3, 5]], ['[EEC2] while [EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]', [7]],
+];
+
+test('the agreed examples of the condition language: the same rows in the RAW Log, the Table, both finds and the CSV file', async () => {
+  await withLog(LOG_A, async (log) => { for (const [text, expected] of EXAMPLES_A) await same(log, text, expected); });
+});
+
+const LOG_B: readonly Line[] = [[1, 1, 0x100, [60]], [2, 1, 0x300, [2]], [3, 1, 0x100, [70]], [4, 1, 0x300, [2]], [5, 1, 0x100, [40]], [6, 1, 0x300, [2]]];
+test('two frames in turn: a row is judged by itself, and `while` by the values received up to it', async () => {
+  await withLog(LOG_B, async (log) => {
+    for (const [text, expected] of [
+      ['dlc == 8 and [Speed] > 50', [1, 3]], ['not ch == 2 and [Speed] > 50', [1, 3]], ['dir == Rx and [Speed] > 50 for 500ms', [3]], ['[Speed] > 50 or [Gear] == 3', [1, 3]],
+      ['dlc == 8 and not [Gear] == 3', [2, 4, 6]], ['[Speed] > 50', [1, 3]], ['[Speed] > 50 and [Gear] == 2', []], ['([Speed] or [Gear]) while [Speed] > 50 and [Gear] == 2', [2, 3, 4]],
+      ['id == 0x100 while [Gear] == 2', [3, 5]], ['[Speed] while [Gear] == 2', [3, 5]], ['([Speed] or [Gear]) while [Speed] > [Gear]', [2, 3, 4, 5, 6]],
+    ] as const) await same(log, text, expected);
+    assert.deepEqual(await log.search('[Speed] > 50 and [Gear] == 2'), [[2, 5]], 'Visualize: both hold at the same time');
+  });
+});
+
+test('names: options, wildcards, CAN IDs, nodes and literal brackets', async () => {
+  const frames = [
+    ...FRAMES, frame('left', 'エンジン(左)', 0x500, [signal('l', 'Oil', 0)], { tags: ['X(左)'] }), frame('literal', 'Status(extended)', 0x501, [signal('s', 'A]B', 0)]), frame('ext', 'Status', 0x18f00400, [signal('e', 'Oil', 0)], { extended: true }),
+    frame('star', 'EEC*', 0x502, [signal('st', 'tag', 0)]),
+  ];
+  const lines: Line[] = [...LOG_A, [8, 1, 0x500, [1]], [9, 1, 0x501, [2]], '10.000000 1 18F00400x Rx d 8 03 00 00 00 00 00 00 00', [11, 1, 0x502, [9]], [12, 1, 0x600, [1]], [13, 2, 0x100, [10, 1], 'Tx']];
+  await withLog(lines, async (log) => {
+    for (const [text, expected] of [
+      ['[エンジン(左)]', [8]], ['[エンジン*].[Oil] > 0', [8]], ['[*(tag:X(左))]', [8]], ['[Status(extended)()]', [9]], ['[Status(extended)]', [10]], ['[Status*(standard)]', [9]], ['[Status*(extended)]', [10]],
+      ['[A]]B] == 2', [9]], ['[18F00400].[Oil] == 3', [10]], ['[100]', [2, 5, 13]], ['[0x100]', [2, 5, 13]], ['[*(id:100)]', [2, 5, 13]], ['[*(id:18F00400)]', [10]], ['[*(id:100x)].[Speed] > 1', undefined],
+      ['[*(pgn:F004)]', [10]], ['[*(sa:00, extended)]', [10]], ['[EEC1(dir:tx)]', [13]], ['[EEC1(CH:2, dir:TX)]', [13]], ['[EEC*]', [11]], ['[eec*].[Speed] > 50', [2, 5, 7]], ['[tag] == 9', [11]],
+      ['node == "ECU_A"', [2, 5, 13]], ['node == "ecu_*"', [2, 3, 5, 7, 13]], ['[*(node:ECU_B)]', [3, 7]], ['tag != "*" and id == 0x600', [12]], ['[*] and not tag == "*"', [6, 9, 10, 11]], ['id == 256', [2, 5, 13]],
+      ['[Gear] == "D"', [4]], ['[Gear] == "D*"', []], ['frames and id == 0x600', [12]], ['FRAMES WHILE [Gear] == 2 and time > 10', [11, 12, 13]],
+    ] as const) if (expected) await same(log, text, expected, text.includes('0x600') || text.startsWith('FRAMES')); else assert.match(log.problem(text) ?? '', /fits the options/);
+  }, frames);
+});
+
+test('errors say what to write instead', async () => {
+  await withLog(LOG_A, (log) => {
+    for (const [text, message] of [
+      ['[EEC1(ch:1, ch:2)]', /ch once.*\[EEC1\(ch:1\)\] or \[EEC1\(ch:2\)\]/], ['[EEC1].[Speed(ch:1)] > 1', /\[EEC1\(ch:1\)\]\.\[Speed\]/], ['[EEC1(extend)]', /\(extend\): not an option of \[EEC1\].*standard, extended/],
+      ['[エンジン]', /tag == "エンジン"/], ['tag > 5', /== or != only.*\[tag\] > 5/], ['[EEC1(frame)] > 5', /is a Frame, which has no value/], ['[Speed] > "a"', /no order/], ['[EEC1] for 3s', /"for" needs a value condition/],
+      ['ch == 1 for 3s', /"for" needs a value condition/], ['[Speed] > 1 or ch == 1 for 3s', /every side/], ['[EEC1] while ch == 1', /needs a value condition.*use "and".*ch == 1/], ['[EEC1] while dlc == 8', /on the left.*dlc == 8 while/],
+      ['[EEC1] and while [Gear] == 2', /Remove "and"/], ['while [Gear] == 2', /frames while \[Gear\] == 2/], ['[(tag:X)]', /\[\*\(tag:X\)\] or tag == "X"/], ['[EEC1(id:0x)]', /id:100/], ['[EEC1] while [Gear] == 2 while [Gear] == 1', /once/],
+      ['([EEC1] while [Gear] == 2) for 3s', /cannot be put/], ['[EEC1] while ([EEC2] while [Gear] == 2)', /another "while"/], ['[EEC1] while [Gear] == 2 or ch == 1', /every side of "or"/], ['[EEC1] while "abc"', /left of "while"/],
+      ['frames > 5', /\[frames\]/], ['tag == 5', /quotes/], ['[Nothing] > 5', /not in this log/],
+    ] as const) assert.match(log.problem(text) ?? 'no problem', message, text);
+    assert.match(log.problem('[EEC1] while [Gear] == 2', 'search') ?? '', /write only the condition: \[Gear\] == 2/);
+    assert.match(log.problem('[EEC1]', 'search') ?? '', /condition on a value/); assert.equal(log.problem('tag == "エンジン" and [Speed] > 50', 'search'), undefined);
+    assert.match(log.problem('"abc" or [Speed] > 1', 'table') ?? '', /RAW Log rows only/); assert.equal(log.problem('"abc" or [Speed] > 1'), undefined);
+  });
+});
+
+test('`changes` and `for` follow the rows of one frame, channel and direction; a row without the Signal does not end them', async () => {
+  const mux = frame('mux', 'Mux', 0x100, [signal('m', 'Page', 0, { multiplexing: { type: 'multiplexer' } }), signal('a', 'A', 1, { multiplexing: { type: 'conditional', ranges: [{ from: 0, to: 0 }] } }), signal('b', 'B', 1, { multiplexing: { type: 'conditional', ranges: [{ from: 1, to: 1 }] } })], { multiplexing: true });
+  await withLog([[0, 1, 0x100, [0, 5]], [1, 1, 0x100, [1, 0]], [2, 1, 0x100, [0, 5]], [2.5, 2, 0x100, [0, 0]], [3, 1, 0x100, [1, 0]], [4, 1, 0x100, [0, 6]], [4.5, 2, 0x100, [0, 0]], [5, 1, 0x100, [0, 0]], [6, 1, 0x100, [0, 7]], [7, 1, 0x100, [0, 7], 'Tx']], async (log) => {
+    await same(log, '[A] > 0', [0, 2, 4, 6, 7]); await same(log, 'not [A] > 0', [2.5, 4.5, 5]);
+    await same(log, '[A] > 0 for 2s', [2, 4]); await same(log, '[A] changes', [4, 5, 6]); await same(log, 'not [A] changes', [0, 2, 2.5, 4.5, 7]);
+    await same(log, '([A] > 0 and time >= 1) for 2s', [4]);
+    await same(log, '[Mux] while [A] > 0', [0, 1, 2, 4, 6, 7]); await same(log, '[Mux] while ch == 1 and [A] > 0', [0, 1, 2, 2.5, 3, 4, 4.5, 6, 7]);
+    await same(log, '[Mux] while [A] changes', [2.5, 4, 4.5, 6]); await same(log, '[Mux] while ch == 2 and [A] == 0 for 2s', [4.5, 5, 6, 7]);
+    assert.deepEqual(await log.search('ch == 2 and [A] == 0'), [[2.5, 7]]); assert.deepEqual(await log.search('dir == Tx and [A] == 7'), [[7, 7]]);
+  }, [mux]);
+});
+
+test('names that stand for several Signals: one at a time for the whole expression, and frames are never mixed', async () => {
+  const wheels = frame('w', 'Wheels', 0x100, [signal('w1', 'WheelL', 0), signal('w2', 'WheelR', 1)]);
+  await withLog([[1, 1, 0x100, [10, 90]], [2, 1, 0x100, [50, 1]], [3, 1, 0x100, [1, 1]]], async (log) => {
+    await same(log, '[Wheel*] > 5', [1, 2]); await same(log, '[Wheel*] > 5 and [Wheel*] < 20', [1]); await same(log, '[Wheel*] > 40 and [Wheel*] < 60', [2]); await same(log, 'not [Wheel*] > 5', [2, 3]); await same(log, 'data[0] == [WheelL]', [1, 2, 3]);
+  }, [wheels]);
+  await withLog(LOG_A, async (log) => { await same(log, 'frames while [Speed] > 65 and [Torque] < 50', [7]); await same(log, 'frames while [Speed] > 50 and [Torque] > 50', [5, 6, 7]); });
+});
+
+test('bus events: no frames, with a time, channel and text of their own', async () => {
+  const lines: Line[] = [...LOG_A.slice(0, 5), '5.500000 1 ErrorFrame', ...LOG_A.slice(5)];
+  await withLog(lines, async (log) => {
+    for (const [text, expected] of [
+      ['(frames or bus events) while [Gear] == "D"', [4, 5, 5.5, 6, 7]], ['ch == 1 while [Gear] == 2', [4, 5, 5.5, 6]], ['[EEC1] while [Gear] == 2', [5]], ['frames while [Gear] == 2', [4, 5, 6, 7]], ['bus events while [Gear] == 1', []],
+      ['ch == 1 or [Speed] > 75', [1, 2, 3, 4, 5, 5.5, 6, 7]], ['not [EEC1]', [1, 3, 4, 6, 7]], ['not id == 0x100', [1, 3, 4, 6, 7]], ['"error" or [Speed] > 75', [5.5, 7]], ['not frames', [5.5]], ['bus events or [Gear] == 1', [1, 5.5]],
+    ] as const) await same(log, text, expected, true);
+    assert.deepEqual(log.box('bus events'), [5.5]); assert.deepEqual(log.box('frames'), [], '`frames` alone in the box is a keyword');
+    assert.equal(log.doc.signalTablePage(['gear'], 0, 10).total, 2);
+  });
+});
+
+test('the RAW box takes no part out of an expression with `while`', async () => {
+  await withLog(LOG_A, (log) => {
+    for (const text of ['ch == 1 and [EEC1] while [Gear] == 2 and time >= 5', '[EEC1] while ch == 1 and [Gear] == 2', 'time >= 2 and frames while [Gear] == 2 for 1s', '[EEC1] while [Gear] == 2 and ch == 1 and time <= 6']) {
+      assert.deepEqual(rawBoxFilter(text, Number), { condition: text }); assert.deepEqual(log.box(text), log.raw(text), text);
+    }
+    assert.deepEqual(rawBoxFilter('([EEC1] while [Gear] == 2) and ch == 1', Number), { condition: '([EEC1] while [Gear] == 2)', channel: 1 });
+    assert.deepEqual(log.box('([EEC1] while [Gear] == 2) and ch == 1'), [5]);
+  });
+});
+
+test('measured values without frames: every Table row is one of `frames`, and conditions read the values of the row', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-measured-')); const file = path.join(root, 'run.csv');
+  fs.writeFileSync(file, ['Time,Speed,Gear', '1,60,1', '2,70,', '3,40,2', '4,80,', '5,90,3', ''].join('\n'));
+  const doc = new RawLogDocument(vscode.Uri.file(file), file, emptyProject(), 1, new PluginRegistry());
+  try {
+    await doc.whenReady(); const ids = doc.conditionNames().map(({ id }) => id);
+    const rows = (text: string) => { doc.setTableCondition(text); return doc.signalTablePage(ids, 0, 100).rows.map((row) => row.timestamp); };
+    for (const [text, expected] of [['frames', [1, 2, 3, 4, 5]], ['[Speed] > 50', [1, 2, 4, 5]], ['not [Gear] == 2', [1, 5]], ['[Speed] > 50 and [Gear] == 2', []], ['[Speed] > 50 while [Gear] == 2', [4]], ['[Speed] > 50 for 1s', [2, 5]], ['frames while [Gear] >= 2 for 1s', [4, 5]], ['[Gear] changes', [3, 5]], ['id == 1 or [Speed] == 40', [3]]] as const) assert.deepEqual(rows(text), expected, text);
+  } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});

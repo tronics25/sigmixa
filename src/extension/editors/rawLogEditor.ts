@@ -239,7 +239,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'signalTableCondition') {
         document.setTableCondition(message.condition);
       } else if (message.type === 'conditionNamesRequest') {
-        void send({ type: 'conditionNames', names: document.conditionNames(sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision) });
+        void send({ type: 'conditionNames', names: document.conditionElements(sourceProject(this.projectStore, document.uri), this.projectStore.analysisRevision) });
       } else if (message.type === 'signalCatalogRequest') {
         const allDefinitions = document.signalCatalog();
         const definitions = message.view === 'table'

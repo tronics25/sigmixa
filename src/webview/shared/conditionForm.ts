@@ -1,4 +1,4 @@
-import { referencedSignals, type ConditionSignalName } from '../../core/condition/conditionExpression';
+import { bracketEnd, parseCondition, referencedElement, type ConditionSignalName } from '../../core/condition/conditionExpression';
 import { CONDITION_OPERATORS, sharedName, signalWritings } from './conditionCompletion';
 import type { ConditionInput } from './conditionInput';
 import { t } from './i18n';
@@ -7,14 +7,19 @@ type ConditionJoiner = 'and' | 'or';
 type JoinedConditionPart = { readonly text: string; readonly joiner?: ConditionJoiner };
 type ConditionHold = { readonly value: string; readonly unit: 's' | 'ms' };
 
+const WHILE = /while(?![\w\u00c0-\uffff.])/iy;
+
 /** A top-level term, with its preceding operator and its location in the input. */
 export interface ConditionPart extends JoinedConditionPart {
   readonly start: number;
   readonly end: number;
 }
 
-/** Separates the terms outside brackets, quotes, RAW regex keywords, and parentheses. */
-export function splitConditionParts(text: string): { readonly parts: readonly ConditionPart[]; readonly or: boolean; readonly complete: boolean } {
+/**
+ * Separates the terms outside brackets, quotes, RAW regex keywords, and parentheses. A text with a `while` of its own is
+ * one part (`whole`): its terms belong to one side or the other, and none may be taken out.
+ */
+export function splitConditionParts(text: string): { readonly parts: readonly ConditionPart[]; readonly or: boolean; readonly complete: boolean; readonly whole?: true } {
   const parts: ConditionPart[] = [];
   let joiner: ConditionJoiner | undefined;
   let or = false; let complete = true; let depth = 0; let from = 0; let index = 0;
@@ -26,7 +31,7 @@ export function splitConditionParts(text: string): { readonly parts: readonly Co
   };
   while (index < text.length) {
     const char = text[index];
-    if (char === '[') { const close = text.indexOf(']', index + 1); index = close < 0 ? text.length : close + 1; continue; }
+    if (char === '[') { const close = bracketEnd(text, index); index = close < 0 ? text.length : close; continue; }
     if (char === '"' || char === "'") {
       let at = index + 1;
       while (at < text.length && text[at] !== char) at += char === '"' && text[at] === '\\' ? 2 : 1;
@@ -39,6 +44,10 @@ export function splitConditionParts(text: string): { readonly parts: readonly Co
     }
     if (char === '(') { depth++; index++; continue; }
     if (char === ')') { depth = Math.max(0, depth - 1); index++; continue; }
+    if (depth === 0 && (char === 'w' || char === 'W') && !/[\w\u00c0-\uffff.]/.test(text[index - 1] ?? '')) {
+      WHILE.lastIndex = index;
+      if (WHILE.test(text)) { const body = text.trim(); const start = text.length - text.trimStart().length; return { parts: [{ text: body, start, end: start + body.length }], or: false, complete: true, whole: true }; }
+    }
     if (depth === 0 && (/\s/.test(char) || char === '&' || char === '|')) {
       separator.lastIndex = index;
       const match = separator.exec(text);
@@ -65,11 +74,13 @@ export function splitConditionHold(text: string): { readonly body: string; reado
 
 /** A Signal row with a comparison, changes, or a bare name when the view supports presence. */
 export function parseSignalPart(text: string, signalPresence = false): { readonly signal: string; readonly operator: string; readonly value: string } | undefined {
-  const match = /^(\[[^\]]*\](?:\.\[[^\]]*\])?)\s*(?:(>=|<=|==|!=|>|<)\s*([\s\S]*)|(changes))?$/i.exec(text.trim());
+  const match = /^(\[(?:[^\]]|\]\])*\](?:\.\[(?:[^\]]|\]\])*\])?)\s*(?:(>=|<=|==|!=|>|<)\s*([\s\S]*)|(changes))?$/i.exec(text.trim());
   if (!match || (!signalPresence && !match[2] && !match[4])) return undefined;
   const value = match[3]?.trim() ?? '';
   const quoted = /^(?:"[^"]*"|'[^']*')$/.test(value);
-  if (match[2] && !quoted && /\s(and|or|for|changes)\s|[()&|]/i.test(` ${value} `)) return undefined;
+  if (match[2] && !quoted && /\s(and|or|for|changes|while)\s|[()&|]/i.test(` ${value} `)) return undefined;
+  // Options and `*` are edited in the box: the form has no fields for them.
+  if (/[(*]/.test(match[1])) { const { node } = parseCondition(match[1], { signalPresence: true }); if (node?.kind !== 'present' || node.signal.options || /\*/.test(match[1])) return undefined; }
   return { signal: match[1], operator: match[4] ? 'changes' : match[2] ?? '', value };
 }
 
@@ -207,10 +218,10 @@ export class ConditionForm {
     // A typed RAW hold across frame fields must stay intact. The form's hold applies to Signal rows.
     const signalHold = body.complete && body.parts.length > 0 && body.parts.every((part) => parseSignalPart(part.text, signalPresence));
     this.hold = !owner || signalHold ? outer.hold : undefined;
-    const { parts, or, complete } = outer.hold && !this.hold ? splitConditionParts(text) : body;
+    const { parts, or, complete, whole } = outer.hold && !this.hold ? splitConditionParts(text) : body;
     this.rows = [];
     const rows = parts.map((part) => conditionRow(part, signalPresence));
-    this.uneditableOr = or && (!complete || rows.some((row) => row.kind !== 'signal'));
+    this.uneditableOr = whole ? !owner?.claim(text, true, false) : or && (!complete || rows.some((row) => row.kind !== 'signal'));
     this.locked = !or && owner?.fits?.(parts.map((part) => part.text)) === false;
     if (!this.uneditableOr && !this.locked) {
       if (or) this.rows = rows;
@@ -342,7 +353,7 @@ export class ConditionForm {
     const groups = new Map<string, HTMLOptGroupElement>(); let found = false;
     const { own, shared } = signalWritings(names); const listed = new Set<object>();
     // What is written now stands for the option of the same Signals, however it is written.
-    const written = current ? referencedSignals(current, names) : [];
+    const { signals: written, frames } = current ? referencedElement(current, names) : { signals: [], frames: [] };
     const isWritten = (signals: readonly ConditionSignalName[]) => signals.length === written.length && signals.every((item) => written.includes(item));
     const add = (name: string, insert: string, heading: string, selected: boolean) => {
       let group = groups.get(heading); if (!group) { group = document.createElement('optgroup'); group.label = heading || t('Signals', 'シグナル'); groups.set(heading, group); select.appendChild(group); }
@@ -356,7 +367,7 @@ export class ConditionForm {
     }
     // Some of a name's frames (a Frame name two CAN IDs share, beside a third frame): no choice of the list.
     if (written.length && !found) { const some = sharedName(written, own, current); add(written[0].name, current, some.frames, true); }
-    if (current && !found) select.insertBefore(new Option(`${current} ⚠`, current, true, true), select.firstChild);
+    if (current && !found) select.insertBefore(new Option(frames.length ? current : `${current} ⚠`, current, true, true), select.firstChild);
     return select;
   }
 }

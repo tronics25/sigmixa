@@ -149,8 +149,9 @@ test('Table find: the rows of the Table\'s condition the find\'s condition match
     const ids = ['speed', 'pressed'];
     doc.setTableCondition('[Brake].[Pressed] == 1');
     const shown = doc.signalTablePage(ids, 0, 2000) as { total: number; rows: readonly { timestamp: number }[] };
-    const go = (from: number | undefined, direction: 'first' | 'next' | 'previous') => doc.signalTableFind(ids, '[Speed] > 190', from, direction);
-    assert.equal(doc.signalTablePage(ids, 0, 20, '[Speed] > 190').found, undefined, 'paging does not evaluate the find');
+    const query = 'frames while [Speed] > 190';
+    const go = (from: number | undefined, direction: 'first' | 'next' | 'previous') => doc.signalTableFind(ids, query, from, direction);
+    assert.equal(doc.signalTablePage(ids, 0, 20, query).found, undefined, 'paging does not evaluate the find');
     const first = (await go(undefined, 'first'))!;
     assert.ok(first.total > 0 && first.total < shown.total, `${first.total} of ${shown.total}`);
     const rows = [first.row!];
@@ -159,12 +160,13 @@ test('Table find: the rows of the Table\'s condition the find\'s condition match
       assert.equal(result.index, rows.length);
       rows.push(result.row!);
     }
-    const page = doc.signalTablePage(ids, 0, 2000, '[Speed] > 190');
+    const page = doc.signalTablePage(ids, 0, 2000, query);
     assert.deepEqual([...page.found!], rows, 'the page marks the rows the find goes to');
     assert.equal((await go(rows[0], 'previous'))?.row, rows.at(-1));
-    assert.deepEqual(await doc.signalTableFind(ids, '[Speed] > 190', rows[1], 'count'), { total: rows.length, complete: true, index: 1 });
+    assert.deepEqual(await doc.signalTableFind(ids, query, rows[1], 'count'), { total: rows.length, complete: true, index: 1 });
     doc.setTableCondition('');
-    assert.equal((await doc.signalTableFind(ids, '[Speed] > 190', 0, 'first'))?.total, 50, 'without the Table\'s condition: 45 Engine rows and 5 Brake rows while Speed is over 190');
+    assert.equal((await doc.signalTableFind(ids, '[Speed] > 190', 0, 'first'))?.total, 45, 'without the Table\'s condition: the Engine rows');
+    assert.equal((await doc.signalTableFind(ids, query, 0, 'first'))?.total, 50, '45 Engine rows and 5 Brake rows while Speed is over 190');
     assert.equal((await doc.signalTableFind(ids, '[Speed] >', 0, 'first'))?.total, 0, 'an invalid search finds nothing');
   } finally { done(); }
 });

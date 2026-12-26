@@ -37,7 +37,7 @@ test('conditions are read into tokens and a tree; mistakes say where and why', (
   assert.ok('signals' in resolveConditionSignals(parseCondition('[pedal].[accel] > 1').node!, names), 'case is ignored when nothing matches exactly');
   assert.equal(parseCondition('x'.repeat(2001) + ' > 1').error?.japanese, '条件が 2000 文字を超えています');
   assert.equal(parseCondition('('.repeat(200) + '[Speed] > 1' + ')'.repeat(200)).error?.japanese, '条件の入れ子が深すぎます', 'deep nesting is refused, not a stack overflow');
-  assert.equal(signalReference({ frame: 'A]B', name: 'S' }), '[AB].[S]');
+  assert.equal(signalReference({ frame: 'A]B', name: 'S' }), '[A]]B].[S]');
 });
 
 test('a Signal holds its last usable value until the next sample; no value yet never matches', () => {
@@ -48,7 +48,7 @@ test('a Signal holds its last usable value until the next sample; no value yet n
   const names2 = runner('[Gear] == "d" and [Gear] != "R"', { gear: series([[0, 1, 'P'], [1, 4, 'D']]) });
   assert.deepEqual([0, 1].map((time) => names2.evaluate(time)), [false, true], 'state names compare as text, ignoring case');
   const not = runner('not [Speed] > 100', { speed: series([[1, 50]]) });
-  assert.equal(not.evaluate(0), true, '"not" of no value is true (the comparison itself is false)');
+  assert.equal(not.evaluate(0), false, 'without a value yet it is neither true nor false, also under "not"'); assert.equal(not.evaluate(1), true);
 });
 
 test('"changes" is true only at the sample whose value differs from the one before', () => {
