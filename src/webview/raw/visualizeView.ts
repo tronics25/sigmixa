@@ -14,6 +14,7 @@ import { DistributionView } from '../timing/distributionView';
 import { advancePlayback } from '../../core/trajectory/trajectory';
 import { SEEK_STEPS, seekTimestamp, TimelineController } from '../shared/timelineController';
 import { t } from '../shared/i18n';
+import { LiveViews } from './liveViews';
 import { ConditionSearchPanel } from './conditionSearchPanel';
 import { closeActionMenu, showActionMenu } from '../shared/contextMenu';
 import { composeImageSheet } from '../shared/imageSheet';
@@ -31,12 +32,17 @@ const VIEW_KINDS: Record<VisualizeViewDefinition['kind'], { readonly icon: strin
 };
 interface Entry { definition: VisualizeViewDefinition; view: TimeSeriesView | TrajectoryView | FrameTimingView | FrameIntervalView | StateTimelineView | DistributionView; element: HTMLElement; options: HTMLElement; title: HTMLInputElement; }
 
+/** What a view asks for to draw what has been read so far. */
+const LIVE_REQUESTS: ReadonlySet<ToExtensionMessage['type']> = new Set(['signalCatalogRequest', 'frameTimingRequest', 'frameIntervalRequest', 'stateTimelineRequest', 'distributionRequest', 'trajectoryRequest'] as const);
+
 /** Owns each view's settings and routes responses using unique request IDs. */
 const trimSeconds = (value: number) => value.toFixed(6).replace(/\.?0+$/, '');
 
 export class VisualizeView {
   private readonly timeline = new TimelineController();
   private readonly entries: Entry[] = [];
+  private readonly live = new LiveViews<Entry>((afterMs) => { window.clearTimeout(this.liveTimer); this.liveTimer = window.setTimeout(() => this.updateLive(), afterMs); });
+  private liveTimer?: number;
   private updateTimeControls: () => void = () => undefined;
   private readonly requests = new Map<number, { id: string; requestId: number; type: ToExtensionMessage['type'] }>();
   /** The request that moves an edge of the selected range, when no graph is there to do it. */
@@ -188,7 +194,18 @@ export class VisualizeView {
   }
   show(): void { this.visible = true; this.requestBounds(); this.applyTraceHeight(); for (const entry of this.entries) entry.view.show(); }
   hide(): void { this.finishSeek?.(); this.pausePlayback(); closeActionMenu(); this.visible = false; for (const entry of this.entries) entry.view.hide(); }
+  /** The log is being read: views show what there is so far, and choose again from the whole log when it ends. */
+  setLoading(loading: boolean): void { this.timeline.loading = loading; if (!loading) this.live.clear(); }
+  /** Updates the next view that is on screen with what has been read so far. */
+  private updateLive(): void {
+    if (!this.timeline.loading || !this.visible || document.visibilityState === 'hidden') return;
+    const area = this.list.getBoundingClientRect();
+    const shown = this.entries.filter((entry) => { const card = entry.element.getBoundingClientRect(); return card.height > 0 && card.bottom > Math.max(0, area.top) && card.top < Math.min(window.innerHeight, area.bottom); });
+    // A graph follows the loading by itself.
+    this.live.next(shown.filter((entry) => !(entry.view instanceof TimeSeriesView)), (entry) => !(entry.view instanceof TimeSeriesView) && entry.view.refresh());
+  }
   handle(message: ToWebviewMessage): void {
+    if (message.type === 'progress') this.setLoading(true); else if (message.type === 'parseComplete') this.setLoading(false);
     if (this.conditionSearch.handle(message)) return;
     if (message.type === 'definitionsChanged' || message.type === 'parseComplete') this.conditionSearch.clear();
     if (message.type === 'clipRanges') { this.timeline.setClipRanges(message.clips); return; }
@@ -197,15 +214,18 @@ export class VisualizeView {
     if (message.type === 'clipCreated' && this.noGraphs()) this.timeline.setRange(undefined, 'visualize');
     if (message.type === 'timelineRange') { if (message.requestId === this.boundsRequest) this.timeline.setBounds(message.range); return; }
     if (this.visible && (message.type === 'progress' || message.type === 'parseComplete' || message.type === 'analysisComplete')) this.requestBounds();
-    if (message.type === 'definitionsChanged') { this.requestBounds(); this.requests.clear(); this.lastRequest = 0; this.lastValues = []; this.renderLastValues(); }
+    if (message.type === 'definitionsChanged') { this.requestBounds(); this.requests.clear(); this.live.clear(); this.lastRequest = 0; this.lastValues = []; this.renderLastValues(); }
     // The E2E counts of the Trace changed: asked again at the same time position.
     if (message.type === 'e2eChanged' && this.timeline.position !== undefined) { this.lastRequest = ++this.nextRequest; this.post({ type: 'lastFramesRequest', requestId: this.lastRequest, timestamp: this.timeline.position }); }
     if (message.type === 'lastFrames') { if (message.requestId === this.lastRequest) { this.lastValues = message.values; this.renderLastValues(); } return; }
     if ('requestId' in message) {
       const route = this.requests.get(message.requestId); if (!route) return;
       this.requests.delete(message.requestId);
-      this.entries.find((entry) => entry.definition.id === route.id)?.view.handle({ ...message, requestId: route.requestId });
-    } else for (const entry of this.entries) entry.view.handle(message);
+      const entry = this.entries.find((item) => item.definition.id === route.id); if (!entry) return;
+      const started = performance.now(); entry.view.handle({ ...message, requestId: route.requestId });
+      // Done when the view awaits nothing more; drawing counts too, since it holds up the screen.
+      if (LIVE_REQUESTS.has(route.type) && ![...this.requests.values()].some((other) => other.id === route.id && LIVE_REQUESTS.has(other.type))) this.live.answered(entry, ('elapsedMs' in message ? message.elapsedMs ?? 0 : 0) + performance.now() - started);
+    } else { for (const entry of this.entries) entry.view.handle(message); if (message.type === 'progress') this.updateLive(); }
   }
   private requestBounds(): void { this.boundsRequest = ++this.nextRequest; this.post({ type: 'timelineRangeRequest', requestId: this.boundsRequest }); }
   private pausePlayback(): void { this.playing = false; if (this.playbackFrame !== undefined) cancelAnimationFrame(this.playbackFrame); this.playbackFrame = undefined; this.lastTick = undefined; this.updateTracePlayback(); }
@@ -377,7 +397,7 @@ export class VisualizeView {
     this.persist();
   }
   private remove(entry: Entry): void {
-    entry.view.dispose(); this.entries.splice(this.entries.indexOf(entry), 1); this.updateTimeControls();
+    entry.view.dispose(); this.live.remove(entry); this.entries.splice(this.entries.indexOf(entry), 1); this.updateTimeControls();
     for (const [id, route] of this.requests) if (route.id === entry.definition.id) this.requests.delete(id);
     entry.element.remove(); entry.options.remove();
     this.select(this.selectedId === entry.definition.id ? this.entries[0]?.definition.id : this.selectedId, false, false); this.persist();

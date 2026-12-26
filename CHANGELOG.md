@@ -1,5 +1,10 @@
 # Change Log
 
+## Unreleased
+
+- While a log loads, the state timeline, trajectory, distribution, frame timing and receive interval views now draw what has been read so far and grow until loading ends, as time series graphs do. Only views on screen are updated, less often when they take long to calculate. Zoom, a selected time range and a trajectory's camera set meanwhile stay, and image exports wait for the whole log.
+- Fixed the state timeline, frame timing and receive interval views of a large log sometimes showing only the time span read when they were opened, after loading had ended.
+
 ## 2.7.0 - 2026-12-13
 
 - Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.

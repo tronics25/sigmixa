@@ -37,11 +37,15 @@ export class FrameIntervalView {
   private pendingRange?: TimingSpan;
   /** The CAN IDs chosen; undefined in a new view, which shows the one the log suggests. */
   private keys?: string[];
+  /** While the log loads, the CAN ID a new view was given first; the one it keeps is chosen from the whole log. */
+  private loadingKeys?: string[];
   private visible = false;
   private counter = 0;
   private pending = 0;
   private stale = false;
   private loaded = false;
+  /** What is shown is only what had been read so far: it is drawn, but not exported, and nothing found in it is not "none". */
+  private partial = false;
   private drawScheduled = false;
   private legendLead?: HTMLElement;
   private readonly selection: TimeRangeSelection;
@@ -55,7 +59,7 @@ export class FrameIntervalView {
     this.tip = document.createElement('div'); this.tip.className = 'frame-timing-tip'; this.tip.hidden = true; document.body.appendChild(this.tip);
     const signal = this.lifetime.signal;
     this.selection = new TimeRangeSelection(this.canvas, this.timeline, this.source, (clientX, clamp) => this.timeAtX(clientX, clamp), this.post, () => this.visible, signal);
-    this.canIds = optionsHost && new CanIdList(optionsHost, { chosen: (key) => (this.keys ?? this.items.map((item) => item.key)).includes(key), change: (keys, chosen) => { const next = (this.keys ?? []).filter((key) => !keys.includes(key)); if (chosen) next.push(...keys); this.keys = next; this.save({ frameIntervalKeys: next, frameIntervalKey: undefined }); this.request(); } });
+    this.canIds = optionsHost && new CanIdList(optionsHost, { chosen: (key) => (this.keys ?? this.items.map((item) => item.key)).includes(key), change: (keys, chosen) => { const next = (this.keys ?? this.loadingKeys ?? []).filter((key) => !keys.includes(key)); if (chosen) next.push(...keys); this.keys = next; this.save({ frameIntervalKeys: next, frameIntervalKey: undefined }); this.request(); } });
     this.canvas.addEventListener('wheel', (event) => this.handleWheel(event), { passive: false, signal });
     this.canvas.addEventListener('pointermove', (event) => this.handlePointer(event), { signal });
     this.canvas.addEventListener('pointerleave', () => { this.timeline.set(undefined, this.source); this.tip.hidden = true; this.scheduleDraw(); }, { signal });
@@ -71,6 +75,8 @@ export class FrameIntervalView {
   dispose(): void { this.hide(); this.tip.remove(); this.lifetime.abort(); this.resizeObserver?.disconnect(); for (const stop of this.unsubscribe) stop(); }
   show(): void { this.visible = true; this.request(); this.draw(); }
   hide(): void { this.visible = false; this.tip.hidden = true; }
+  /** Asks for what has been read so far while the log loads; false when there is nothing to ask or an answer is awaited. */
+  refresh(): boolean { if (!this.visible || this.pending || this.keys?.length === 0) return false; this.request(); return true; }
   isPlotTarget(event: MouseEvent): boolean { return event.target === this.canvas; }
   revealOption(): void { /* One setting: the CAN ID. */ }
   setLegendLead(lead: HTMLElement): void { this.legendLead = lead; this.renderLegend(); }
@@ -80,10 +86,10 @@ export class FrameIntervalView {
     if (this.selection.handle(message)) return;
     if (message.type === 'frameIntervals') {
       if (message.requestId !== this.pending) return;
-      this.pending = 0; this.loaded = true; this.items = message.items; this.ids = message.data.ids; this.fullRange = message.fullRange;
+      this.pending = 0; this.loaded = true; this.partial = this.timeline.loading; this.items = message.items; this.ids = message.data.ids; this.fullRange = message.fullRange;
       // A new view keeps the CAN ID it was given.
-      if (this.keys === undefined && message.items.length) this.keys = message.items.flatMap((item) => item.key ? [item.key] : []); this.dataRange = this.pendingRange ?? message.fullRange;
-      this.viewRange = clampRange(this.timeline.viewRange ?? this.viewRange, this.fullRange) ?? this.fullRange;
+      if (this.keys === undefined && message.items.length) { const keys = message.items.flatMap((item) => item.key ? [item.key] : []); if (this.partial) this.loadingKeys = keys; else this.keys = keys; } this.dataRange = this.pendingRange ?? message.fullRange;
+      this.viewRange = clampRange(this.timeline.viewRange, this.fullRange) ?? this.fullRange;
       this.renderLegend(); this.renderOptions(); this.draw();
       if (this.stale) this.request();
     } else if (message.type === 'parseComplete' || message.type === 'analysisComplete') { if (this.visible) this.request(); }
@@ -98,7 +104,7 @@ export class FrameIntervalView {
     if (this.pending) { this.stale = true; return; }
     this.stale = false; const { plotWidth } = timingGeometry(Math.max(1, this.canvas.parentElement!.clientWidth));
     this.pending = ++this.counter; this.pendingRange = this.timeline.viewRange && { ...this.timeline.viewRange };
-    this.post({ type: 'frameIntervalRequest', requestId: this.pending, keys: this.keys, range: this.pendingRange, buckets: Math.ceil(plotWidth / INTERVAL_SLICE_WIDTH), maxPoints: Math.floor(plotWidth * 1.5) });
+    this.post({ type: 'frameIntervalRequest', requestId: this.pending, live: this.timeline.loading || undefined, keys: this.keys ?? (this.timeline.loading ? this.loadingKeys : undefined), range: this.pendingRange, buckets: Math.ceil(plotWidth / INTERVAL_SLICE_WIDTH), maxPoints: Math.floor(plotWidth * 1.5) });
   }
   /** Shows a span at once from what is held, and asks for its own intervals behind. */
   private showSpan(range: TimingSpan | undefined): void { this.viewRange = range && { ...range }; this.scheduleDraw(); this.request(); }
@@ -146,7 +152,7 @@ export class FrameIntervalView {
     if (editing) { lead!.focus(); if (caret?.[0] !== null && caret?.[0] !== undefined) lead!.setSelectionRange(caret[0], caret[1]); }
     this.onCardState?.({ inlineTitle: !!lead, noData: false });
   }
-  private renderOptions(): void { this.canIds?.setIds(this.ids); }
+  private renderOptions(): void { if (this.partial) this.canIds?.growIds(this.ids); else this.canIds?.setIds(this.ids); }
   private get lanes() { return intervalLanes(this.items.length, this.items.map(intervalHeading)); }
   private scheduleDraw(): void { if (this.drawScheduled) return; this.drawScheduled = true; requestAnimationFrame(() => { this.drawScheduled = false; if (this.visible) this.draw(); }); }
   private draw(): void {
@@ -154,7 +160,7 @@ export class FrameIntervalView {
     if (this.canvas.width !== Math.round(width * ratio) || this.canvas.height !== Math.round(height * ratio)) { this.canvas.width = Math.round(width * ratio); this.canvas.height = Math.round(height * ratio); this.canvas.style.width = `${width}px`; this.canvas.style.height = `${height}px`; }
     const context = this.canvas.getContext('2d'); if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, width, height);
-    if (!this.items.length || !this.viewRange) { context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.textBaseline = 'middle'; context.fillText(!this.loaded ? t('Loading…', '読み込み中…') : this.keys?.length === 0 ? t('Select CAN IDs in Graph settings.', 'グラフ設定でCAN IDを選択してください。') : t('This log has no CAN frames.', 'このログにCANフレームはありません。'), 24, INTERVAL_TOP + 20); return; }
+    if (!this.items.length || !this.viewRange) { context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.textBaseline = 'middle'; context.fillText(!this.loaded || (this.partial && this.keys?.length !== 0) ? t('Loading…', '読み込み中…') : this.keys?.length === 0 ? t('Select CAN IDs in Graph settings.', 'グラフ設定でCAN IDを選択してください。') : t('This log has no CAN frames.', 'このログにCANフレームはありません。'), 24, INTERVAL_TOP + 20); return; }
     this.paint(context, width, true);
   }
 
@@ -169,7 +175,7 @@ export class FrameIntervalView {
 
   /** This view as an export image; `heading` is the title written on it. */
   renderImage(heading = 'SigMixa · Receive interval', width = 1600): SheetImage | undefined {
-    if (!this.items.length || !this.viewRange) return undefined;
+    if (this.partial || !this.items.length || !this.viewRange) return undefined;
     const header = 44; const height = header + this.lanes.height + 8; const only = this.items.length === 1 ? this.items[0] : undefined; const title = only ? `${heading} · ${only.canId ?? ''}${only.name ? ` ${only.name}` : ''}` : heading;
     const paintAll = (context: ChartContext) => {
       context.fillStyle = css('--vscode-editor-background', '#1e1e1e'); context.fillRect(0, 0, width, height);

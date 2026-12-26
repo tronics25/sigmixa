@@ -92,6 +92,9 @@ const SEARCH_STEP_MS = 30;
 /** How long a find request reads frames itself before the rest is read in the background. */
 const FIND_REQUEST_MS = 40;
 
+/** Collects what an update of a view while the log loads takes to calculate. */
+export interface LiveCost { elapsedMs: number }
+
 /** Where a find stands: matches found (all of them once `complete`), and the match gone to or the one at the row asked about. */
 export interface FindResult { readonly total: number; readonly complete: boolean; readonly index?: number; readonly row?: number }
 
@@ -244,6 +247,8 @@ export class RawLogDocument implements vscode.CustomDocument {
       : read(filePath);
     this.parseTask = parse.then(async (summary) => {
       this.parsing = false;
+      // Summaries made while reading may rest on an estimate from fewer frames.
+      this.timingSummaries.clear();
       if (!summary.cancelled) this.appendMeasured(this.signalStore);
       // On a large log, giving back the columns' spare room takes seconds: it is done in steps afterwards.
       const store = this.signalStore; store.finalize({ deferTrim: true }); void runScan(store.trimSteps());
@@ -255,7 +260,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       this.scheduleE2E();
       return completeSummary;
     }, (error: Error) => {
-      this.parsing = false;
+      this.parsing = false; this.timingSummaries.clear();
       const diagnostic: Diagnostic = {
         id: `${sourceId}:fatal`, source: 'parser', code: 'LOG_READ_FAILED', severity: 'error',
         message: describeLogReadError(error, filePath), location: { sourceId },
@@ -880,12 +885,15 @@ export class RawLogDocument implements vscode.CustomDocument {
   /** `bounds`: a Clip shown from a whole-file document (the comparison screen): samples outside it come back marked `carried`, as for a Clip document. */
   signalSeries(selectedIds: readonly string[], range: { start: number; end: number } | undefined, maxPoints = 4000, joined = false, bounds?: { start: number; end: number }) { return this.serving(() => this.signalSeriesNow(selectedIds, range, maxPoints, joined, bounds)); }
 
-  async trajectoryData(request: TrajectoryDataRequest, bounds?: { start: number; end: number }, stopped: () => boolean = () => false): Promise<readonly TrajectoryData[] | undefined> {
+  async trajectoryData(request: TrajectoryDataRequest, bounds?: { start: number; end: number }, stopped: () => boolean = () => false, options: { readonly whileLoading?: boolean; readonly cost?: LiveCost } = {}): Promise<readonly TrajectoryData[] | undefined> {
     if (this.disposed || stopped()) return undefined;
     const range = intersectRange(bounds, this.scope);
     if (bounds && this.scope && !range) return [];
     const key = JSON.stringify([request, range]);
-    const stamp = () => [this.signalStore, this.signalStore.generation, this.store.generation, this.analysisRevision];
+    // While the log is read, a screen gets the points there are when the scan starts: frames added meanwhile do not start
+    // it again (it would never end), only samples put in another order do.
+    const partial = options.whileLoading === true && this.parsing;
+    const stamp = () => partial ? [this.signalStore, this.signalStore.layout, this.analysisRevision] : [this.signalStore, this.signalStore.generation, this.store.generation, this.analysisRevision];
     const cache = this.trajectoryCache;
     if (cache?.store === this.signalStore && cache.generation === this.signalStore.generation && cache.frames === this.store.generation && cache.revision === this.analysisRevision) {
       const result = cache.results.get(key); if (result) return result;
@@ -896,7 +904,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       const store = document.signalStore;
       const steps = store.trajectorySteps(request, limit, range);
       for (;;) {
-        const step = document.serving(() => steps.next());
+        const step = document.serving(() => steps.next(), options.cost);
         if (step.done) return { tracks: step.value, store, generation: store.generation, frames: document.store.generation, revision: document.analysisRevision };
         yield;
       }
@@ -904,6 +912,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const result = await runScan(scan, () => this.disposed || stopped());
     if (!result || this.disposed || stopped()) return undefined;
     const { tracks, store, generation, frames, revision } = result;
+    if (partial) return tracks;
     if (store !== this.signalStore || generation !== store.generation || frames !== this.store.generation || revision !== this.analysisRevision) return tracks;
     const current = this.trajectoryCache;
     if (current?.store !== store || current.generation !== generation || current.frames !== frames || current.revision !== revision) {
@@ -919,10 +928,11 @@ export class RawLogDocument implements vscode.CustomDocument {
    * Runs a request from a screen, timing it while the log is read: screens refresh on each progress update, so progress
    * is sent less often when refreshing costs more (see `onProgress`), keeping most of the time for reading.
    */
-  private serving<T>(request: () => T): T {
-    if (!this.parsing) return request();
+  private serving<T>(request: () => T, cost?: LiveCost): T {
+    if (!this.parsing && !cost) return request();
     const started = performance.now();
-    try { return request(); } finally { this.servedMs += performance.now() - started; }
+    // An update of a view that spaces its own requests by their cost does not hold back progress for the others.
+    try { return request(); } finally { const spent = performance.now() - started; if (cost) cost.elapsedMs += spent; else this.servedMs += spent; }
   }
 
   private signalSeriesNow(selectedIds: readonly string[], range: { start: number; end: number } | undefined, maxPoints: number, joined: boolean, bounds?: { start: number; end: number }) {
@@ -941,7 +951,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    * Frame timing: every CAN ID of the log with its period and gaps, and its receive times in `range` (or counts per slice
    * when those are too many to draw apart). The summaries read every frame once and are kept until frames are added.
    */
-  frameTiming(range: { start: number; end: number } | undefined, bins: number, maxTimes: number): { range?: { start: number; end: number }; rows: FrameTimingRowDto[] } {
+  frameTiming(range: { start: number; end: number } | undefined, bins: number, maxTimes: number, cost?: LiveCost): { range?: { start: number; end: number }; rows: FrameTimingRowDto[] } {
     return this.serving(() => {
       const full = this.timelineRange; if (!full) return { rows: [] };
       const span = range ? intersectRange(range, full) ?? full : full;
@@ -956,7 +966,7 @@ export class RawLogDocument implements vscode.CustomDocument {
         return [{ key, canId: formatCanId(ref.canId, ref.extended), name: definition?.name ?? '', total: summary.count, count: slice.count, ...this.sendFields(key, summary, times, span, slice.times), gaps: summary.gaps, gapCount: summary.gapCount, ...this.e2eTiming(ref), times: slice.times, bins: slice.bins }];
       });
       return { range: { ...full }, rows };
-    });
+    }, cost);
   }
   private readonly stateRunCache = new Map<string, StateRuns>();
   private stateRunGeneration = '';
@@ -966,7 +976,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    * State timeline: the runs of each Signal in `range` (or the longest-lasting state per slice when those are too many).
    * A Signal's runs are read once from all its samples and kept until the Signals change.
    */
-  stateTimeline(selectedIds: readonly string[], range: { start: number; end: number } | undefined, bins: number, maxRuns: number): { range?: { start: number; end: number }; rows: StateRowDto[] } {
+  stateTimeline(selectedIds: readonly string[], range: { start: number; end: number } | undefined, bins: number, maxRuns: number, cost?: LiveCost): { range?: { start: number; end: number }; rows: StateRowDto[] } {
     return this.serving(() => {
       const full = this.timelineRange; if (!full) return { rows: [] };
       const span = range ? intersectRange(range, full) ?? full : full;
@@ -979,7 +989,7 @@ export class RawLogDocument implements vscode.CustomDocument {
         return [{ signalId: id, name: definition.name, unit: definition.unit, states: runs.states, tooMany: runs.tooMany, runs: slice.runs, bins: slice.bins }];
       });
       return { range: { ...full }, rows };
-    });
+    }, cost);
   }
   private readonly valueExtents = new Map<string, { lo: number; hi: number }>();
   private valueExtentGeneration = '';
@@ -991,7 +1001,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     return grid;
   }
   /** Distribution: how the values of each Signal are spread in `range`, with their statistics. Signals without a value in the log or Clip are left out. */
-  distribution(selectedIds: readonly string[], range: { start: number; end: number } | undefined, bins: number): { range?: { start: number; end: number }; rows: DistributionRowDto[] } {
+  distribution(selectedIds: readonly string[], range: { start: number; end: number } | undefined, bins: number, cost?: LiveCost): { range?: { start: number; end: number }; rows: DistributionRowDto[] } {
     return this.serving(() => {
       const full = this.timelineRange; if (!full) return { rows: [] };
       const span = range ? intersectRange(range, full) ?? full : full; const catalog = new Map(this.signalStore.catalog().map((definition) => [definition.id, definition]));
@@ -1000,7 +1010,7 @@ export class RawLogDocument implements vscode.CustomDocument {
         return [{ signalId: id, name: definition.name, unit: definition.unit, lo: grid.lo, hi: grid.hi, ...mergeDistribution(grid) }];
       });
       return { range: { ...full }, rows };
-    });
+    }, cost);
   }
   /** The Signals a new state timeline (those with state names) or distribution view (measured values) shows; `limit` asks for more of the same. */
   newViewSignals(kind: 'stateTimeline' | 'distribution', limit = kind === 'stateTimeline' ? 8 : 4): string[] {
@@ -1082,7 +1092,7 @@ export class RawLogDocument implements vscode.CustomDocument {
    * Receive intervals of one CAN ID in `range`: each interval while they are few, else the least, greatest and mean per
    * slice. Without `key` (a new view), the first periodic CAN ID with a gap is shown, else the first periodic one.
    */
-  frameIntervals(key: string | undefined, range: { start: number; end: number } | undefined, buckets: number, maxPoints: number): { range?: { start: number; end: number }; data: FrameIntervalsDto } {
+  frameIntervals(key: string | undefined, range: { start: number; end: number } | undefined, buckets: number, maxPoints: number, cost?: LiveCost): { range?: { start: number; end: number }; data: FrameIntervalsDto } {
     return this.serving(() => {
       const full = this.timelineRange; if (!full) return { data: { ids: [] } };
       const span = range ? intersectRange(range, full) ?? full : full;
@@ -1096,7 +1106,7 @@ export class RawLogDocument implements vscode.CustomDocument {
       if (!shown) return { range: { ...full }, data: { ids } };
       const series = intervalSeries(shown.times, span, Math.max(1, Math.min(4000, Math.floor(buckets))), Math.max(0, Math.min(5000, Math.floor(maxPoints))), this.scope?.start);
       return { range: { ...full }, data: { ids, key: shown.key, canId: shown.canId, name: shown.name, periodMs: shown.summary.periodMs, estimated: shown.summary.estimated, ...series } };
-    });
+    }, cost);
   }
   /**
    * Frame timing for a report: every receive time of each CAN ID in `range`, so the report can be zoomed without the log.

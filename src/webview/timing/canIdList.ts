@@ -9,6 +9,7 @@ export interface CanIdChoice { readonly key: string; readonly canId: string; rea
  */
 export class CanIdList {
   private search = '';
+  private grown = '';
   private ids: readonly CanIdChoice[] = [];
 
   private readonly host: HTMLElement;
@@ -17,6 +18,12 @@ export class CanIdList {
   constructor(parent: HTMLElement, private readonly options: { chosen(key: string): boolean; change(keys: readonly string[], chosen: boolean): void }) { this.host = document.createElement('div'); parent.append(this.host); }
 
   setIds(ids: readonly CanIdChoice[]): void { this.ids = ids; this.render(); }
+  /** The CAN IDs read so far, while the log loads: the list is made again only when it changes, and not while it is being used. */
+  growIds(ids: readonly CanIdChoice[]): void {
+    const shown = JSON.stringify(ids.map((id) => [id.key, id.canId, id.name, this.options.chosen(id.key)]));
+    if (shown === this.grown || this.host.contains(document.activeElement)) return;
+    this.grown = shown; this.setIds(ids);
+  }
 
   render(): void {
     const { host, options } = this; const scrollTop = host.scrollTop; host.replaceChildren(); host.classList.add('signal-selector', 'can-id-list');

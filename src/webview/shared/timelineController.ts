@@ -29,6 +29,8 @@ export class TimelineController {
   }
   subscribePositionVisibility(listener: () => void): () => void { this.visibilityListeners.add(listener); return () => this.visibilityListeners.delete(listener); }
 
+  /** The log is still being read: views show what there is so far, and nothing of it is final. */
+  loading = false;
   private boundsValue?: TimeRange;
   private readonly positionListeners = new Set<TimeListener>();
   private hoverSource?: TimelineSource;

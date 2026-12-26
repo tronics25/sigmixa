@@ -43,6 +43,10 @@ export class StateTimelineView {
   private pending = 0;
   private stale = false;
   private loaded = false;
+  /** What is shown is only what had been read so far: it is drawn, but not exported, and nothing found in it is not "none". */
+  private partial = false;
+  /** The Signals were chosen for a new view while the log was still being read. */
+  private provisional = false;
   private drawScheduled = false;
   private legendLead?: HTMLElement;
   private readonly selection: TimeRangeSelection;
@@ -72,6 +76,8 @@ export class StateTimelineView {
   dispose(): void { this.hide(); this.tip.remove(); this.lifetime.abort(); this.resizeObserver?.disconnect(); for (const stop of this.unsubscribe) stop(); }
   show(): void { this.visible = true; if (!this.catalogRequest) this.requestCatalog(); else this.request(); this.draw(); }
   hide(): void { this.visible = false; this.tip.hidden = true; }
+  /** Asks for what has been read so far while the log loads; false when there is nothing to ask or an answer is awaited. */
+  refresh(): boolean { if (!this.visible || this.pending || this.ids?.length === 0) return false; if (this.ids === undefined) this.requestCatalog(); else this.request(); return true; }
   isPlotTarget(event: MouseEvent): boolean { return event.target === this.canvas; }
   revealOption(id: string): void { this.selector?.reveal(id); }
   setLegendLead(lead: HTMLElement): void { this.legendLead = lead; this.renderLegend(); }
@@ -82,12 +88,14 @@ export class StateTimelineView {
     if (message.type === 'signalCatalog') {
       if (message.requestId !== this.catalogRequest) return;
       // A new view shows the Signals of this log that have state names.
-      if (this.ids === undefined) { const measured = new Set(message.measuredIds ?? message.definitions.map((definition) => definition.id)); this.ids = message.definitions.filter((definition) => definition.hasValueLabels && measured.has(definition.id)).slice(0, DEFAULT_SIGNALS).map((definition) => definition.id); for (const id of this.ids) this.selected.add(id); }
+      if (this.ids === undefined || this.provisional) { const measured = new Set(message.measuredIds ?? message.definitions.map((definition) => definition.id)); const ids = message.definitions.filter((definition) => definition.hasValueLabels && measured.has(definition.id)).slice(0, DEFAULT_SIGNALS).map((definition) => definition.id);
+        // Chosen from what has been read so far: chosen again from the whole log.
+        this.provisional = this.timeline.loading; for (const id of this.ids ?? []) this.selected.delete(id); this.ids = this.provisional && !ids.length ? undefined : ids; for (const id of ids) this.selected.add(id); }
       this.selector?.setCatalog(message.definitions, message.groups, { measuredIds: message.measuredIds, unmeasuredOption: message.unmeasuredOption }); this.request();
     } else if (message.type === 'stateTimeline') {
       if (message.requestId !== this.pending) return;
-      this.pending = 0; this.loaded = true; this.rows = message.rows; this.fullRange = message.fullRange; this.dataRange = this.pendingRange ?? message.fullRange;
-      this.viewRange = clampRange(this.timeline.viewRange ?? this.viewRange, this.fullRange) ?? this.fullRange;
+      this.pending = 0; this.loaded = true; this.partial = this.timeline.loading; this.rows = message.rows; this.fullRange = message.fullRange; this.dataRange = this.pendingRange ?? message.fullRange;
+      this.viewRange = clampRange(this.timeline.viewRange, this.fullRange) ?? this.fullRange;
       this.renderLegend(); this.draw();
       if (this.stale) this.request();
     } else if (message.type === 'parseComplete' || message.type === 'analysisComplete') { if (this.visible) this.requestCatalog(); }
@@ -103,14 +111,14 @@ export class StateTimelineView {
     if (this.pending) { this.stale = true; return; }
     this.stale = false; const { plotWidth } = timingGeometry(Math.max(1, this.canvas.parentElement!.clientWidth));
     this.pending = ++this.counter; this.pendingRange = this.timeline.viewRange && { ...this.timeline.viewRange };
-    this.post({ type: 'stateTimelineRequest', requestId: this.pending, selectedIds: this.ids, range: this.pendingRange, bins: Math.ceil(plotWidth / STATE_SLICE_WIDTH), maxRuns: Math.floor(plotWidth / RUN_SPACING) });
+    this.post({ type: 'stateTimelineRequest', requestId: this.pending, live: this.timeline.loading || undefined, selectedIds: this.ids, range: this.pendingRange, bins: Math.ceil(plotWidth / STATE_SLICE_WIDTH), maxRuns: Math.floor(plotWidth / RUN_SPACING) });
   }
   private showSpan(range: TimingSpan | undefined): void { this.viewRange = range && { ...range }; this.scheduleDraw(); this.request(); }
   private navigate(range: TimingSpan): void {
     if (!this.fullRange) return;
     this.timeline.setViewRange(range.start <= this.fullRange.start && range.end >= this.fullRange.end ? undefined : range, this.source); this.showSpan(range);
   }
-  private setIds(ids: string[]): void { this.ids = ids; this.save({ stateTimelineIds: ids }); this.request(); this.renderLegend(); }
+  private setIds(ids: string[]): void { this.provisional = false; this.ids = ids; this.save({ stateTimelineIds: ids }); this.request(); this.renderLegend(); }
 
   // ---- pointer ---------------------------------------------------------------------------------
 
@@ -150,7 +158,7 @@ export class StateTimelineView {
     if (this.ids !== undefined) { const summary = document.createElement('span'); summary.className = 'frame-timing-summary muted'; summary.textContent = t(`${this.ids.length} Signal(s)`, `シグナル ${this.ids.length}件`); this.legend.append(summary); }
     if (editing) { lead!.focus(); if (caret?.[0] !== null && caret?.[0] !== undefined) lead!.setSelectionRange(caret[0], caret[1]); }
     // Signals are chosen but the log has none of them: the card shrinks to one line, as a graph does.
-    const noData = this.loaded && !!this.ids?.length && !this.rows.length; this.onCardState?.({ inlineTitle: !!lead && !noData, noData });
+    const noData = this.loaded && !this.partial && !!this.ids?.length && !this.rows.length; this.onCardState?.({ inlineTitle: !!lead && !noData, noData });
   }
   private scheduleDraw(): void { if (this.drawScheduled) return; this.drawScheduled = true; requestAnimationFrame(() => { this.drawScheduled = false; if (this.visible) this.draw(); }); }
   private draw(): void {
@@ -158,7 +166,7 @@ export class StateTimelineView {
     if (this.canvas.width !== Math.round(width * ratio) || this.canvas.height !== Math.round(height * ratio)) { this.canvas.width = Math.round(width * ratio); this.canvas.height = Math.round(height * ratio); this.canvas.style.width = `${width}px`; this.canvas.style.height = `${height}px`; }
     const context = this.canvas.getContext('2d'); if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, width, height);
-    if (!this.rows.length || !this.viewRange) { context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.textBaseline = 'middle'; context.fillText(!this.loaded ? t('Loading…', '読み込み中…') : this.ids?.length ? t('None of its Signals are in this log.', '該当するシグナルはありません。') : t('Select Signals in Graph settings.', 'グラフ設定でシグナルを選択してください。'), 24, TOP + ROW_HEIGHT / 2); return; }
+    if (!this.rows.length || !this.viewRange) { context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.textBaseline = 'middle'; context.fillText(!this.loaded || (this.partial && this.ids?.length !== 0) ? t('Loading…', '読み込み中…') : this.ids?.length ? t('None of its Signals are in this log.', '該当するシグナルはありません。') : t('Select Signals in Graph settings.', 'グラフ設定でシグナルを選択してください。'), 24, TOP + ROW_HEIGHT / 2); return; }
     this.paint(context, width, true);
   }
 
@@ -170,7 +178,7 @@ export class StateTimelineView {
 
   /** This view as an export image; `heading` is the title written on it. */
   renderImage(heading = 'SigMixa · State timeline', width = 1600): SheetImage | undefined {
-    if (!this.rows.length || !this.viewRange) return undefined;
+    if (this.partial || !this.rows.length || !this.viewRange) return undefined;
     const header = 44; const height = header + stateTimelineHeight(this.rows, width) + 8;
     const paintAll = (context: ChartContext) => {
       context.fillStyle = css('--vscode-editor-background', '#1e1e1e'); context.fillRect(0, 0, width, height);
