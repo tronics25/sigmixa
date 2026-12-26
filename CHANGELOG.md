@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Renaming a Signal or a Derived Signal in the Frame editor also renames it in the Derived Signals of that Frame that use it: expressions, linear interpolation and filters. One undo restores the name and all of them.
 - FRAME DEFINITIONS shows each Frame as its ID and name ("F004  EEC1", "2A0  …"). The icon before it tells its kind by shape and color, from the Frame's own ID settings: Standard, Extended or PGN. Tags of your own and the sending nodes stand at the right edge, on the same line where they fit and else on a line below that Frame.
 - The Frame editor starts with a CAN ID / J1939 PGN switch of its own. The other Frame settings are together in a card below it, slightly larger and in the color of the kind: Standard, Extended or PGN. The color, the icons and the word beside CAN ID follow the ID while you type it. Multiplexing is now at the right end.
 - Search Frames by name or ID above the list. "…" opens filters by kind, sending node and tag: any of the chosen ones within a group, and all groups together. Closed, the chosen filters stay with a ✕ and the count, such as "2 of 6". Adding a Frame clears the search and the filters and shows it.

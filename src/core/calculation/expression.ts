@@ -10,7 +10,7 @@ type Node =
   | { type: 'binary'; operator: '+' | '-' | '*' | '/' | '^'; left: Node; right: Node }
   | { type: 'call'; name: string; arguments: Node[] };
 
-interface Token { readonly type: 'number' | 'identifier' | 'operator' | 'left' | 'right' | 'comma' | 'end'; readonly text: string; }
+interface Token { readonly type: 'number' | 'identifier' | 'operator' | 'left' | 'right' | 'comma' | 'end'; readonly text: string; readonly start: number; readonly end: number; }
 
 export function compileExpression(source: string): CompiledExpression {
   const parser = new Parser(tokenize(source)); const root = parser.parse();
@@ -23,6 +23,22 @@ export function compileExpression(source: string): CompiledExpression {
       return result;
     },
   };
+}
+
+/**
+ * The expression with every reference to one Signal renamed; the rest of the text, and functions of the same name, stay.
+ * Text that cannot be read as an expression stays as it is.
+ */
+export function renameExpressionSignal(source: string, before: string, after: string): string {
+  let tokens: Token[];
+  try { tokens = tokenize(source); } catch { return source; }
+  const references = tokens.filter((token, index) => token.type === 'identifier' && token.text === before && tokens[index + 1].type !== 'left');
+  let text = source;
+  for (const { start, end } of references.reverse()) {
+    const bare = source[start] !== '[' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(after);
+    text = text.slice(0, start) + (bare ? after : `[${after}]`) + text.slice(end);
+  }
+  return text;
 }
 
 class Parser {
@@ -90,24 +106,24 @@ function tokenize(source: string): Token[] {
     if (/[0-9.]/.test(character)) {
       const match = source.slice(index).match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/);
       if (!match) throw new Error(`Invalid number at position ${index + 1}.`);
-      tokens.push({ type: 'number', text: match[0] }); index += match[0].length; continue;
+      tokens.push({ type: 'number', text: match[0], start: index, end: index + match[0].length }); index += match[0].length; continue;
     }
     if (/[A-Za-z_]/.test(character)) {
       const match = source.slice(index).match(/^[A-Za-z_][A-Za-z0-9_]*/)!;
-      tokens.push({ type: 'identifier', text: match[0] }); index += match[0].length; continue;
+      tokens.push({ type: 'identifier', text: match[0], start: index, end: index + match[0].length }); index += match[0].length; continue;
     }
     if (character === '[') {
       const end = source.indexOf(']', index + 1);
       if (end < 0) throw new Error(`Expected “]” for Signal name at position ${index + 1}.`);
       const name = source.slice(index + 1, end).trim();
       if (!name) throw new Error(`Signal name is empty at position ${index + 1}.`);
-      tokens.push({ type: 'identifier', text: name }); index = end + 1; continue;
+      tokens.push({ type: 'identifier', text: name, start: index, end: end + 1 }); index = end + 1; continue;
     }
     const type = character === '(' ? 'left' : character === ')' ? 'right' : character === ',' ? 'comma' : '+-*/^'.includes(character) ? 'operator' : undefined;
     if (!type) throw new Error(`Unsupported character “${character}” at position ${index + 1}.`);
-    tokens.push({ type, text: character }); index++;
+    tokens.push({ type, text: character, start: index, end: index + 1 }); index++;
   }
-  tokens.push({ type: 'end', text: '' }); return tokens;
+  tokens.push({ type: 'end', text: '', start: index, end: index }); return tokens;
 }
 
 function collect(node: Node, variables: Set<string>): void {

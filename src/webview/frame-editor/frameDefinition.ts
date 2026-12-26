@@ -23,6 +23,7 @@ import { FRAME_TAG_STYLES } from '../shared/frameTagChips';
 import { EditorSidePanel } from '../shared/editorSidePanel';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { appendOrStop, asOneStep, bindDefinitionHistory, freeName, joinsOneStep, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
+import { SignalRename } from '../../core/manual/signalRename';
 import { EditHistory, TypingSteps } from '../../core/manual/editHistory';
 import { bindDefinitionRowMenu, connectRowClipboard, type DefinitionRowActions } from './definitionRowMenu';
 import { el, renderSignalLabels } from './valueLabelGrid';
@@ -1219,9 +1220,11 @@ function signalNameInput(signal: ManualSignalDefinition): HTMLElement {
     updateFrame({ signals: frame.signals.map(item => {
       const activeWhen = item.activeWhen && canRename ? renameFrameConditionSignal(item.activeWhen, referencedName, name) : item.activeWhen;
       return item.id === signal.id ? { ...item, name: next, activeWhen } : activeWhen === item.activeWhen ? item : { ...item, activeWhen };
-    }) });
+    }), derivedSignals: rename.derivedSignals(frame, next) });
     if (canRename) referencedName = name;
+    showDerivedReferences(signal.id, next);
   }, 'name', signalColumns(), '.signal-header,.signal-row');
+  const rename = new SignalRename(signal.id, signal.name); input.addEventListener('focus', () => rename.restart());
   const indicator = el('span'); indicator.className = 'value-label-indicator codicon codicon-symbol-enum';
   indicator.setAttribute('role', 'img'); updateLabelIndicator(indicator, signal);
   wrap.append(input, indicator); return wrap;
@@ -1239,9 +1242,9 @@ function buildDerivedTable(value: ManualFrameDefinition): HTMLElement {
   setTableMinimum(wrap, derivedColumnDefinitions);
   for (const column of derivedColumnDefinitions) header.appendChild(definitionHeader(wrap, column, derivedColumnDefinitions, () => frame?.derivedSignals ?? [], '.derived-header,.derived-row')); wrap.appendChild(header); keepHeaderInView(header, wrap);
   const validation = validateFrameDefinition(value).diagnostics;
-  derived.forEach((signal, index) => {
+  derived.forEach((signal) => {
     const errors = validation.filter((item) => item.details?.signalId === signal.id); const row = document.createElement('div'); row.className = `derived-row${errors.length ? ' invalid-row' : ''}`; row.title = errors.map((item) => diagnosticText(item.message, document.documentElement.lang)).join('\n'); row.style.gridTemplateColumns = template(derivedColumnDefinitions);
-    const available = [...value.signals.map((item) => item.name), ...derived.slice(0, index).map((item) => item.name)].filter(Boolean);
+    const available = earlierNames(signal.id);
     row.append(
       cell(derivedNameInput(signal)),
       cell(sizedTextInput(signal.unit, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, unit: next })), 'derivedUnit', derivedColumnDefinitions, '.derived-header,.derived-row')),
@@ -1255,10 +1258,37 @@ function buildDerivedTable(value: ManualFrameDefinition): HTMLElement {
   return wrap;
 }
 
+/** The names a Derived Signal can use: the Signals of the Frame and the Derived Signals above it. */
+function earlierNames(id: string): readonly string[] {
+  const derived = frame?.derivedSignals ?? []; const index = derived.findIndex((item) => item.id === id);
+  return [...(frame?.signals ?? []), ...derived.slice(0, Math.max(0, index))].map((item) => item.name).filter(Boolean);
+}
 function derivedNameInput(signal: ManualDerivedSignalDefinition): HTMLElement {
   const wrap = document.createElement('div'); wrap.style.cssText = 'display:flex;align-items:center;gap:var(--sm-space-xs)';
-  const input = sizedTextInput(signal.name, (next) => updateDerivedSignal(signal.id, (current) => ({ ...current, name: next })), 'derivedName', derivedColumnDefinitions, '.derived-header,.derived-row');
+  const input = sizedTextInput(signal.name, (next) => {
+    if (!frame) return;
+    updateFrame({ derivedSignals: rename.derivedSignals(frame, next)?.map((item) => item.id === signal.id ? { ...item, name: next } : item) });
+    showDerivedReferences(signal.id, next);
+  }, 'derivedName', derivedColumnDefinitions, '.derived-header,.derived-row');
+  const rename = new SignalRename(signal.id, signal.name); input.addEventListener('focus', () => rename.restart());
   const toggle = iconButton('type-hierarchy-sub', t('Signal flow', 'シグナル接続図'), () => { expandedDependencyId = expandedDependencyId === signal.id ? undefined : signal.id; render(); }); toggle.setAttribute('aria-expanded', String(expandedDependencyId === signal.id)); toggle.style.cssText = 'flex:0 0 28px;color:var(--vscode-descriptionForeground)'; wrap.append(input, toggle); return wrap;
+}
+/** Shows the new name of a Signal in the definitions that use it or offer it, in place: the name is still being typed. */
+function showDerivedReferences(id: string, name: string): void {
+  if (!frame?.derivedSignals?.length) return;
+  for (const row of Array.from(content.querySelectorAll<HTMLElement>('.derived-row'))) {
+    const operation = frame.derivedSignals.find((item) => item.id === row.dataset.signalId)?.operation; if (!operation) continue;
+    if (operation.type === 'expression') {
+      const input = row.querySelector<HTMLInputElement>('.expression-wrap>input');
+      if (input && input.value !== operation.expression) input.value = operation.expression;
+      continue;
+    }
+    const select = row.querySelector<HTMLSelectElement>('select[data-signal-names]');
+    const option = Array.from(select?.options ?? []).find((item) => item.dataset.signalId === id);
+    if (select && option) { option.value = name.trim(); option.textContent = name; select.value = operation.input; }
+    const summary = row.querySelector('.definition-summary'); if (summary) summary.textContent = definitionSummary(operation);
+  }
+  refreshDependencyDiagram();
 }
 function makeDependencyDiagram(value: ManualFrameDefinition, id: string): HTMLElement {
   return dependencyDiagram(value, id, focusSignalRow);
@@ -1280,10 +1310,10 @@ function operationForType(type: ManualDerivedSignalDefinition['operation']['type
 }
 
 function derivedDefinitionInput(signal: ManualDerivedSignalDefinition, available: readonly string[]): HTMLElement {
-  if (signal.operation.type === 'expression') return expressionInput(signal, available);
+  if (signal.operation.type === 'expression') return expressionInput(signal);
   const details = document.createElement('details'); details.className = 'definition-details'; details.open = expandedDerivedId === signal.id; details.dataset.derivedId = signal.id;
   const summary = document.createElement('summary'); summary.className = 'definition-summary';
-  summary.textContent = signal.operation.type === 'lookup' ? `${signal.operation.input || '—'} · ${signal.operation.points.length} ${t('points', '点')}` : `${signal.operation.input || '—'} · ${signal.operation.filter === 'low-pass' ? t('Time constant', '時定数') : t('Window', '時間窓')} ${signal.operation.timeSeconds} s`;
+  summary.textContent = definitionSummary(signal.operation);
   details.append(summary, signal.operation.type === 'lookup' ? lookupInput(signal, available) : filterInput(signal, available));
   summary.addEventListener('click', (event) => {
     event.preventDefault(); const open = !details.open; expandedDerivedId = open ? signal.id : undefined;
@@ -1292,9 +1322,17 @@ function derivedDefinitionInput(signal: ManualDerivedSignalDefinition, available
   return details;
 }
 
+function definitionSummary(operation: Exclude<ManualDerivedSignalDefinition['operation'], { readonly type: 'expression' }>): string {
+  return operation.type === 'lookup' ? `${operation.input || '—'} · ${operation.points.length} ${t('points', '点')}` : `${operation.input || '—'} · ${operation.filter === 'low-pass' ? t('Time constant', '時定数') : t('Window', '時間窓')} ${operation.timeSeconds} s`;
+}
+
 function signalNameSelect(names: readonly string[], value: string, change: (value: string) => void): HTMLSelectElement {
   const options: Array<readonly [string, string]> = [['', t('Select input Signal…', '入力シグナルを選択…')], ...names.map((name) => [name, name] as const)];
-  return selectInput(options, value, change, false);
+  const select = selectInput(options, value, change, false); select.dataset.signalNames = '';
+  // Each name knows its Signal, so it can follow a rename while the list is on the screen.
+  const signals = [...(frame?.signals ?? []), ...(frame?.derivedSignals ?? [])];
+  for (const option of Array.from(select.options)) option.dataset.signalId = signals.find((item) => item.name === option.value)?.id ?? '';
+  return select;
 }
 
 let lookupPasteNote: { readonly signalId: string; readonly text: string } | undefined;
@@ -1444,7 +1482,7 @@ function scaleFor(signal: ManualSignalDefinition): { readonly type: 'scale-offse
 function scaleInput(signal: ManualSignalDefinition): HTMLElement { const conversion = scaleFor(signal); const container = document.createElement('div'); const wrap = document.createElement('div'); wrap.className = 'resolution'; const factor = resolutionStepFactor(conversion.lsbText); const input = document.createElement('input'); input.value = conversion.lsbText; input.setAttribute('aria-label', t(`Scale for ${signal.name}`, `${signal.name}のSCALE`)); const parsed = parseResolution(input.value); if (!parsed.valid) input.setAttribute('aria-invalid','true'); input.addEventListener('change', () => { const result = parseResolution(input.value); updateSignal(signal.id, (current) => ({ ...current, conversion: { ...scaleFor(current), lsbText: input.value, ...(result.valid ? { lsb: result.resolution.value } : {}) } })); render(); }); wrap.append(input, stepperButtons(() => stepScale(signal, 'increase'), () => stepScale(signal, 'decrease'), { up: `Scale ×${factor}`, down: `Scale ÷${factor}` })); container.appendChild(wrap); return container; }
 function stepScale(signal: ManualSignalDefinition, direction: 'increase'|'decrease'): void { const current = scaleFor(signal); const adjusted = adjustResolution(current.lsbText, direction); if (!adjusted.valid) return; updateSignal(signal.id, (item) => ({ ...item, conversion: { ...scaleFor(item), lsb: adjusted.resolution.value, lsbText: adjusted.resolution.text } })); render(); }
 function offsetInput(signal: ManualSignalDefinition): HTMLElement { const conversion = scaleFor(signal); return numberInput(conversion.offset, -Number.MAX_VALUE, Number.MAX_VALUE, (next) => updateSignal(signal.id, (current) => ({ ...current, conversion: { ...scaleFor(current), offset: next } }))); }
-function expressionInput(signal: ManualDerivedSignalDefinition, names: readonly string[]): HTMLElement {
+function expressionInput(signal: ManualDerivedSignalDefinition): HTMLElement {
   const wrap = document.createElement('div'); wrap.className = 'expression-wrap';
   const expression = signal.operation.type === 'expression' ? signal.operation.expression : '';
   const updateExpression = (value: string) => updateDerivedSignal(signal.id, (current) => ({ ...current, operation: current.operation.type === 'expression' ? { ...current.operation, expression: value } : current.operation }));
@@ -1461,7 +1499,7 @@ function expressionInput(signal: ManualDerivedSignalDefinition, names: readonly 
   const refresh = () => {
     const cursor = input.selectionStart ?? input.value.length; const before = input.value.slice(0, cursor); const open = before.lastIndexOf('['); const bracketClose = before.lastIndexOf(']');
     if (open <= bracketClose) { close(); return; }
-    replaceStart = open; const query = before.slice(open + 1).trim().toLocaleLowerCase(); candidates = names.filter((name) => name.toLocaleLowerCase().includes(query)); active = 0; suggestions.replaceChildren();
+    replaceStart = open; const query = before.slice(open + 1).trim().toLocaleLowerCase(); candidates = earlierNames(signal.id).filter((name) => name.toLocaleLowerCase().includes(query)); active = 0; suggestions.replaceChildren();
     candidates.forEach((name, index) => { const option = button(name, () => insert(name)); option.type = 'button'; option.className = index === active ? 'active' : ''; option.addEventListener('mousedown', (event) => event.preventDefault()); suggestions.appendChild(option); });
     suggestions.classList.toggle('hidden', candidates.length === 0);
   };
