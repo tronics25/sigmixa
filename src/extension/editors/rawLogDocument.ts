@@ -336,8 +336,8 @@ export class RawLogDocument implements vscode.CustomDocument {
   private marksReady(find: FrameFilter, items: readonly ({ readonly frame: CanFrame } | { readonly event: BusEvent })[]): boolean {
     let last = -1; let events = false;
     for (const item of items) { if ('frame' in item) last = Math.max(last, this.store.ordinalOf(item.frame) ?? -1); else events = true; }
-    const { condition } = this.queryContext(find);
-    return this.prepared('marks', (deadline) => (last < 0 || !condition || condition.ready(last, deadline)) && (!events || this.eventsReady(find, deadline)), () => this.updates.fire({ type: 'searchProgress', complete: true }));
+    // Asked again at every step: the definitions may change meanwhile.
+    return this.prepared('marks', (deadline) => (last < 0 || (this.queryContext(find).condition?.ready(last, deadline) ?? true)) && (!events || this.eventsReady(find, deadline)), () => this.updates.fire({ type: 'searchProgress', complete: true }));
   }
 
   /** What a screen waits for while the log is read for a condition (`prepared`). */
@@ -914,7 +914,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   private *tableFindRows(selectedIds: readonly string[], find: string): Generator<void, NonNullable<RawLogDocument['tableFindCache']>> {
     const cached = this.tableFindCache;
     if (cached?.key === this.tableFindKey(selectedIds, find)) return cached;
-    const shown = this.tablePositions(selectedIds);
+    const shown = this.tableCondition ? yield* this.tablePositionSteps(selectedIds, this.tableCondition) : undefined;
     let rows = yield* this.tablePositionSteps(selectedIds, find);
     if (shown) {
       const intersection = new Uint32Array(Math.min(rows.length, shown.length)); let count = 0; let work = 0;
@@ -941,6 +941,20 @@ export class RawLogDocument implements vscode.CustomDocument {
    */
   private tablePositions(selectedIds: readonly string[], text = this.tableCondition): Uint32Array | undefined {
     return text ? finishSteps(this.tablePositionSteps(selectedIds, text)) : undefined;
+  }
+
+  private tablePreparing?: { readonly key: string; readonly done: Promise<boolean> };
+  /**
+   * Finds the rows of a Table condition in short steps, so that `signalTablePage` and `prepareSignalCsv` have them at once.
+   * True when they are there; a promise while they are looked for (false: another condition or other Signals were asked for).
+   */
+  tableRowsReady(selectedIds: readonly string[], condition = this.tableCondition): true | Promise<boolean> {
+    const text = condition.trim(); const key = () => this.tablePositionKey(selectedIds, text); if (!text || this.tablePositionCache.has(key())) return true;
+    const asked = JSON.stringify([text, selectedIds]); if (this.tablePreparing?.key === asked) return this.tablePreparing.done;
+    const job: { key: string; done: Promise<boolean> } = { key: asked, done: Promise.resolve(false) }; this.tablePreparing = job;
+    const steps = watchedSteps(() => [key()], () => this.tablePositionSteps(selectedIds, text), 'restart');
+    job.done = runScan(steps, () => this.disposed || this.tablePreparing !== job).then((rows) => rows !== undefined).finally(() => { if (this.tablePreparing === job) this.tablePreparing = undefined; });
+    return job.done;
   }
 
   private tablePositionKey(selectedIds: readonly string[], text: string): string {
@@ -1337,6 +1351,9 @@ export class RawLogDocument implements vscode.CustomDocument {
     }
     return { text: `${lines.join('\r\n')}\r\n`, count };
   }
+
+  /** The Signals of a selection that a CSV file has a column for. */
+  csvSignalIds(selectedIds: readonly string[]): string[] { const known = new Set(this.csvCatalog().map(({ id }) => id)); return [...new Set(selectedIds)].filter((id) => known.has(id)); }
 
   prepareSignalCsv(selectedIds: readonly string[], timeDisplay?: TimeDisplayMode, condition = this.tableCondition): (targetPath: string) => Promise<void> {
     const definitions = new Map(this.csvCatalog().map((definition) => [definition.id, definition]));

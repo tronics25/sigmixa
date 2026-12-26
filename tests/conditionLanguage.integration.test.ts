@@ -182,3 +182,29 @@ test('measured values without frames: every Table row is one of `frames`, and co
     for (const [text, expected] of [['frames', [1, 2, 3, 4, 5]], ['[Speed] > 50', [1, 2, 4, 5]], ['not [Gear] == 2', [1, 5]], ['[Speed] > 50 and [Gear] == 2', []], ['[Speed] > 50 while [Gear] == 2', [4]], ['[Speed] > 50 for 1s', [2, 5]], ['frames while [Gear] >= 2 for 1s', [4, 5]], ['[Gear] changes', [3, 5]], ['id == 1 or [Speed] == 40', [3]]] as const) assert.deepEqual(rows(text), expected, text);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('keywords and state words beside `while` in the RAW box', async () => {
+  await withLog([...LOG_A.slice(0, 5), '5.500000 1 ErrorFrame', ...LOG_A.slice(5)], (log) => {
+    for (const [text, expected] of [
+      ['"EEC1" and ch == 1 while [Gear] == 2', [5]], ['ch == 1 and "EEC1" and ([Speed] while [Gear] == 2)', [5]], ['/EEC[12]/ and [Speed] while [Gear] == 2', [5, 7]], ['decoded and ([Speed] while [Gear] == 2) and time >= 6', [6, 7]],
+      ['decoded while [Gear] == 2', [4, 5, 6, 7]], ['bus events and (ch == 1 while [Gear] == 2)', [5.5]], ['(bus events while [Gear] == 2)', [5.5]], ['"while" or [EEC1] while [Gear] == 2', [5]],
+    ] as const) assert.deepEqual(log.box(text), expected, text);
+    assert.deepEqual(rawBoxFilter('door while open', Number), { condition: '', keyword: 'door while open', regex: false });
+  });
+});
+
+test('the rows of a Table condition are found in steps; another condition or an edited definition replaces the search', async () => {
+  const lines: Line[] = Array.from({ length: 30_000 }, (_, index) => [index / 1000, 1, [0x100, 0x200, 0x300][index % 3], [index % 7, 1]]);
+  await withLog(lines, async ({ doc }) => {
+    const ids = ['speed1', 'speed2', 'gear']; const total = () => doc.signalTablePage(ids, 0, 10).total;
+    doc.setTableCondition('[Speed] while [Gear] == 2'); const first = doc.tableRowsReady(ids); assert.ok(first instanceof Promise);
+    doc.setTableCondition('tag == "エンジン"'); const second = doc.tableRowsReady(ids); assert.notEqual(second, true);
+    assert.equal(await first, false, 'the condition was replaced'); assert.equal(await second, true); assert.equal(doc.tableRowsReady(ids), true); assert.equal(total(), 20_000);
+    // The tag is moved from EEC2 to TCU while the rows are looked for.
+    doc.setTableCondition('tag == "重要"'); const third = doc.tableRowsReady(ids); assert.notEqual(third, true);
+    const edited = FRAMES.map((item) => ({ ...item, tags: (item as { id: string }).id === 'tcu' ? ['重要'] : [] }));
+    doc.query({ offset: 0, limit: 1 }, { ...emptyProject(), frames: edited } as never, 2);
+    assert.equal(await third, true); const rows = doc.signalTablePage(ids, 0, 10).rows; assert.deepEqual([...rows[0].values.keys()], ['gear'], 'rows of the Frame that has the tag now'); assert.equal(total(), 10_000);
+    assert.equal(doc.query({ offset: 0, limit: 10, filter: { condition: 'tag == "重要"' } }, { ...emptyProject(), frames: edited } as never, 2).rows[0].canId, '300');
+  });
+});

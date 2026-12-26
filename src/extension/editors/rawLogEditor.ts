@@ -157,7 +157,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       void document.rebuildSignals(sourceProject(this.projectStore, document.uri), knownAnalysisRevision, true).then(() => send({ type: 'definitionsChanged' }));
     });
     // The condition search that is running (a newer one, a cancel or closing the editor stops it).
-    let conditionSearchId = 0; let tableFindId = 0; let panelDisposed = false; const disposed = () => panelDisposed;
+    let conditionSearchId = 0; let tableFindId = 0; let tablePageId = 0; let panelDisposed = false; const disposed = () => panelDisposed;
     const trajectoryRequests = new Map<string, number>();
     const maps = osmMapMessages(this.osmTiles, (reply) => { if (!panelDisposed) void send(reply); });
     panel.onDidDispose(() => { panelDisposed = true; maps.dispose(); if (reloadTimer !== undefined) clearTimeout(reloadTimer); subscription.dispose(); projectSubscription.dispose(); moveSubscription.dispose(); runtimeSubscription.dispose(); visibilitySubscription.dispose(); });
@@ -247,11 +247,13 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
           : allDefinitions;
         void send({ type: 'signalCatalog', requestId: message.requestId, definitions, groups: signalCatalogGroups(allDefinitions, sourceProject(this.projectStore, document.uri), true), measuredIds: document.measuredSignalIds(), unmeasuredOption: viewSettingsScope(this.projectStore.current, viewStateKey, currentGroup()) === 'group' });
       } else if (message.type === 'signalTablePageRequest') {
-        const page = document.signalTablePage(message.selectedIds, message.offset, message.limit, message.find);
-        void send({
+        const sendPage = () => { const page = document.signalTablePage(message.selectedIds, message.offset, message.limit, message.find); void send({
           type: 'signalTablePage', requestId: message.requestId, offset: page.offset, total: page.total, generation: page.generation, ...('unfiltered' in page ? { unfiltered: page.unfiltered } : {}),
           rows: page.rows.map((row, index) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])), changes: row.changes, ...(page.found ? { found: page.found.has(page.offset + index) } : {}) })),
-        });
+        }); };
+        // A condition over a large log is read in steps; the newest request is answered when they are done.
+        const id = ++tablePageId; const ready = document.tableRowsReady(message.selectedIds);
+        if (ready === true) sendPage(); else void ready.then(() => { if (id === tablePageId && !disposed()) sendPage(); });
       } else if (message.type === 'signalTableSampleRequest') {
         void document.signalTableWidthRows(message.selectedIds).then((rows) => send({ type: 'signalTableSample', requestId: message.requestId, rows: rows.map((row) => ({ id: row.id, timestamp: row.timestamp, values: Object.fromEntries(Array.from(row.values, ([id, sample]) => [id, sample.value])), valueLabels: Object.fromEntries(Array.from(row.values).flatMap(([id, sample]) => sample.valueLabel ? [[id, sample.valueLabel]] : [])) })) }));
       } else if (message.type === 'signalTableRowsRequest') {
@@ -420,6 +422,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
   private async exportSignals(document: RawLogDocument, selectedIds: readonly string[], timeDisplay: TimeDisplayMode | undefined, condition: string): Promise<void> {
     if (!selectedIds.length) { void vscode.window.showWarningMessage(t('Select at least one Signal to export.', "エクスポートするシグナルを選択してください。")); return; }
     try {
+      await document.tableRowsReady(document.csvSignalIds(selectedIds), condition);
       const writeCsv = document.prepareSignalCsv(selectedIds, timeDisplay, condition);
       const target = await vscode.window.showSaveDialog({ filters: { CSV: ['csv'] }, defaultUri: vscode.Uri.file(`${document.fileName.replace(/\.asc$/i, '')}-signals.csv`) });
       if (!target) return;
