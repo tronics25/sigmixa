@@ -3,8 +3,8 @@
  * and adds the tags of each Frame, a search and filters by tag.
  */
 import { FRAME_KINDS, normalizeTags, parseTag, sortedNames, TAG_LENGTH_LIMIT, TAGS_PER_FRAME_LIMIT, type FrameKind } from '../../core/frame/frameTags';
-import type { FrameListRow, FrameListToExtension, FrameListToWebview } from '../../extension/sidebar/frameListProtocol';
-import { limitDefaultContextMenu, showActionMenu, type ActionMenuSection } from '../shared/contextMenu';
+import type { FrameListRow, FrameListToExtension, FrameListToWebview, NetworkChoice } from '../../extension/sidebar/frameListProtocol';
+import { closeActionMenu, limitDefaultContextMenu, showActionMenu, type ActionMenuGroup, type ActionMenuSection } from '../shared/contextMenu';
 import { CONTEXT_MENU_STYLES } from '../shared/contextMenuStyles';
 import { COMPONENT_STYLES, DESIGN_TOKENS } from '../shared/designTokens';
 import { frameKindIcon, frameKindLabel } from '../shared/frameKindIcon';
@@ -24,7 +24,7 @@ const post = (message: FrameListToExtension) => vscode.postMessage(message);
 const COMMON = '\u0000common';
 const mac = /mac/i.test(navigator.platform);
 
-const FILTER_GROUPS = ['kinds', 'nodes', 'tags'] as const;
+const FILTER_GROUPS = ['kinds', 'networks', 'nodes', 'tags'] as const;
 type FilterGroup = typeof FILTER_GROUPS[number];
 interface SavedState { readonly query?: string; readonly open?: boolean; readonly filters?: Partial<Record<FilterGroup, string[]>>; readonly selected?: string[]; readonly scrollTop?: number }
 
@@ -34,7 +34,7 @@ let knownTags: readonly string[] = [];
 let loaded = false;
 let query = saved.query ?? '';
 let filtersOpen = saved.open === true;
-const filters: Record<FilterGroup, Set<string>> = { kinds: new Set(saved.filters?.kinds), nodes: new Set(saved.filters?.nodes), tags: new Set(saved.filters?.tags) };
+const filters: Record<FilterGroup, Set<string>> = { kinds: new Set(saved.filters?.kinds), networks: new Set(saved.filters?.networks), nodes: new Set(saved.filters?.nodes), tags: new Set(saved.filters?.tags) };
 const selected = new Set<string>(saved.selected);
 /** The row the keys act from, and the one a Shift selection extends from. */
 let focused: string | undefined; let anchor: string | undefined;
@@ -73,15 +73,15 @@ function matcher(): (row: FrameListRow) => boolean {
   const words = folded(query).split(/\s+/).filter(Boolean);
   const any = (chosen: ReadonlySet<string>, values: readonly string[]) => !chosen.size || values.some((value) => chosen.has(value));
   return (row) => {
-    if (!any(filters.kinds, [row.kind]) || !any(filters.nodes, row.nodes) || !any(filters.tags, row.tags)) return false;
+    if (!any(filters.kinds, [row.kind]) || !any(filters.networks, row.network === undefined ? [] : [row.network]) || !any(filters.nodes, row.nodes) || !any(filters.tags, row.tags)) return false;
     if (!words.length) return true;
     const text = folded(`${row.idText} ${row.name}`); return words.every((word) => text.includes(word));
   };
 }
-/** What each group offers: every kind, and the nodes and tags the listed Frames have. */
+/** What each group offers: every kind, and the networks, nodes and tags the listed Frames have. */
 function filterChoices(group: FilterGroup): { readonly value: string; readonly text: string; readonly type: FrameKind | FrameTagType }[] {
   if (group === 'kinds') return FRAME_KINDS.map((kind) => ({ value: kind, text: frameKindLabel(kind, t), type: kind }));
-  return sortedNames(new Set(rows.flatMap((row) => group === 'nodes' ? row.nodes : row.tags))).map((value) => ({ value, text: value, type: group === 'nodes' ? 'node' : 'tag' }));
+  return sortedNames(new Set(rows.flatMap((row) => group === 'networks' ? row.network ?? [] : group === 'nodes' ? row.nodes : row.tags))).map((value) => ({ value, text: value, type: group === 'networks' ? 'network' : group === 'nodes' ? 'node' : 'tag' }));
 }
 function setFilter(group: FilterGroup, value: string, on: boolean): void {
   if (on) filters[group].add(value); else filters[group].delete(value);
@@ -89,14 +89,14 @@ function setFilter(group: FilterGroup, value: string, on: boolean): void {
 }
 /** What a filter is shown as: a kind as its icon and name, the others as their chips. */
 function filterItem<K extends 'span' | 'button'>(type: FrameKind | FrameTagType, text: string, element: K): HTMLElementTagNameMap[K] {
-  if (type === 'node' || type === 'tag') return tagChip(type, text, element);
+  if (type === 'node' || type === 'tag' || type === 'network') return tagChip(type, text, element);
   const item = el(element, 'kind-item'); if (item instanceof HTMLButtonElement) item.type = 'button';
   const name = el('span', 'kind-name'); name.textContent = text; item.append(frameKindIcon(type), name); return item;
 }
 let panelKey = '';
 function renderFilters(matched: number): void {
   toggle.setAttribute('aria-expanded', String(filtersOpen)); panel.hidden = !filtersOpen; summary.hidden = filtersOpen || !filtering();
-  const titles: Record<FilterGroup, string> = { kinds: t('Kind', '種類'), nodes: t('Sending nodes', '送信ノード'), tags: t('Tags', 'タグ') };
+  const titles: Record<FilterGroup, string> = { kinds: t('Kind', '種類'), networks: t('Network', 'ネットワーク'), nodes: t('Sending nodes', '送信ノード'), tags: t('Tags', 'タグ') };
   const choices = FILTER_GROUPS.map((group) => ({ group, items: filterChoices(group) }));
   const key = JSON.stringify([choices, filtersOpen, FILTER_GROUPS.map((group) => [...filters[group]]), matched, rows.length]);
   if (key === panelKey) return; panelKey = key;
@@ -182,7 +182,7 @@ const selectedFrames = () => shown.filter((id) => id !== COMMON && selected.has(
 function update(): void {
   // Nothing to compare with before the first rows arrive: the filters and the selection of last time wait for them.
   if (!loaded) { renderRows([]); toggle.setAttribute('aria-expanded', String(filtersOpen)); return; }
-  for (const group of ['nodes', 'tags'] as const) { if (!filters[group].size) continue; const present = new Set(filterChoices(group).map((item) => item.value)); for (const value of filters[group]) if (!present.has(value)) filters[group].delete(value); }
+  for (const group of ['networks', 'nodes', 'tags'] as const) { if (!filters[group].size) continue; const present = new Set(filterChoices(group).map((item) => item.value)); for (const value of filters[group]) if (!present.has(value)) filters[group].delete(value); }
   const previous = shown; const before = focused === undefined ? -1 : previous.indexOf(focused);
   const visible = rows.filter(matcher());
   renderFilters(visible.length); renderRows(visible);
@@ -276,15 +276,33 @@ function tagSection(ids: readonly string[]): ActionMenuSection {
   });
   return { title: t('Tags', 'タグ'), items, last };
 }
+/** The networks in the menu: choosing one moves all the Frames there; one that cannot take them all says why. */
+function networkGroup(ids: readonly string[], choices: readonly NetworkChoice[]): ActionMenuGroup {
+  return { title: t('Network', 'ネットワーク'), items: choices.map((choice): ViewContextAction => {
+    const all = choice.having === choice.total;
+    const why = all ? [] : [choice.pgn ? t(`${choice.pgn} PGN not allowed`, `PGN ${choice.pgn} 件は不可`) : '', choice.fd ? t(`${choice.fd} CAN FD not allowed`, `CAN FD ${choice.fd} 件は不可`) : '',
+      choice.conflicts ? t(`${choice.conflicts} duplicate`, `重複 ${choice.conflicts} 件は不可`) : '', choice.overridden ? t(`${choice.overridden} overridden in a group`, `グループで上書き中 ${choice.overridden} 件は不可`) : ''].filter(Boolean);
+    return { label: why.length ? t(`${choice.name} (${why.join(', ')})`, `${choice.name}（${why.join('、')}）`) : choice.name, icon: 'blank', checked: all ? true : choice.having ? 'mixed' : false, enabled: !why.length,
+      run: () => { if (!all) post({ type: 'network', ids, networkId: choice.id }); } };
+  }) };
+}
+/** The menu waiting for what the extension says about the networks. */
+let waiting: { readonly request: number; readonly open: (choices: readonly NetworkChoice[]) => void } | undefined; let lastChoices = 0;
 function openMenu(id: string, x: number, y: number): void {
-  const row = rows.find((item) => item.id === id); const targets = targetsOf(id);
+  const targets = targetsOf(id); const ofTargets = new Set(targets); waiting = undefined; closeActionMenu();
+  if (!rows.some((row) => ofTargets.has(row.id) && row.network !== undefined)) { showMenu(id, targets, x, y, []); return; }
+  focusRow(id, false); waiting = { request: ++lastChoices, open: (choices) => showMenu(id, targets, x, y, choices) };
+  post({ type: 'networkChoices', request: lastChoices, ids: targets });
+}
+function showMenu(id: string, targets: readonly string[], x: number, y: number, choices: readonly NetworkChoice[]): void {
+  const row = rows.find((item) => item.id === id); if (!row && id !== COMMON) return;
   const actions: (ViewContextAction | null)[] = [{ label: t('Export Frame Definitions to DBC', 'フレーム定義をDBCへエクスポート'), icon: 'export', run: () => post(row ? { type: 'export', id } : { type: 'export' }) }];
   if (row) {
     if (!row.plugin) actions.push(null, ...(targets.length === 1 ? [{ label: t('Rename…', '名前を変更…'), icon: 'edit', run: () => post({ type: 'rename', id }) }] : []),
       { label: t('Delete CAN Frame', 'CANフレームを削除'), icon: 'trash', run: () => post({ type: 'delete', ids: targets }) });
   }
   focusRow(id, false); list.classList.add('has-menu');
-  showActionMenu(actions, row ? labelOf(row) : t('Common Definitions', '共通定義'), x, y, list, { onClose: () => list.classList.remove('has-menu'), ...(row ? { section: tagSection(targets) } : {}) });
+  showActionMenu(actions, row ? labelOf(row) : t('Common Definitions', '共通定義'), x, y, list, { onClose: () => list.classList.remove('has-menu'), ...(choices.length ? { groups: [networkGroup(targets, choices)] } : {}), ...(row ? { section: tagSection(targets) } : {}) });
 }
 list.addEventListener('contextmenu', (event) => {
   event.preventDefault(); let id = rowOf(event.target); let { clientX: x, clientY: y } = event;
@@ -314,6 +332,7 @@ function revealFrame(id: string): void {
 window.addEventListener('message', (event: MessageEvent<FrameListToWebview>) => {
   const message = event.data;
   if (message.type === 'reveal') revealFrame(message.id);
+  else if (message.type === 'networks') { if (waiting?.request === message.request) { const { open: show } = waiting; waiting = undefined; show(message.choices); } }
   else if (message.type === 'frames') {
     // Rows from before the last tag change here would show it undone for a moment; the answer to it follows.
     if (unanswered && message.handled < lastRequest) return;

@@ -1,6 +1,7 @@
 import { keepHeaderInView } from '../shared/stickyHeader';
 import { limitDefaultContextMenu } from '../shared/contextMenu';
 import { FRAME_TABLE_STYLES, definitionTableHeading, DEFINITION_NAME_MIN_WIDTH, frameTable, addRowButton, deleteRowButton } from './frameTable';
+import { busTypeAllowsFd, busTypeOf, isFdFrame, networkMisfit, protocolAllowsPgn, protocolOf } from '../../core/project/networks';
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
@@ -13,7 +14,7 @@ import type { AttributeDefinitionEdit } from '../../core/dbc/attributeDefinition
 import type { AttributeDefined, CommonListState, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { bitTile, BIT_TILE_STYLES } from './bitTile';
 import { field, headerFields, panelGroup } from '../shared/definitionField';
-import type { PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
+import type { FrameNetwork, PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
 import { signalGroupFields } from './signalGroups';
 import { FRAME_TOP_STYLES, frameTagField, layoutFrameTop } from './frameTagField';
 import { attributeFields, chipField, commentField, keepChipEntries, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
@@ -111,6 +112,16 @@ const relationSelection: { node?: string } = {};
 let valueTables: readonly DbcValueTable[] = [];
 let propertyCatalog: PropertyCatalog = {};
 let knownTags: readonly string[] = [];
+let networks: readonly FrameNetwork[] = [];
+/** The Frame's network as last saved: one chosen here and not saved yet stays when it is changed elsewhere. */
+let baseNetwork: string | undefined;
+function takeNetwork(theirs: string | undefined): void {
+  const base = baseNetwork; baseNetwork = theirs; if (!frame || frame.networkId !== base || theirs === base) return;
+  const move = (item: ManualFrameDefinition): ManualFrameDefinition => item.networkId === base ? { ...item, networkId: theirs } : item;
+  frame = move(frame); history.map(move); render();
+}
+/** The network the Frame is in: the one it names, else the first. */
+const ownNetwork = (): FrameNetwork | undefined => networks.find((network) => network.id === frame?.networkId) ?? networks[0];
 /** The Frame's tags as saved, and the ones the next edit starts from: as saved, or as in the save on its way. */
 let savedTags: readonly string[] = []; let baseTags: readonly string[] = [];
 /** Tags as saved now: what changed elsewhere (the list) is taken over, also into the undo history, and edits here not saved yet stay. */
@@ -299,7 +310,6 @@ input,select,button{min-width:0}button{cursor:pointer;background:var(--vscode-bu
 .definition-visual{--definition-column-min:180px;--definition-column-gap:var(--sm-space-md)}.definition-preview{min-width:0}.definition-preview svg{display:block;width:100%;height:150px;overflow:visible}.definition-preview text{font:var(--sm-font-caption) var(--vscode-editor-font-family);fill:var(--vscode-descriptionForeground)}.preview-grid{stroke:var(--vscode-panel-border);stroke-width:.6;fill:none}.preview-output,.preview-extension{stroke:var(--vscode-charts-blue);stroke-width:1.7;fill:none}.preview-input{stroke:var(--vscode-descriptionForeground);stroke-dasharray:4 3;stroke-width:1.2;fill:none}.preview-extension{stroke-dasharray:3 3;opacity:.65}.preview-point{fill:var(--vscode-charts-blue);stroke:var(--vscode-editor-background);stroke-width:1;cursor:pointer}.preview-caption{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);margin:0 0 var(--sm-space-xs)}
 body{font-size:var(--vscode-font-size,13px)}
 .header-fields>.field{flex:0 0 auto;min-width:0}.header-fields>.frame-name-field{flex:1 1 160px;min-width:160px}.e2e-fields{margin-top:var(--sm-space-md)}.header-fields>.e2e-data-id-list{flex:1 1 360px}.e2e-summary{font-size:var(--sm-font-small)}.e2e-details[open] .e2e-summary{display:none}.frame-name-field>input{width:100%!important}.frame-length-field select{width:160px}.header-fields .check-field{height:29px;min-width:90px}
-.frame-kind-switch{margin-bottom:var(--sm-space-md)}
 .frame-kind-switch .choice-group{gap:var(--sm-space-2xs);padding:var(--sm-space-2xs);border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-legacy-5)}
 .frame-kind-switch .choice-group>button{display:inline-flex;align-items:center;gap:var(--sm-space-sm);border:1px solid transparent;border-radius:var(--sm-radius-control);background:transparent}
 .frame-kind-switch .choice-group>button:hover:not(:disabled){background:var(--vscode-toolbar-hoverBackground,var(--vscode-list-hoverBackground))}
@@ -349,7 +359,7 @@ const propertiesBody = propertiesPanel.element.querySelector<HTMLElement>('.prop
 
 content.addEventListener('focusin', event => {
   const target = event.target as HTMLElement;
-  if (!restoringCell && !target.closest('[data-signal-id]') && target.closest('.header-fields,.frame-kind-switch')) inspectSignal(undefined, true);
+  if (!restoringCell && !target.closest('[data-signal-id]') && target.closest('.header-fields,.frame-kind-row')) inspectSignal(undefined, true);
 });
 content.addEventListener('click', event => {
   const target = event.target as HTMLElement;
@@ -706,11 +716,26 @@ let focusIdentity = false;
 function idKindSwitch(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement {
   const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned; kind.dataset.controlKey = 'frame:kind';
   const pgn = !!frame && usesJ1939(frame);
-  for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgn; kind.appendChild(option); }
+  for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgn; kind.appendChild(option);
+    if (value === 'pgn' && !pgn && ownNetwork() && !protocolAllowsPgn(protocolOf(ownNetwork()!))) { option.disabled = true; option.title = t(`Not available: the protocol is ${protocolOf(ownNetwork()!)}`, `プロトコルが ${protocolOf(ownNetwork()!)} のため選べません`); } }
   kind.addEventListener('change', () => { switchIdKind(kind.value === 'pgn', nodes); serverDiagnostics = []; render(); });
   const host = document.createElement('div'); host.append(kind); enhanceChoiceSelect(kind);
   host.querySelectorAll('button').forEach((button) => button.prepend(frameKindIcon(button.dataset.choiceValue === 'pgn' ? 'pgn' : 'standard')));
   return host;
+}
+/** The network, where there is a choice: those the Frame does not fit say why and cannot be chosen. */
+function networkField(pluginOwned: boolean): HTMLElement | undefined {
+  if (!frame || networks.length < 2 || pluginOwned) return undefined;
+  const host = document.createElement('label'); host.className = 'frame-network';
+  const caption = document.createElement('span'); caption.textContent = t('Network', 'ネットワーク');
+  const select = document.createElement('select'); select.dataset.controlKey = 'frame:network'; const own = ownNetwork();
+  for (const network of networks) {
+    const misfit = network === own ? undefined : networkMisfit(frame, network);
+    const option = new Option(!misfit ? network.name : misfit === 'pgn' ? t(`${network.name} (no PGN)`, `${network.name}（PGN 不可）`) : t(`${network.name} (no CAN FD)`, `${network.name}（CAN FD 不可）`), network.id);
+    option.disabled = !!misfit; option.selected = network === own; select.add(option);
+  }
+  select.addEventListener('change', () => { updateFrame({ networkId: select.value === networks[0].id ? undefined : select.value }); serverDiagnostics = []; render(); });
+  host.append(caption, select); return host;
 }
 /** The fields that say which frames a Frame matches: a CAN ID, or a PGN and its source. */
 function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement[] {
@@ -797,7 +822,8 @@ function switchIdKind(pgn: boolean, nodes: ReadonlyMap<number, string>): void {
   const canId = frame.extended && Number.isInteger(frame.canId) ? id : j1939CanId(J1939_DEFAULT_PRIORITY, j1939Pgn(id), J1939_ANY_SOURCE_ADDRESS);
   const address = j1939SourceAddress(canId); const source = address === J1939_ANY_SOURCE_ADDRESS ? undefined : address;
   const node = source === undefined ? undefined : nodes.get(source);
-  updateFrame({ canId, extended: true, j1939: true, j1939Source: source, attributes, ...(node ? { transmitter: node } : {}) });
+  // A parameter group is up to 8 bytes only on Classical CAN.
+  updateFrame({ ...(frame.frameLength <= 8 ? { canFd: undefined } : {}), canId, extended: true, j1939: true, j1939Source: source, attributes, ...(node ? { transmitter: node } : {}) });
 }
 
 function renderFrameHeader(): void {
@@ -816,8 +842,17 @@ function renderFrameHeader(): void {
   const lengthField = document.createElement('label'); lengthField.className = 'field'; lengthField.innerHTML = `<span>${t('Frame length', 'フレーム長')}</span>`;
   const length = document.createElement('select');
   lengthField.classList.add('frame-length-field');
-  for (const value of [0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]) { const option = document.createElement('option'); option.value = String(value); option.textContent = `${value} bytes${value > 8 ? ' (CAN FD)' : ''}`; option.selected = frame.frameLength === value; length.appendChild(option); }
-  length.addEventListener('change', () => { updateFrame({ frameLength: Number(length.value) }); serverDiagnostics = []; render(); }); lengthField.appendChild(length); fields.appendChild(lengthField);
+  // Up to 8 bytes there is a CAN FD choice too; a parameter group of that length is always a Classical CAN one.
+  const isFd = isFdFrame(frame); const allowsFd = pluginOwned || !ownNetwork() || busTypeAllowsFd(busTypeOf(ownNetwork()!)); const shortFd = !usesJ1939(frame) || (isFd && frame.frameLength <= 8);
+  const addLength = (value: number, fd: boolean) => {
+    const option = new Option(`${value} bytes${fd ? ' (CAN FD)' : ''}`, `${value}${fd && value <= 8 ? ' fd' : ''}`); option.selected = frame!.frameLength === value && isFd === fd;
+    if (fd && !allowsFd && !option.selected) { option.disabled = true; option.title = t('Not available: the bus type is CAN', 'バス種別が CAN のため選べません'); }
+    length.add(option);
+  };
+  for (let value = 0; value <= 8; value++) addLength(value, false);
+  if (shortFd) for (let value = frame.frameLength === 0 && isFd ? 0 : 1; value <= 8; value++) addLength(value, true);
+  for (const value of [12, 16, 20, 24, 32, 48, 64]) addLength(value, true);
+  length.addEventListener('change', () => { const [bytes, fd] = length.value.split(' '); updateFrame({ frameLength: Number(bytes), canFd: fd ? true : undefined }); serverDiagnostics = []; render(); }); lengthField.appendChild(length); fields.appendChild(lengthField);
   const multiplexingField = document.createElement('label'); multiplexingField.className = 'field frame-multiplexing-field';
   const multiplexingCaption = document.createElement('span'); multiplexingCaption.textContent = 'Multiplexing';
   const multiplexingControl = document.createElement('span'); multiplexingControl.className = 'check-field';
@@ -845,7 +880,8 @@ function renderFrameHeader(): void {
   // The kind follows a CAN ID while it is typed; the Frame itself changes when it is entered.
   if (!usesJ1939(frame)) fields.querySelector<HTMLInputElement>('[data-identity-input]')?.addEventListener('input', (event) => { const parsed = parseCanId((event.target as HTMLInputElement).value); if (frame && parsed) showKind(frameKind({ ...frame, ...parsed })); });
   // Laid out once in the page, and again when its width or the tags change.
-  frameTop = document.createElement('div'); frameTop.className = 'frame-top'; frameTop.append(title, kindSwitch, tagField.element); content.append(frameTop, fields); tagField.show(frame.tags ?? []);
+  frameTop = document.createElement('div'); frameTop.className = 'frame-top'; const kindRow = document.createElement('div'); kindRow.className = 'frame-kind-row'; kindRow.append(kindSwitch, ...[networkField(pluginOwned) ?? []].flat());
+  frameTop.append(title, kindRow, tagField.element); content.append(frameTop, fields); tagField.show(frame.tags ?? []);
 
   const bitHeading = document.createElement('div'); bitHeading.className = 'bit-heading';
   if (frame.multiplexing && hasAdvancedActivation(frame)) {
@@ -1668,7 +1704,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     definitionVersion++;
     crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; enteringSource = undefined; focusIdentity = message.focusIdentity === true;
     expandedDependencyId = undefined;
-    inspectedSignalId = undefined; relationSelection.node = undefined; renderedProperties = ''; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? [];
+    inspectedSignalId = undefined; relationSelection.node = undefined; renderedProperties = ''; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? []; networks = message.networks ?? []; baseNetwork = message.frame.networkId;
     const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; savedTags = baseTags = frame.tags ?? []; knownTags = message.knownTags ?? []; resetHistory();
     widths = initialWidths(message.widths ?? saved.widths);
     fitTextColumnsOnEntry();
@@ -1704,9 +1740,13 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     renderedProperties = ''; inspectSignal(inspectedSignalId);
   } else if (message.type === 'tags') {
     knownTags = message.knownTags; takeTags(message.tags);
+  } else if (message.type === 'network') {
+    takeNetwork(message.networkId);
   } else if (message.type === 'valueTables') {
+    networks = message.networks ?? networks;
     propertyCatalog = message.catalog ?? {}; renderedProperties = ''; setValueTables(message.tables); inspectSignal(inspectedSignalId); render();
   } else if (message.type === 'sortSignals') {
+    networks = message.networks ?? networks;
     setValueTables(message.tables);
     sortSignalsForPageEntry(); inspectSignal(inspectedSignalId);
   }

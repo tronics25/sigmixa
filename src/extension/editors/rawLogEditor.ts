@@ -223,7 +223,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'openFrameDefinition') {
         this.frameEditor.open(message.definitionId, undefined, sourceGroup(this.projectStore, document.uri)?.frames.some((frame) => frame.id === message.definitionId) ? sourceGroup(this.projectStore, document.uri)?.id : undefined);
       } else if (message.type === 'registerFrame') {
-        void this.frameEditor.create({ canId: message.canId, extended: message.extended, frameLength: message.frameLength, groupId: sourceGroup(this.projectStore, document.uri)?.id });
+        void this.frameEditor.create({ canId: message.canId, extended: message.extended, frameLength: message.frameLength, channel: message.channel, groupId: sourceGroup(this.projectStore, document.uri)?.id });
       } else if (message.type === 'selectedRowsRequest') {
         void this.transferSelectedRows(document, message, send);
       } else if (message.type === 'conditionSearch') {

@@ -109,7 +109,8 @@ export const FRAME_TOP_STYLES = `
 .frame-top[data-layout=side]{grid-template:"title tags" 1fr "kind tags" auto/auto minmax(0,1fr)}
 .frame-top[data-layout=stacked]{grid-template:"title" auto "tags" auto "kind" auto/minmax(0,1fr)}
 .frame-top>.definition-page-title{grid-area:title;min-width:0;overflow-wrap:anywhere}
-.frame-top>.frame-kind-switch{grid-area:kind;justify-self:start}
+.frame-top>.frame-kind-row{grid-area:kind;justify-self:start;display:flex;align-items:center;gap:var(--sm-space-xl);min-width:0;margin-bottom:var(--sm-space-md)}
+.frame-network{display:inline-flex;align-items:center;gap:var(--sm-space-sm);min-width:0;white-space:nowrap}.frame-network>span{color:var(--vscode-descriptionForeground)}.frame-network>select{min-width:0;max-width:240px}
 .frame-top>.frame-top-tags{--sm-control-height:24px;grid-area:tags;align-self:end;justify-content:flex-end;gap:var(--sm-space-sm);margin-bottom:calc(var(--sm-space-md) + 3px)}
 .frame-top[data-layout=stacked]>.frame-top-tags{justify-content:flex-start;margin-bottom:var(--sm-space-md)}
 .frame-top[data-layout=measure]>*{justify-self:start;width:max-content;white-space:nowrap;flex-wrap:nowrap}

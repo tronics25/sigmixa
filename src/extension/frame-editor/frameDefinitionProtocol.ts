@@ -2,10 +2,13 @@ import type { ClipboardRequest, ClipboardText } from './definitionClipboard';
 import type { DbcAttributeObjectType, DbcDatabase, DbcValueTable } from '../../core/dbc/database';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/manual/manualDefinition';
+import type { ProjectNetwork } from '../../core/project/networks';
 import type { DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import type { DefineAttributeRequest, SaveAttributeDefinitionRequest } from './labelProtocol';
 
 
+/** A network as a Frame chooses it. */
+export type FrameNetwork = Pick<ProjectNetwork, 'id' | 'name' | 'attributes'>;
 export type PropertyCatalog = Pick<DbcDatabase, 'attributeDefinitions' | 'nodes'>;
 
 export type FrameEditorToExtension =
@@ -21,11 +24,13 @@ export type FrameEditorToExtension =
 
 export type FrameEditorToWebview =
   | ClipboardText
-  | { readonly type: 'init'; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; /** Every tag in use, offered when one is typed. */ readonly knownTags?: readonly string[]; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>>; /** A Frame just registered: its ID field is focused and selected. */ readonly focusIdentity?: boolean }
-  | { readonly type: 'valueTables'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
-  | { readonly type: 'sortSignals'; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
+  | { readonly type: 'init'; readonly networks?: readonly FrameNetwork[]; readonly identityRevision?: number; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[]; readonly crumbs?: readonly { readonly label: string; readonly level?: string }[]; readonly listLevel?: string; /** Every tag in use, offered when one is typed. */ readonly knownTags?: readonly string[]; readonly frame: ManualFrameDefinition; readonly widths?: Readonly<Record<string, number>>; /** A Frame just registered: its ID field is focused and selected. */ readonly focusIdentity?: boolean }
+  | { readonly type: 'valueTables'; readonly networks?: readonly FrameNetwork[]; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
+  | { readonly type: 'sortSignals'; readonly networks?: readonly FrameNetwork[]; readonly catalog?: PropertyCatalog; readonly tables?: readonly DbcValueTable[] }
   /** The Frame's tags as saved now (also from the list), and every tag in use. */
   | { readonly type: 'tags'; readonly tags: readonly string[]; readonly knownTags: readonly string[] }
+  /** The Frame's network as saved now, when it was changed elsewhere (undefined: the first one). */
+  | { readonly type: 'network'; readonly networkId?: string }
   | { readonly type: 'focusSignal'; readonly id: string }
   | { readonly type: 'tableRenamed'; readonly from: string; readonly to: string }
   | { readonly type: 'tableDeleted'; readonly name: string; readonly values: Readonly<Record<string, string>> }

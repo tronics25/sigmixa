@@ -9,6 +9,8 @@ export interface ActionMenuSection {
   readonly items: () => readonly ViewContextAction[];
   readonly last: () => ViewContextAction;
 }
+/** Entries below a heading of their own, after the actions and before the section. */
+export interface ActionMenuGroup { readonly title: string; readonly items: readonly ViewContextAction[] }
 /** The height of one entry of a section, and how many show at most: a half one tells that there are more. */
 const ENTRY_HEIGHT = 28; const ENTRIES_SHOWN = 7; const ENTRIES_BEFORE_MORE = 6.5; const ENTRIES_AT_LEAST = 1.5;
 
@@ -21,9 +23,9 @@ export function closeActionMenu(): void { closeOpenMenu?.(); }
  * An item with a submenu opens it beside itself on hover, click, → or Enter; ← or Esc closes it again.
  * In a `section`, an item with `keepOpen` leaves the menu open, and one with `input` becomes a text box in its place (Enter submits, Esc puts the item back).
  */
-export function showActionMenu(actions: readonly (ViewContextAction | null)[], label: string, x: number, y: number, returnFocus: HTMLElement, options: { trigger?: HTMLButtonElement; scroller?: HTMLElement; onClose?: () => void; section?: ActionMenuSection } = {}): void {
+export function showActionMenu(actions: readonly (ViewContextAction | null)[], label: string, x: number, y: number, returnFocus: HTMLElement, options: { trigger?: HTMLButtonElement; scroller?: HTMLElement; onClose?: () => void; groups?: readonly ActionMenuGroup[]; section?: ActionMenuSection } = {}): void {
   closeOpenMenu?.();
-  const { trigger, scroller, onClose, section } = options;
+  const { trigger, scroller, onClose, groups = [], section } = options;
   trigger?.setAttribute('aria-expanded', 'true');
   const lifetime = new AbortController();
   /** The open menus, the first one and then each submenu opened from the one before it. */
@@ -66,13 +68,17 @@ export function showActionMenu(actions: readonly (ViewContextAction | null)[], l
     document.body.appendChild(menu);
     return level;
   }
-  function addSection({ title }: ActionMenuSection): void {
-    const { menu, buttons } = levels[0];
+  /** A separator, the heading, and the place for the entries below it. */
+  function headed(menu: HTMLElement, title: string): HTMLElement {
     const separator = document.createElement('div'); separator.setAttribute('role', 'separator');
     const heading = document.createElement('div'); heading.className = 'context-menu-heading'; heading.textContent = title; heading.setAttribute('aria-hidden', 'true');
     const host = document.createElement('div'); host.setAttribute('role', 'group'); host.setAttribute('aria-label', title);
+    menu.append(separator, heading, host); return host;
+  }
+  function addSection({ title }: ActionMenuSection): void {
+    const { menu, buttons } = levels[0]; const host = headed(menu, title);
     const list = document.createElement('div'); list.className = 'context-menu-entries'; list.setAttribute('role', 'none');
-    host.append(list); menu.append(separator, heading, host); entries = { host, list, start: buttons.length }; fillSection();
+    host.append(list); entries = { host, list, start: buttons.length }; fillSection();
   }
   function fillSection(): void {
     const { host, list, start } = entries!; const level = levels[0];
@@ -155,6 +161,7 @@ export function showActionMenu(actions: readonly (ViewContextAction | null)[], l
     }
   }
   build(actions, label, 0);
+  for (const group of groups) fill(levels[0], 0, group.items, headed(levels[0].menu, group.title));
   if (section) { addSection(section); fit(); }
   place(levels[0].menu, x, y);
   const outside = (target: Node) => !levels.some((level) => level.menu.contains(target)) && !trigger?.contains(target);

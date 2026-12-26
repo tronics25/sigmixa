@@ -2,11 +2,11 @@ import type { FrameTags } from '../../core/frame/frameTags';
 import { FRAME_KIND_STYLES, themed } from './frameKindIcon';
 
 /** What a chip stands for; each has its colour. A Frame's kind is an icon instead (frameKindIcon). */
-export type FrameTagType = 'node' | 'tag';
+export type FrameTagType = 'node' | 'tag' | 'network';
 
-/** A Frame's chips from the left: its own tags, then its sending nodes. */
-export function frameTagEntries(tags: Pick<FrameTags, 'nodes' | 'tags'>): { readonly type: FrameTagType; readonly text: string }[] {
-  return [...tags.tags.map((text) => ({ type: 'tag' as const, text })), ...tags.nodes.map((text) => ({ type: 'node' as const, text }))];
+/** A Frame's chips from the left: its own tags, its network (where it is given one), then its sending nodes. */
+export function frameTagEntries(tags: Pick<FrameTags, 'nodes' | 'tags'> & { readonly network?: string }): { readonly type: FrameTagType; readonly text: string }[] {
+  return [...tags.tags.map((text) => ({ type: 'tag' as const, text })), ...(tags.network === undefined ? [] : [{ type: 'network' as const, text: tags.network }]), ...tags.nodes.map((text) => ({ type: 'node' as const, text }))];
 }
 
 /** One chip. As a `button` it can be pressed (the filters); `span` only shows. */
@@ -34,6 +34,7 @@ ${themed('--tag-node:#4d4d4d;--tag-node-text:#f0f0f0;--tag-own:#0b4a7d;--tag-own
 .frame-tag{box-sizing:border-box;display:inline-flex;align-items:center;gap:var(--sm-space-2xs);min-width:0;max-width:100%;height:16px;min-height:0;margin:0;padding:0 7px;border:1px solid var(--tag-border);border-radius:var(--sm-radius-legacy-9);font-family:var(--vscode-font-family);font-size:var(--sm-font-caption);font-weight:var(--sm-weight-regular);line-height:14px;letter-spacing:normal;white-space:nowrap}
 .frame-tag-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .frame-tag.is-node{background:var(--tag-node);color:var(--tag-node-text)}
+.frame-tag.is-network{background:transparent;color:inherit;border-color:color-mix(in srgb,currentColor 45%,transparent)}
 .frame-tag.is-tag{background:var(--tag-own);color:var(--tag-own-text)}
 :is(.frame-tag,.kind-item)>button.frame-tag-remove{display:inline-flex;align-items:center;justify-content:center;flex:0 0 14px;width:14px;min-width:0;max-width:14px;height:14px;min-height:0;margin-right:-4px;padding:0;border:0;border-radius:var(--sm-radius-round);background:transparent;color:inherit;cursor:pointer}
 :is(.frame-tag,.kind-item)>button.frame-tag-remove:hover{background:color-mix(in srgb,currentColor 25%,transparent)}

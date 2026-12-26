@@ -173,7 +173,7 @@ export class TraceTableView {
     ];
     if (focused) actions.push(focused.row.definitionId
       ? { label: t('Open Frame Definition', 'フレーム定義を開く'), icon: 'layers', run: () => this.post({ type: 'openFrameDefinition', definitionId: focused.row.definitionId! }) }
-      : { label: t('Register CAN Frame', 'CANフレームを登録'), icon: 'add', run: () => this.post({ type: 'registerFrame', canId: focused.row.canIdValue, extended: focused.row.extended, frameLength: focused.row.length }) });
+      : { label: t('Register CAN Frame', 'CANフレームを登録'), icon: 'add', run: () => this.post({ type: 'registerFrame', canId: focused.row.canIdValue, extended: focused.row.extended, frameLength: focused.row.length, channel: focused.row.channel }) });
     this.menu(actions, t('Trace row actions', 'トレースの行の操作'), x, y, this.host);
   }
   private update(partial: Partial<TraceDisplaySettings>): void { this.settings = { ...this.settings, ...partial }; this.save(this.settings); this.render(); }
