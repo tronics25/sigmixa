@@ -59,6 +59,9 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])
 .add-view,.add-graph{display:inline-flex;align-items:center;gap:var(--sm-space-xs)}.add-view .codicon,.add-graph .codicon{font-size:var(--sm-font-heading)}
 /* In toolbars a labelled choice reads inline, like the checkboxes beside it. */
 :is(.axis-mode,.chart-axis-mode).choice-field{flex-direction:row;align-items:center;gap:var(--sm-space-sm)}
+.axis-manual-ranges{flex:1 0 100%;display:grid;gap:var(--sm-space-xs);min-width:0;font-size:var(--sm-font-small)}.axis-manual-ranges[hidden]{display:none}
+.axis-manual-range{display:grid;grid-template-columns:minmax(40px,72px) repeat(2,minmax(0,150px));align-items:center;gap:var(--sm-space-md)}
+.axis-manual-unit{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.axis-manual-range>label{display:flex;align-items:center;gap:var(--sm-space-xs);min-width:0;white-space:nowrap}.axis-manual-range .number-stepper{flex:1 1 0}.axis-manual-range input{width:100%}
 .trajectory-color-settings{display:grid;gap:var(--sm-space-xs);margin-block:var(--sm-space-sm)}
 .trajectory-color-settings label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--sm-space-sm)}
 .trajectory-color-settings select{min-width:0;width:100%}

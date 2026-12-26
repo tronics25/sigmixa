@@ -1,5 +1,6 @@
 import type { ComparisonGraphDefinition } from '../../core/project/comparison';
 import { trajectorySeriesColor, trajectoryViewFrom } from '../../core/trajectory/trajectory';
+import { readAxisRange } from '../../core/signal/axisRange';
 import type { LogViewState } from '../editors/rawLogProtocol';
 
 /** The Visualize tab's graphs as report graphs. A trajectory view with several XYZ series stays one graph with all of them on it. */
@@ -7,7 +8,7 @@ export function reportGraphs(state: Partial<LogViewState>, trajectoryCurrentTime
   const views = state.visualizeViews ?? [{ id: 'graph', kind: 'graph' as const, name: defaultName, settings: state }];
   return views.flatMap((view): ComparisonGraphDefinition[] => {
     const settings = view.settings ?? {};
-    if (view.kind === 'graph') return [{ id: view.id, kind: 'graph', name: view.name, signalIds: [...(settings.chartSelectedIds ?? [])], mode: settings.chartMode, connectGaps: settings.chartConnectGaps, ...(settings.chartAxisRange ? { axisRange: { mode: settings.chartAxisRange.mode === 'global' ? 'global' : 'visible', includeZero: settings.chartAxisRange.includeZero } } : {}), ...(view.height ? { height: view.height } : {}), ...(settings.chartLanesExpanded ? { lanes: true } : {}), ...(settings.chartGroupLayout?.length ? { axisOrder: settings.chartGroupLayout.flat() } : {}), ...(settings.chartColors ? { colors: { ...settings.chartColors } } : {}) }];
+    if (view.kind === 'graph') return [{ id: view.id, kind: 'graph', name: view.name, signalIds: [...(settings.chartSelectedIds ?? [])], mode: settings.chartMode, connectGaps: settings.chartConnectGaps, ...(settings.chartAxisRange ? { axisRange: readAxisRange(settings.chartAxisRange) } : {}), ...(view.height ? { height: view.height } : {}), ...(settings.chartLanesExpanded ? { lanes: true } : {}), ...(settings.chartGroupLayout?.length ? { axisOrder: settings.chartGroupLayout.flat() } : {}), ...(settings.chartColors ? { colors: { ...settings.chartColors } } : {}) }];
     const series = settings.trajectorySeries?.length ? settings.trajectorySeries : [{ id: 'series', name: '', xId: settings.trajectoryXId, yId: settings.trajectoryYId, zId: settings.trajectoryZId }];
     // The colour comes from the series' place in the view, so it stays the Visualize colour when an unfinished series is left out.
     // A GNSS view keeps its latitude/longitude/altitude Signals; a series is drawn when both of the kind shown are chosen.

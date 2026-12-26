@@ -15,8 +15,9 @@ test('chart Y-axis range supports visible, whole-file, manual, zero and unit con
   assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }), { minimum: 1, maximum: 2.5 });
   assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }, undefined, 'mm'), { minimum: 1000, maximum: 2500 });
   assert.deepEqual(displaySeriesRange([item], { mode: 'global' }), { minimum: -0.5, maximum: 10 });
-  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', minimum: 1.25, maximum: 4.5 }), { minimum: 1.25, maximum: 4.5 });
-  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', minimum: 1.25, maximum: 4.5, includeZero: true }), { minimum: 0, maximum: 4.5 });
+  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', units: { m: { minimum: 1.25, maximum: 4.5 }, mm: { minimum: 7 } } }, undefined, 'm'), { minimum: 1.25, maximum: 4.5 });
+  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', includeZero: true, units: { m: { maximum: 4.5 } } }, undefined, 'm'), { minimum: 1, maximum: 4.5 }, 'an empty end is automatic, without 0');
+  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', includeZero: true, units: {} }, undefined, 'm'), { minimum: 1, maximum: 2.5 });
 });
 
 test('visible Y-axis range ignores boundary context samples outside the viewport', () => {

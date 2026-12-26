@@ -3,6 +3,7 @@
  * it references them by ID/path only and never copies CAN data or definitions. Each target has its own time shift.
  */
 
+import type { AxisRangeSetting } from '../signal/axisRange';
 import type { GnssAxes, TrajectoryCoordinates } from '../trajectory/trajectoryGeo';
 import type { TrajectoryColorSettings } from '../trajectory/trajectoryData';
 import type { TrajectoryCoordinateSystem, TrajectoryTrail, TrajectoryViewTransform } from '../trajectory/trajectory';
@@ -22,7 +23,7 @@ export interface ComparisonTarget {
   readonly offset: number;
 }
 
-export interface ComparisonAxisRange { readonly mode: 'visible' | 'global'; readonly includeZero?: boolean }
+export type ComparisonAxisRange = AxisRangeSetting;
 
 /** One of several paths overlaid on a trajectory graph, in its own colour. */
 export interface ComparisonTrajectorySeries {

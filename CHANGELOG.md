@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- The Y axis of a time-series graph can be set by hand. Choose Manual beside Visible values (was Visible interval) and Whole log (was All data), and type the minimum and maximum for each unit; an empty end stays automatic. Comparisons, exported images and HTML reports use the same range.
+
 ## 2.7.0 - 2026-12-13
 
 - Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.

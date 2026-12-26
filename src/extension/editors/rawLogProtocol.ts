@@ -1,3 +1,4 @@
+import type { AxisRangeSetting } from '../../core/signal/axisRange';
 import type { OsmMapReply, OsmMapRequest } from '../../core/map/osmTiles';
 import type { TrajectoryColorSettings, TrajectoryData, TrajectoryDataRequest } from '../../core/trajectory/trajectoryData';
 import type { DecodedExplanation } from '../../core/manual/decodedExplanation';
@@ -163,12 +164,7 @@ export interface LogViewState {
   readonly trajectoryViewFit?: boolean;
 }
 
-export interface ChartAxisRangeSetting {
-  readonly mode: 'visible' | 'global' | 'manual';
-  readonly minimum?: number;
-  readonly maximum?: number;
-  readonly includeZero?: boolean;
-}
+export type ChartAxisRangeSetting = AxisRangeSetting;
 
 export interface SignalGroupDto {
   readonly id: string;

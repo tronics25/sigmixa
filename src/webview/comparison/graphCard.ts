@@ -1,6 +1,7 @@
 import type { OsmMapRequest } from '../../core/map/osmTiles';
 import { chartTicks } from '../shared/chartAxes';
-import type { ComparisonGraphDefinition } from '../../core/project/comparison';
+import { manualAxisSpan } from '../../core/signal/axisRange';
+import type { ComparisonAxisRange, ComparisonGraphDefinition } from '../../core/project/comparison';
 import type { SignalDefinition } from '../../core/signal/signal';
 import { normalizeValue } from '../../core/timeline/timeline';
 import { convertDisplayUnit, preferredDisplayUnit, resolveDisplayUnit } from '../../core/units/displayUnit';
@@ -9,7 +10,7 @@ import type { SignalGroupDto } from '../../extension/editors/rawLogProtocol';
 import { layoutTimestampMarker, timestampGutterRows, paintTimestampConnector, paintValueBoxes, type HoverLabelRect, type ValueBox } from '../shared/chartHoverLabels';
 import { crossesSeriesGap, displaySeriesRange, interpolatedSeriesSample, hasEveryReceiveTime, SeriesPath } from '../shared/chartSeries';
 import { chartWheelGesture, wheelZoomFactor } from '../shared/chartWheel';
-import { enhanceChoiceSelect } from '../shared/choiceGroup';
+import { AxisRangeControl, axisRangeControlHtml } from '../shared/axisRangeControl';
 import { graphDisplayPolicy, partitionActualGraphs } from '../shared/graphDisplayPolicy';
 import { t } from '../shared/i18n';
 import { iconButton, viewActionGroup } from '../shared/iconButton';
@@ -137,6 +138,9 @@ export class GraphCard implements ComparisonCard {
   /** Each axis's values while this graph is zoomed vertically, until reset; `key` names the axes they are values of. */
   private valueZoom?: { key: string; ranges: readonly ValueRange[] };
   private valueAxes: ValueRange[] = [];
+  /** The same with the unit of each axis, for the fields of the Y axis setting. */
+  private shownAxes: { unit: string; range: ValueRange }[] = [];
+  private axisControl!: AxisRangeControl;
   private valuePlot?: ValuePlot;
   private valueKey = '';
   private valueButton?: { kind: 'zoom' | 'reset'; at: ValueSpanButton };
@@ -269,18 +273,19 @@ export class GraphCard implements ComparisonCard {
     details.innerHTML = `<summary>${t('Drawing settings', '描画設定')}</summary>
       <div class="settings-row"><div class="choice-group" role="group" aria-label="${t('Display mode', '表示形式')}"><button type="button" class="mode-raw">${t('Actual (converted units)', '実値（単位換算）')}</button><button type="button" class="mode-normalized">${t('Normalized 0–100%', '正規化 0–100%')}</button></div></div>
       <div class="settings-row"><label class="chart-option"><input class="connect-gaps" type="checkbox">${t('Connect gaps', '欠損区間を接続')}</label></div>
-      <div class="settings-row axis-settings"><label class="axis-mode">${t('Y axis', 'Y軸')}<select class="axis-range-mode"><option value="visible">${t('Visible interval', '表示区間')}</option><option value="global">${t('All data', '全データ')}</option></select></label><label class="chart-option"><input class="axis-include-zero" type="checkbox">${t('Include 0', '0を含める')}</label></div>`;
+      <div class="settings-row axis-settings">${axisRangeControlHtml('axis-mode')}</div>`;
     details.querySelector('.mode-raw')!.addEventListener('click', () => this.switchToActual());
     details.querySelector('.mode-normalized')!.addEventListener('click', () => { this.update({ mode: 'normalized' }); this.syncSettings(); this.draw(); });
     const gaps = details.querySelector<HTMLInputElement>('.connect-gaps')!; gaps.addEventListener('change', () => { this.update({ connectGaps: gaps.checked }); this.draw(); });
-    const axis = details.querySelector<HTMLSelectElement>('.axis-range-mode')!; axis.addEventListener('change', () => { this.update({ axisRange: { ...this.axisRange(), mode: axis.value === 'global' ? 'global' : 'visible' } }); this.dropValueZoom(); this.draw(); });
-    enhanceChoiceSelect(axis);
-    const zero = details.querySelector<HTMLInputElement>('.axis-include-zero')!; zero.addEventListener('change', () => { this.update({ axisRange: { ...this.axisRange(), includeZero: zero.checked } }); this.dropValueZoom(); this.draw(); });
+    this.axisControl = new AxisRangeControl(details, {
+      setting: () => this.axisRange(), shown: () => this.entries().length ? this.shownAxes : [],
+      change: (axisRange) => { this.update({ axisRange }); this.dropValueZoom(); this.draw(); this.axisControl.sync(); },
+    });
     queueMicrotask(() => this.syncSettings());
     return details;
   }
 
-  private axisRange() { return this.definitionValue.axisRange ?? { mode: 'visible' as const }; }
+  private axisRange(): ComparisonAxisRange { return this.definitionValue.axisRange ?? { mode: 'visible' }; }
   private get normalized(): boolean { return this.effectiveMode() === 'normalized'; }
   private effectiveMode(): 'raw' | 'normalized' { return graphDisplayPolicy([...this.selected], this.host.definitions(), this.definitionValue.mode ?? 'raw').mode; }
   private get connectGaps(): boolean { return this.definitionValue.connectGaps !== false; }
@@ -294,8 +299,7 @@ export class GraphCard implements ComparisonCard {
       raw.title = requiresSplit ? t('Split into actual-value graphs', '実値のグラフに分割') : '';
     }
     const gaps = this.options.querySelector<HTMLInputElement>('.connect-gaps'); if (gaps) gaps.checked = this.connectGaps;
-    const axis = this.options.querySelector<HTMLSelectElement>('.axis-range-mode'); if (axis) axis.value = this.axisRange().mode;
-    const zero = this.options.querySelector<HTMLInputElement>('.axis-include-zero'); if (zero) zero.checked = this.axisRange().includeZero === true;
+    this.axisControl.sync();
     const axisRow = this.options.querySelector<HTMLElement>('.axis-settings'); if (axisRow) axisRow.hidden = normalized;
     const unitCount = graphDisplayPolicy([...this.selected], this.host.definitions(), 'raw').axisKeys.length;
     this.notice.hidden = !requiresSplit;
@@ -538,6 +542,7 @@ export class GraphCard implements ComparisonCard {
       const value = this.value(entry, sample.value, group.displayUnit, false); if (!Number.isFinite(value)) continue; minimum = Math.min(minimum, value); maximum = Math.max(maximum, value);
     }
     if (!Number.isFinite(minimum)) return displaySeriesRange(group.entries.map((entry) => entry.series), axis, undefined, group.displayUnit);
+    if (axis.mode === 'manual') return manualAxisSpan({ minimum, maximum }, axis.units?.[group.displayUnit ?? '']);
     if (axis.includeZero) { minimum = Math.min(0, minimum); maximum = Math.max(0, maximum); }
     return { minimum, maximum };
   }
@@ -575,6 +580,7 @@ export class GraphCard implements ComparisonCard {
     this.host.refreshMeasured();
     this.buttons.image.disabled = !full || !entries.length || this.host.measured.pendingMarkers();
     const width = Math.max(320, this.canvas.parentElement!.clientWidth); const groups = this.axisGroups(entries);
+    if (!this.normalized && groups[0]?.key !== 'normalized' && (groups.length || !this.shown.length)) this.axisControl.sync(groups.map((group) => group.displayUnit ?? ''));
     const lanes = full && this.viewRange && groups.length ? this.shown.length : 0; const height = this.plotHeight + (this.lanesOpen ? lanesHeight(lanes) : 0); placeLaneToggle(this.laneToggle, lanes, this.lanesOpen, this.plotHeight);
     const ratio = devicePixelRatio || 1; this.canvas.width = width * ratio; this.canvas.height = height * ratio; this.canvas.style.width = `${width}px`; this.canvas.style.height = `${height}px`;
     const context = this.canvas.getContext('2d')!; context.scale(ratio, ratio);
@@ -675,7 +681,7 @@ export class GraphCard implements ComparisonCard {
     });
     context.setLineDash([]);
     if (interactive) {
-      this.valueAxes = axes; this.valuePlot = plot;
+      this.valueAxes = axes; this.valuePlot = plot; this.shownAxes = groups.map((group, index) => ({ unit: group.displayUnit ?? '', range: axes[index] }));
       // A vertical selection: a band over this graph and the span marker ⊤↕⊥ with the zoom button. Zoomed: the marker over the whole height, with reset.
       const axis = axes[0]; const yOf = (value: number) => axis ? laneTop + (1 - (value - axis.minimum) / (axis.maximum - axis.minimum)) * laneHeight : laneTop;
       if (valueDrag) paintValueSpan(context, plot, valueDrag.from, valueDrag.to, selectionColor, true);
