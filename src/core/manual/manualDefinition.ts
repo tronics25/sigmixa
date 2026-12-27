@@ -94,6 +94,8 @@ export interface ManualFrameDefinition {
   readonly transmitter?: string;
   /** DBC: further sending nodes (BO_TX_BU_). */
   readonly extraTransmitters?: readonly string[];
+  /** The source addresses a PGN is matched by, where its nodes and its CAN ID do not say them (`j1939Sources`); one of them is in the CAN ID (DBC: the attribute SigMixaJ1939Sources). */
+  readonly sourceAddresses?: readonly FrameSource[];
   /** DBC: CM_ BO_. */
   readonly comment?: string;
   /** DBC: BA_ … BO_, without the attributes kept as fields (GenMsgCycleTime, VFrameFormat …). */
@@ -114,6 +116,8 @@ export interface ManualFrameDefinition {
   readonly unsupportedStatements?: readonly string[];
 }
 
+/** A source address of a Frame, and the node that sends from it. */
+export interface FrameSource { readonly address: number; readonly node?: string }
 export interface ManualSignalGroup { readonly name: string; readonly repetitions: number; readonly signalIds: readonly string[] }
 
 /**
@@ -121,7 +125,7 @@ export interface ManualSignalGroup { readonly name: string; readonly repetitions
  * editing those does not decode the logs again.
  */
 export function decodeProjection(frame: ManualFrameDefinition): ManualFrameDefinition {
-  const { comment: _comment, attributes: _attributes, nodeAttributes: _nodeAttributes, transmitter: _transmitter, extraTransmitters: _extraTransmitters, tags: _tags, signalGroups: _signalGroups, unsupportedStatements: _unsupported, ...rest } = frame;
+  const { comment: _comment, attributes: _attributes, nodeAttributes: _nodeAttributes, transmitter: _transmitter, extraTransmitters: _extraTransmitters, sourceAddresses: _sourceAddresses, tags: _tags, signalGroups: _signalGroups, unsupportedStatements: _unsupported, ...rest } = frame;
   return { ...rest, j1939: usesJ1939(frame) || undefined, signals: rest.signals.map(({ comment: _c, attributes: _a, nodeAttributes: _n, receivers: _r, valueTableName: _v, labelSource: _source, ...signal }) => signal) };
 }
 

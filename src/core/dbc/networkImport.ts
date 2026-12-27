@@ -1,10 +1,11 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
-import { usesJ1939 } from '../frame/j1939';
+import { claimedSources, otherClaims, withDefaultSources } from '../frame/frameSenders';
+import { chosenSources, j1939Pgn, j1939SourceAddress, j1939Sources, matchesByPgn, nodeAddresses, usesJ1939 } from '../frame/j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 import { overrideKey } from '../project/analysisGroups';
 import { newFrameConflicts } from '../project/networkConflicts';
 import { changedCanIds, followNodeAddresses } from '../project/nodeSources';
-import { busTypeAllowsFd, busTypeOf, compactNetwork, freeNetworkName, isFdFrame, isInitialNetwork, networkFrames, networkMisfit, networkValues, projectNetworks, protocolAllowsPgn, protocolOf, splitDatabase, withFrameNetwork, withNetworks, type ProjectNetwork, type SharedDatabase } from '../project/networks';
+import { busTypeAllowsFd, busTypeOf, compactNetwork, freeNetworkName, isFdFrame, isInitialNetwork, networkFrames, networkMisfit, networkOf, networkValues, projectNetworks, protocolAllowsPgn, protocolOf, splitDatabase, withFrameNetwork, withNetworks, type ProjectNetwork, type SharedDatabase } from '../project/networks';
 import type { SigMixaProject } from '../project/schema';
 import { mergeDbcDatabase, replaceDbcFrame, type DbcDatabase, type DbcMergeMode } from './database';
 
@@ -52,6 +53,18 @@ export interface DbcImportPlan {
   readonly diagnostics: readonly Diagnostic[];
 }
 
+/** The Frames of a DBC with the source addresses they are matched by, beside `there`, the Frames of the network they are added to. */
+function importedSources(frames: readonly ManualFrameDefinition[], there: readonly ManualFrameDefinition[], nodes: SharedDatabase['nodes']): ManualFrameDefinition[] {
+  const own = otherClaims(frames, nodes); const addresses = nodeAddresses(nodes);
+  const byPgn = new Map<number, ManualFrameDefinition[]>(); for (const frame of there) if (matchesByPgn(frame)) byPgn.set(j1939Pgn(frame.canId), [...byPgn.get(j1939Pgn(frame.canId)) ?? [], frame]);
+  return frames.map((frame) => {
+    if (!matchesByPgn(frame) || chosenSources(frame)) return frame;
+    // One that is matched by the imported CAN ID itself is the same Frame: replaced by it, or staying in its place.
+    const others = (byPgn.get(j1939Pgn(frame.canId)) ?? []).filter((item) => !j1939Sources(item, addresses)?.includes(j1939SourceAddress(frame.canId)));
+    return withDefaultSources(frame, [...own(frame), ...others.flatMap((item) => claimedSources(item, nodes))], nodes);
+  });
+}
+
 /**
  * The project with a DBC added to `target`: one of its networks as it is, that network with other values, or a new one.
  * Duplicates are replaced or left out by `mode`.
@@ -62,12 +75,11 @@ export function planDbcImport(project: SigMixaProject, imported: ImportedDbc, ta
   const base = withNetworks(project, existing ? before.map((item) => item === existing ? network : item) : [...before, network]);
   const networks = projectNetworks(base);
   const { shared } = splitDatabase(imported.database); const merged = mergeDbcDatabase(base.database, shared ?? {}, mode, sourceId);
-  const placed = imported.frames.map((frame) => withFrameNetwork(frame, networks, network.id));
-
-  const isImported = new Set(placed); const root = new Set(base.frames);
+  const root = new Set(base.frames);
   // The Frames there are follow a node whose source address the DBC changes. A Frame of the DBC meets one as it was or as it is then.
   const database = merged.database satisfies SharedDatabase | undefined; const followed = followNodeAddresses(base, { ...base, database }, true);
-  const earlier = new Map(followed.frames.map((frame, index) => [frame, base.frames[index]]));
+  const placed = importedSources(imported.frames.map((frame) => withFrameNetwork(frame, networks, network.id)), followed.frames.filter((frame) => networkOf(networks, frame).id === network.id), database?.nodes);
+  const isImported = new Set(placed); const earlier = new Map(followed.frames.map((frame, index) => [frame, base.frames[index]]));
   const met = new Map<ManualFrameDefinition, Set<ManualFrameDefinition>>(); const blocked = new Set<ManualFrameDefinition>();
   const versions = changedCanIds(base, followed).length ? [{ ...base, database }, followed] : [followed];
   for (const { frames } of versions.flatMap((there) => newFrameConflicts(base, { ...there, frames: [...there.frames, ...placed] }))) {

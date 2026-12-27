@@ -1,14 +1,16 @@
 import type { ClipboardRequest, ClipboardText } from './definitionClipboard';
 import type { DbcDatabase, DbcValueTable } from '../../core/dbc/database';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
-import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
+import type { FrameSource, ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import type { ProjectNetwork } from '../../core/project/networks';
 import type { DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 
 
 /** A network as a Frame chooses it. */
 export type FrameNetwork = Pick<ProjectNetwork, 'id' | 'name' | 'attributes'>;
-export type PropertyCatalog = Pick<DbcDatabase, 'attributeDefinitions' | 'nodes'>;
+export type PropertyCatalog = Pick<DbcDatabase, 'attributeDefinitions' | 'nodes'> & { readonly claims?: readonly SourceClaim[] };
+/** The source addresses a Frame matched by PGN claims in its network. */
+export interface SourceClaim { readonly frameId: string; readonly networkId: string; readonly pgn: number; readonly sources: readonly number[] }
 
 export type FrameEditorToExtension =
   | { readonly type: 'ready' }
@@ -29,7 +31,7 @@ export type FrameEditorToWebview =
   /** The Frame's network as saved now, when it was changed elsewhere (undefined: the first one). */
   | { readonly type: 'network'; readonly networkId?: string }
   /** The Frame's CAN ID as saved now, when it followed a node's new source address. */
-  | { readonly type: 'canId'; readonly from: number; readonly to: number }
+  | { readonly type: 'canId'; readonly from: number; readonly to: number; readonly sources?: { readonly from?: readonly FrameSource[]; readonly to?: readonly FrameSource[] } }
   | { readonly type: 'focusSignal'; readonly id: string }
   | { readonly type: 'tableRenamed'; readonly from: string; readonly to: string }
   | { readonly type: 'tableDeleted'; readonly name: string; readonly values: Readonly<Record<string, string>> }

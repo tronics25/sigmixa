@@ -78,6 +78,8 @@ class IdentityReferences {
     const promote = frame.transmitter !== undefined && transmitter === undefined;
     const additional = promote ? extra.slice(1) : extra;
     return { ...frame, transmitter: promote ? extra[0] : transmitter, extraTransmitters: additional.length ? additional : undefined,
+      // Without its node an address stays: what the Frame is matched by does not change.
+      ...(frame.sourceAddresses ? { sourceAddresses: frame.sourceAddresses.map((item) => { const node = this.node(item.node); return { address: item.address, ...(node === undefined ? {} : { node }) }; }) } : {}),
       attributes, nodeAttributes, signals };
   }
 }

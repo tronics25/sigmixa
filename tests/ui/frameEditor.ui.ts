@@ -2,13 +2,13 @@
 // section. DBC objects without a field of their own go through an edit and an export unchanged.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import type { Locator, Page } from 'playwright';
 import { host, Uri } from './vscodeHost';
 import { start } from './check';
 import type { Harness } from './harness';
-import { importDbcText, openCommonDefinitions, savedProject, until } from './prepare';
+import { importDbcText, openCommonDefinitions, openView, savedProject, until } from './prepare';
 
 const repository = process.env.SIGMIXA_REPOSITORY!;
 const full = readFileSync(path.join(repository, 'tests/fixtures/dbc/full.dbc'), 'utf8').split('\n');
@@ -123,23 +123,42 @@ async function hovers(page: Page, target: Locator, expected: string): Promise<vo
 /** ETC2 with 03 in its CAN ID, sent by Engine, which has 05. */
 const MISMATCH = (() => { const id = (0x18f00503 | 0x80000000) >>> 0; return ['BU_: Engine Trans', `BO_ ${id} ETC2: 8 Engine`, ' SG_ Gear : 0|8@1+ (1,0) [0|255] "" Trans', 'BA_DEF_ BU_  "NmStationAddress" HEX 0 255;', 'BA_DEF_ BO_  "VFrameFormat" ENUM  "StandardCAN","ExtendedCAN","reserved","J1939PG";', 'BA_ "NmStationAddress" BU_ Engine 5;', 'BA_ "NmStationAddress" BU_ Trans 6;', `BA_ "VFrameFormat" BO_ ${id} 3;`]; })();
 
-test('a CAN ID that does not fit its node: the field warns, and choosing the node takes its address', async () => {
+test('a DBC Frame with another address than its node has both ticked; each is ticked on its own, saved, and decides what a log decodes', async () => {
   const harness = await start('ja');
   try {
-    await importNew(harness, MISMATCH); const page = await openFrame(harness, 'ETC2'); await page.setViewportSize({ width: 1400, height: 700 }); const field = page.locator('.menu-select'); const warning = field.locator('.signal-warning');
-    const id = () => (frameOf(harness, 'ETC2').canId as unknown as number).toString(16).toUpperCase(); const text = () => field.locator('span').first().innerText(); const ticked = () => page.getByRole('menuitemcheckbox', { checked: true }).allInnerTexts().then((items) => items.map((item) => item.trim()));
-    assert.equal(id(), '18F00503'); assert.equal(await text(), 'Engine (03)'); assert.equal(await warning.isVisible(), true); const reason = 'CAN ID の SA は 03 です。NODES の Engine の SA は 05 です。';
-    // Read from the page as shown, wherever the mouse is on the field, and with the keyboard; no native title beside it.
-    await hovers(page, warning, reason); await hovers(page, field.locator('span').first(), reason); await hovers(page, page.locator('.frame-sender-field>span'), reason); assert.equal(await field.getAttribute('title'), ''); assert.equal(await page.locator('.frame-sender-field [title]:not([title=""])').count(), 0);
-    await page.locator('.identity-pgn input, input').first().focus(); for (let step = 0; step < 6 && !await field.evaluate((item) => item === document.activeElement); step++) await page.keyboard.press('Tab');
-    await until(async () => await popup(page).count() === 1, 'the reason with the keyboard'); assert.equal(await popup(page).innerText(), reason); await page.keyboard.press('Escape'); assert.equal(await popup(page).count(), 0);
+    await importNew(harness, MISMATCH); const page = await openFrame(harness, 'ETC2'); await page.setViewportSize({ width: 1400, height: 700 }); const field = page.locator('.menu-select');
+    const saved = () => frameOf(harness, 'ETC2') as unknown as { canId: number; sourceAddresses?: { address: number }[] }; const id = () => saved().canId.toString(16).toUpperCase(); const text = () => field.locator('span').first().innerText();
+    const entry = (name: string) => page.getByRole('menuitemcheckbox', { name, exact: true }); const ticked = () => page.getByRole('menuitemcheckbox', { checked: true }).allInnerTexts().then((items) => items.map((item) => item.trim()));
+    const shoot = async (name: string) => { const style = await page.addStyleTag({ content: `html{${THEMES.dark}}` }); mkdirSync(path.join(repository, 'work', 'frame-editor-ui'), { recursive: true }); await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', name), clip: { x: 0, y: 0, width: 900, height: 330 } }); await style.evaluate((element) => element.remove()); };
+    const log = harness.file('mismatch.asc'); writeFileSync(log, ['date Sun Dec 27 14:00:00 2026', 'base hex  timestamps absolute', 'no internal events logged', ...['18F00503', '18F00505', '18F00507'].map((item, index) => `${index}.000000 7  ${item}x       Rx   d 8 0${index + 1} 00 00 00 00 00 00 00`)].join('\n') + '\n');
+    const decoded = async () => { const { page: raw } = await harness.openLog('mismatch.asc'); await openView(harness, raw, 'raw-view'); const rows = raw.locator('.content-line'); await until(async () => await rows.count() >= 3, 'the rows'); return (await rows.allInnerTexts()).map((item) => item.replace(/\s/g, '')).slice(0, 3).map((item) => /^Gear=/.test(item)); };
+
+    assert.equal(id(), '18F00503'); assert.equal(await text(), 'Engine (05), Engine (03)'); assert.equal(await page.locator('.signal-warning').count(), 0); await shoot('9-both.png');
+    await field.click(); assert.deepEqual(await ticked(), ['Engine (05)', 'Engine (03)']); await shoot('9-both-menu.png');
+    await until(async () => JSON.stringify(await decoded()) === '[true,true,false]', '03 and 05 decoded, 07 not');
+    await field.click().catch(() => undefined); if (!await entry('Engine (05)').count()) await field.click();
+    await entry('Engine (05)').click(); await harness.waitFor(() => saved().sourceAddresses?.length === 1, 'only 03 saved'); assert.deepEqual(await ticked(), ['Engine (03)']); assert.equal(id(), '18F00503');
+    await until(async () => JSON.stringify(await decoded()) === '[true,false,false]', 'only 03 decoded');
+    if (!await entry('Engine (05)').count()) await field.click();
+    await entry('Engine (05)').click(); await harness.waitFor(() => !saved().sourceAddresses, 'both again'); await entry('Engine (03)').click(); await harness.waitFor(() => id() === '18F00505', 'only 05'); assert.deepEqual(await ticked(), ['Engine (05)']);
+    // Taken out, it can be ticked again while the menu is open; after that it can be typed.
+    await entry('Engine (03)').click(); await harness.waitFor(() => saved().sourceAddresses?.length === 2, 'ticked again'); await entry('Engine (03)').click(); await harness.waitFor(() => !saved().sourceAddresses, 'out'); await page.keyboard.press('Escape');
+    await field.click(); assert.equal(await entry('Engine (03)').count(), 0); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('03'); await page.keyboard.press('Enter');
+    await harness.waitFor(() => saved().sourceAddresses?.length === 2, 'typed'); assert.deepEqual(await ticked(), ['Engine (05)', 'Engine (03)']); await page.keyboard.press('Escape'); assert.equal(await text(), 'Engine (05), Engine (03)');
     await hovers(page, page.locator('.value-label-toggle').first(), '値ラベル: 0件');
-    const style = await page.addStyleTag({ content: `html{${THEMES.dark}}` }); mkdirSync(path.join(repository, 'work', 'frame-editor-ui'), { recursive: true });
-    await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch.png'), clip: { x: 0, y: 0, width: 700, height: 230 } });
-    await field.hover(); await popup(page).waitFor(); await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch-hover.png'), clip: { x: 0, y: 0, width: 700, height: 230 } });
-    await field.click(); assert.equal(await popup(page).count(), 0); assert.deepEqual(await ticked(), ['Engine (03)']); await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch-menu.png') });
-    await page.getByRole('menuitemcheckbox', { name: 'Engine (05)', exact: true }).click(); await harness.waitFor(() => id() === '18F00505', 'the address of the node'); assert.deepEqual(await ticked(), ['Engine (05)']); await page.keyboard.press('Escape');
-    assert.equal(await text(), 'Engine (05)'); assert.equal(await warning.isVisible(), false); await page.mouse.move(2, 2); await field.hover(); await harness.settle(400); assert.equal(await popup(page).count(), 0, 'nothing to explain'); await style.evaluate((element) => element.remove());
+  } finally { host.answer = undefined; await harness.close(); }
+});
+
+test('CAN ID to J1939 PGN: both addresses, but not the one another Frame of the PGN has', async () => {
+  const harness = await start('ja');
+  try {
+    const plain = MISMATCH.filter((line) => !line.startsWith('BA_ "VFrameFormat"')); const other = (0x18f00505 | 0x80000000) >>> 0;
+    await importNew(harness, [plain[0], ...plain.slice(1, 3), `BO_ ${other} OTHER: 8 Engine`, ' SG_ Gear2 : 0|8@1+ (1,0) [0|255] "" Trans', ...plain.slice(3)]);
+    const page = await openFrame(harness, 'ETC2'); const field = page.locator('.menu-select'); const kind = (target: Page) => target.getByRole('button', { name: 'J1939 PGN', exact: true });
+    await kind(page).click(); await harness.waitFor(() => frameOf(harness, 'ETC2').j1939, 'a PGN'); assert.equal(await field.locator('span').first().innerText(), 'Engine (05), Engine (03)');
+    await page.getByRole('button', { name: 'CAN ID', exact: true }).click(); await harness.waitFor(() => !frameOf(harness, 'ETC2').j1939, 'a CAN ID');
+    const second = await openFrame(harness, 'OTHER'); await kind(second).click(); await harness.waitFor(() => frameOf(harness, 'OTHER').j1939, 'OTHER a PGN'); await harness.settle(300);
+    await kind(page).click(); await harness.waitFor(() => frameOf(harness, 'ETC2').j1939, 'ETC2 a PGN, not refused'); assert.equal(await field.locator('span').first().innerText(), 'Engine (03)'); assert.equal(await field.getAttribute('aria-invalid'), null);
   } finally { host.answer = undefined; await harness.close(); }
 });
 

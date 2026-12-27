@@ -35,7 +35,7 @@ test('＋ registers a Frame at once; its ID kind, PGN and sending node are edite
       `BA_ "VFrameFormat" BO_ ${(0x0cf004fe | 0x80000000) >>> 0} 3;`, 'BA_ "NmStationAddress" BU_ Engine 0;', 'BA_ "NmStationAddress" BU_ Retarder 15;', ''].join('\n'));
     host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(dbc)] : question.kind === 'warning' ? 'Skip Duplicates' : firstNetwork(question);
     await harness.execute('sigmixa.importDbc');
-    const project = () => JSON.parse(readFileSync(harness.file('.sigmixa/project.json'), 'utf8')) as { frames: { id: string; name: string; canId: string; j1939?: boolean; transmitter?: string; extraTransmitters?: string[] }[]; database: { nodes: { name: string }[] } };
+    const project = () => JSON.parse(readFileSync(harness.file('.sigmixa/project.json'), 'utf8')) as { frames: { id: string; name: string; canId: string; j1939?: boolean; transmitter?: string; extraTransmitters?: string[]; sourceAddresses?: { address: number }[] }[]; database: { nodes: { name: string }[] } };
     await harness.waitFor(() => project().frames.some((frame) => frame.name === 'EEC1'), 'imported EEC1');
     const until = async (check: () => Promise<boolean>, what: string) => { const started = Date.now(); while (!(await check().catch(() => false))) { if (Date.now() - started > 30000) throw new Error(`Timed out waiting for ${what}`); await new Promise((resolve) => setTimeout(resolve, 50)); } };
     const editors = () => harness.screens.filter((item) => item.panel?.viewType === 'sigmixa.frameDefinition');
@@ -85,13 +85,13 @@ test('＋ registers a Frame at once; its ID kind, PGN and sending node are edite
     assert.deepEqual([saved.canId, saved.transmitter, saved.extraTransmitters], ['18F0040F', 'Retarder', ['Gateway']]); assert.equal(await sender.innerText(), 'Retarder (0F), Gateway');
     await page.keyboard.press('Escape'); assert.equal(await sender.evaluate((item) => item === document.activeElement), true, 'back on the field');
 
-    // Enter SA…: wrong ones say why; one no node has takes the place of the node with another, a node's address chooses the node.
+    // Enter SA…: wrong ones say why; one no node has is added to the only node there, a node's address chooses the node.
     const type = async (text: string) => { await sender.click(); await menu.getByRole('menuitem', { name: 'Enter SA…' }).click(); await menu.getByRole('textbox').fill(text); await page.keyboard.press('Enter'); };
     await type('1G'); assert.equal(await menu.getByRole('alert').innerText(), 'Enter 00 to FF.'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
-    await type('21'); await harness.waitFor(() => project().frames.find((frame) => frame.name === 'New Frame' && frame.canId === '18F00421' && frame.transmitter === 'Gateway'), 'typed source saved'); assert.equal(await sender.innerText(), 'Gateway (21)');
+    await type('21'); await harness.waitFor(() => project().frames.find((frame) => frame.name === 'New Frame' && frame.canId === '18F0040F' && frame.sourceAddresses?.length === 2), 'typed source saved'); assert.equal(await sender.innerText(), 'Retarder (0F), SA 21, Gateway');
     await menu.getByRole('menuitemcheckbox', { name: 'Not specified' }).click(); await harness.waitFor(() => project().frames.find((frame) => frame.name === 'New Frame' && frame.canId === '18F004FE'), 'any source');
     await type('21'); await until(async () => await sender.innerText() === 'SA 21', 'an address alone'); assert.ok((await entries()).includes('✓ SA 21')); await page.keyboard.press('Escape');
-    await type('0f'); await until(async () => await sender.innerText() === 'Retarder (0F)', 'the node with the address'); await page.keyboard.press('Escape');
+    await type('0f'); await until(async () => await sender.innerText() === 'Retarder (0F), SA 21', 'the node with the address'); await menu.getByRole('menuitemcheckbox', { name: 'SA 21' }).click(); await until(async () => await sender.innerText() === 'Retarder (0F)', 'the other taken out'); await page.keyboard.press('Escape');
 
     // Another address of the node in Common Definitions is followed by the open page.
     const { page: common } = await openCommonDefinitions(harness);

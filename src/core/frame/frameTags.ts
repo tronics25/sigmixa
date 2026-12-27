@@ -1,5 +1,5 @@
 import { formatCanId } from './canId';
-import { J1939_ANY_SOURCE_ADDRESS, j1939Pgn, j1939SourceAddress, matchesByPgn, pgnText, sourceAddressText, transmittersOf } from './j1939';
+import { chosenSources, J1939_ANY_SOURCE_ADDRESS, j1939Pgn, j1939SourceAddress, matchesByPgn, pgnText, sourceAddressText, transmittersOf } from './j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 
 /** How a Frame is identified, from its own ID settings alone: an 11-bit CAN ID, a 29-bit one, or a PGN. */
@@ -28,8 +28,10 @@ export function frameIdText(frame: ManualFrameDefinition): string {
 
 /** The nodes that send a Frame; of a PGN without any, the node that has the source address in its CAN ID, else "SA 00". */
 export function frameNodes(frame: ManualFrameDefinition, nodeOfAddress?: (address: number) => string | undefined): string[] {
+  const shown = (address: number) => nodeOfAddress?.(address) ?? `SA ${sourceAddressText(address)}`;
+  const chosen = chosenSources(frame); if (chosen) return [...new Set([...transmittersOf(frame), ...chosen.flatMap((item) => item.node === undefined ? [shown(item.address)] : [])])];
   const names = transmittersOf(frame); const source = j1939SourceAddress(frame.canId);
-  return names.length || !matchesByPgn(frame) || source === J1939_ANY_SOURCE_ADDRESS ? names : [nodeOfAddress?.(source) ?? `SA ${sourceAddressText(source)}`];
+  return names.length || !matchesByPgn(frame) || source === J1939_ANY_SOURCE_ADDRESS ? names : [shown(source)];
 }
 
 export function frameTags(frame: ManualFrameDefinition, nodeOfAddress?: (address: number) => string | undefined): FrameTags {

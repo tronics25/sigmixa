@@ -1,4 +1,4 @@
-import type { ManualFrameDefinition } from '../manual/manualDefinition';
+import type { FrameSource, ManualFrameDefinition } from '../manual/manualDefinition';
 
 /** The source address kept in the CAN ID of a J1939 Frame that matches any source (the J1939 null address). */
 export const J1939_ANY_SOURCE_ADDRESS = 0xfe;
@@ -64,15 +64,20 @@ export function deviatingSource(frame: ManualFrameDefinition, addresses: Readonl
   const own = transmittersOf(frame).flatMap((name) => addresses.get(name) ?? []);
   return own.length && !own.includes(source) ? source : undefined;
 }
+/** The source addresses chosen one by one for a Frame. Left out when its CAN ID has none of them: another program changed it. */
+export function chosenSources(frame: ManualFrameDefinition): readonly FrameSource[] | undefined {
+  return matchesByPgn(frame) && frame.sourceAddresses?.some((item) => item.address === j1939SourceAddress(frame.canId)) ? frame.sourceAddresses : undefined;
+}
 /**
- * The source addresses a Frame matched by PGN must come from: those its sending nodes have now, else the one in its CAN ID,
- * which also counts where it is none of the nodes' (`deviatingSource`), so a Frame always applies to its own CAN ID.
+ * The source addresses a Frame matched by PGN must come from: those chosen for it, else those its sending nodes have now, else the one in its CAN ID,
+ * which counts beside them where it is none of theirs (`deviatingSource`), so a Frame always applies to its own CAN ID.
  * Undefined: any source (neither gives one, or the Frame is not matched by PGN). `addresses`: `nodeAddresses` of the project.
  */
 export function j1939Sources(frame: ManualFrameDefinition, addresses: ReadonlyMap<string, number>): readonly number[] | undefined {
   if (!matchesByPgn(frame)) return undefined;
+  const chosen = chosenSources(frame); if (chosen) return [...new Set(chosen.map((item) => item.address))];
   const own = [...new Set(transmittersOf(frame).flatMap((name) => addresses.get(name) ?? []))];
-  const deviating = deviatingSource(frame, addresses); if (deviating !== undefined) return [deviating];
+  const deviating = deviatingSource(frame, addresses); if (deviating !== undefined) return [...own, deviating];
   if (own.length) return own;
   const source = j1939SourceAddress(frame.canId);
   return source === J1939_ANY_SOURCE_ADDRESS ? undefined : [source];

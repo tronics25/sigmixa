@@ -67,9 +67,9 @@ The icon beside a Signal's name opens its value labels below the row; it is fade
 Choose **J1939 PGN** above the card to define a Frame by its PGN. It decodes the frames of that PGN with any priority, from its sending nodes:
 
 - **Nodes with an SA**: the frames from the SAs those nodes have in **NODES**. With several nodes, any of them. Changing an SA in **NODES** takes effect at once.
-- **No node, or only nodes without an SA**: the frames from the SA in the Frame's CAN ID. **Enter SA…** sets it, from `00` to `FF`; the SA of a registered node selects that node.
-- **Nodes whose SA differs from the one in the CAN ID**: a DBC may contain such a Frame. It decodes the frames from the SA in its CAN ID, and **Sending node** shows that SA with a warning icon. To use the node's SA instead, choose the node with that SA in the menu, such as `Engine (05)`.
-- **Not specified**: the frames from any SA. In a DBC, this is a CAN ID whose SA is `FE`.
+- **A CAN ID with another SA than its node**: a DBC may contain such a Frame. Both SAs are ticked, such as `Engine (05), Engine (03)`, and the frames from both are decoded. Clear either one to leave its frames out. If another Frame of the same PGN and network has the node's SA, that SA stays with the other Frame and is not ticked here.
+- **Enter SA…**: adds an SA from `00` to `FF` to this Frame, beside those already ticked. It does not change **NODES**. An SA you clear can be ticked again while the menu is open; later, enter it again.
+- **Not specified**: the frames from any SA. In a DBC, this is a CAN ID whose SA is `FE`. A Frame that has only nodes without an SA decodes the frames from the SA in its CAN ID.
 
 A definition with exactly the received CAN ID comes first, then a PGN from its sending nodes, then a PGN from any SA. Several Frames can share a PGN as long as their SAs differ.
 

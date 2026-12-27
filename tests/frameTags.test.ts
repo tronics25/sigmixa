@@ -94,13 +94,13 @@ test('the sending node field: nodes with their source addresses, an address alon
     ['Engine (00)', 'Engine (00), Trans (03)', '', 'Gateway', 'Gateway (21)', 'SA 21', 'Engine (00)', 'Engine (00), Gateway']);
   assert.equal(text(frame({ transmitter: 'Engine' })), 'Engine', 'only the name on a CAN ID Frame');
   const after = (item: ManualFrameDefinition, patch: Partial<ManualFrameDefinition>) => { const next = { ...item, ...patch }; return [text(next), (next.canId & 0xff).toString(16)]; };
-  const toggled = (item: ManualFrameDefinition, name: string) => after(item, toggleSender(item, nodes, name)); const typed = (item: ManualFrameDefinition, address: number) => after(item, withSourceAddress(item, nodes, address));
+  const toggled = (item: ManualFrameDefinition, name: string) => after(item, toggleSender(item, nodes, { name, source: { Engine: 0, Trans: 3 }[name] })); const typed = (item: ManualFrameDefinition, address: number) => after(item, withSourceAddress(item, nodes, address));
   assert.deepEqual(toggled(make(0xfe), 'Trans'), ['Trans (03)', '3']); assert.deepEqual(toggled(make(0, 'Engine'), 'Trans'), ['Engine (00), Trans (03)', '0']);
   assert.deepEqual(toggled(make(0, 'Engine', 'Trans'), 'Engine'), ['Trans (03)', '3']); assert.deepEqual(toggled(make(0, 'Engine'), 'Engine'), ['', 'fe']);
   assert.deepEqual(toggled(make(0), 'Engine'), ['', 'fe'], 'shown by the address of the CAN ID, taken out'); assert.deepEqual(toggled(make(0), 'Gateway'), ['Engine (00), Gateway', '0']);
-  assert.deepEqual(toggled(make(0x21), 'Gateway'), ['Gateway (21)', '21']); assert.deepEqual(toggled(make(0, 'Engine', 'Gateway'), 'Engine'), ['Gateway', 'fe'], 'the address went with its node');
-  assert.deepEqual(typed(make(0, 'Engine'), 0x21), ['SA 21', '21'], 'in place of the node that had another'); assert.deepEqual(typed(make(0xfe, 'Gateway'), 0x21), ['Gateway (21)', '21']);
-  assert.deepEqual(typed(make(0xfe), 3), ['Trans (03)', '3']); assert.deepEqual(typed(make(0x21), 0), ['Engine (00)', '0']); assert.deepEqual(typed(make(0, 'Engine'), 0xfe), ['', 'fe']);
+  assert.deepEqual(toggled(make(0x21), 'Gateway'), ['SA 21, Gateway', '21'], 'the address stays as it is'); assert.deepEqual(toggled(make(0, 'Engine', 'Gateway'), 'Engine'), ['Gateway', 'fe'], 'the address went with its node');
+  assert.deepEqual(typed(make(0, 'Engine'), 0x21), ['Engine (00), Engine (21)', '0'], 'beside the one the node has'); assert.deepEqual(typed(make(0xfe, 'Gateway'), 0x21), ['Gateway (21)', '21']);
+  assert.deepEqual(typed(make(0xfe), 3), ['Trans (03)', '3']); assert.deepEqual(typed(make(0x21), 0), ['Engine (00), SA 21', '21']); assert.deepEqual(typed(make(0, 'Engine'), 0xfe), ['', 'fe']);
   assert.deepEqual(after(make(0, 'Engine', 'Trans'), withoutSender(make(0, 'Engine', 'Trans'))), ['', 'fe']);
   const standard = frame({ canId: 0x2a0, transmitter: 'Engine' }); assert.equal({ ...standard, ...withoutSender(standard) }.canId, 0x2a0, 'the CAN ID of another Frame stays');
   assert.deepEqual(['21', '0x0', ' fe ', '100', 'g', ''].map(parseSourceAddress), [0x21, 0, 0xfe, undefined, undefined, undefined]);

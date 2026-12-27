@@ -1,13 +1,11 @@
 import { NO_NODE } from '../../core/dbc/dbcText';
 import type { DbcNode } from '../../core/dbc/database';
-import { frameSenders, parseSourceAddress, senderText, toggleSender, withNodeAddresses, withoutSender, withSourceAddress, type SenderPatch } from '../../core/frame/frameSenders';
-import { deviatingSource, nodeAddresses, sourceAddressText, transmittersOf, usesJ1939 } from '../../core/frame/j1939';
+import { frameSenders, parseSourceAddress, sameSender, senderText, toggleSender, withoutSender, withSourceAddress, type FrameSender, type SenderPatch } from '../../core/frame/frameSenders';
+import { nodeAddresses, transmittersOf, usesJ1939 } from '../../core/frame/j1939';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { showActionMenu } from '../shared/contextMenu';
 import { field } from '../shared/definitionField';
 import { setGlyph } from '../shared/glyph';
-import { bindHoverPopup, hideHoverPopup, hoverText } from '../shared/hoverPopup';
-import { signalWarningIcon } from '../shared/signalLegend';
 import { t } from '../shared/i18n';
 import type { ViewContextAction } from '../shared/viewContextAction';
 import { button, el } from './valueLabelGrid';
@@ -26,38 +24,32 @@ export interface SenderField {
 export function senderField(frame: () => ManualFrameDefinition | undefined, nodes: () => readonly DbcNode[] | undefined, update: (patch: SenderPatch) => void): SenderField {
   const caption = t('Sending node', '送信ノード'); const none = t('Not specified', '指定なし');
   const open = button('', () => { if (open.getAttribute('aria-expanded') === 'true') return; menu(); }); open.className = 'menu-select'; open.dataset.controlKey = 'frame:senders'; open.setAttribute('aria-haspopup', 'menu'); open.setAttribute('aria-expanded', 'false');
-  const text = el('span'); const warning = signalWarningIcon(''); const arrow = el('span'); setGlyph(arrow, 'chevron-down'); arrow.setAttribute('aria-hidden', 'true'); open.append(text, warning, arrow);
+  const text = el('span'); const arrow = el('span'); setGlyph(arrow, 'chevron-down'); arrow.setAttribute('aria-hidden', 'true'); open.append(text, arrow);
   const element = field(caption, open); element.classList.add('frame-sender-field');
 
   function show(): void {
     const value = frame(); if (!value) return;
     text.textContent = frameSenders(value, nodes()).map(senderText).join(', ') || none;
-    const problem = deviation(value); warning.hidden = !problem; warning.setAttribute('aria-label', problem);
-    open.title = problem ? '' : text.textContent; open.setAttribute('aria-label', [`${caption}: ${text.textContent}`, problem].filter(Boolean).join('. ')); open.disabled = value.origin?.type === 'plugin';
-  }
-  /** What the CAN ID says where its source address is none of the nodes'. */
-  function deviation(value: ManualFrameDefinition): string {
-    const addresses = nodeAddresses(nodes()); const source = deviatingSource(value, addresses); if (source === undefined) return '';
-    const own = transmittersOf(value).flatMap((name) => addresses.has(name) ? [[name, sourceAddressText(addresses.get(name)!)]] : []);
-    return t(`The SA in the CAN ID is ${sourceAddressText(source)}. In NODES, ${own.map(([name, address]) => `the SA of ${name} is ${address}`).join(' and ')}.`,
-      `CAN ID の SA は ${sourceAddressText(source)} です。NODES の ${own.map(([name, address]) => `${name} の SA は ${address}`).join('、')} です。`);
+    open.title = text.textContent; open.setAttribute('aria-label', `${caption}: ${text.textContent}`); open.disabled = value.origin?.type === 'plugin';
   }
   function change(patch: SenderPatch): void { update(patch); show(); }
+  /** What the menu has shown ticked since it was opened: taken out by mistake, it can be ticked again. */
+  let kept: FrameSender[] = [];
   function items(): ViewContextAction[] {
     const value = frame(); if (!value) return [];
     const senders = frameSenders(value, nodes()); const pgn = usesJ1939(value); const addresses = nodeAddresses(nodes());
-    // The nodes of the definitions, then those only this Frame names.
+    kept = [...kept, ...senders].filter((sender, index, all) => all.findIndex((other) => sameSender(other, sender)) === index);
+    // The nodes of the definitions, then those only this Frame names; with each its own address, then the others of this Frame.
     const names = [...new Set([...(nodes() ?? []).map((node) => node.name), ...transmittersOf(value)])];
-    // Matched by the CAN ID's address instead of the node's: what the field shows is ticked, and the node with its own address can be chosen.
-    const deviates = deviatingSource(value, addresses) !== undefined; const replaced = (name: string) => deviates && addresses.has(name);
-    const alone = senders.filter((sender) => sender.name === undefined);
+    const entry = (sender: FrameSender): ViewContextAction => ({ label: senderText(sender), icon: 'blank', checked: senders.some((item) => sameSender(item, sender)), keepOpen: true,
+      run: () => { const current = frame(); if (current) change(toggleSender(current, nodes(), sender)); } });
+    const listed = names.flatMap((name) => {
+      const own: FrameSender = { name, source: pgn ? addresses.get(name) : undefined }; const others = kept.filter((sender) => sender.name === name && sender.source !== undefined && !sameSender(sender, own));
+      return own.source === undefined && others.some((sender) => senders.some((item) => sameSender(item, sender))) ? others : [own, ...others];
+    });
     return [
       { label: none, icon: 'blank', checked: !senders.length, run: () => { const current = frame(); if (current) change(withoutSender(current)); } },
-      ...names.map((name): ViewContextAction => ({ label: senderText({ name, source: pgn ? addresses.get(name) : undefined }), icon: 'blank', checked: !replaced(name) && senders.some((sender) => sender.name === name), keepOpen: true,
-        run: () => { const current = frame(); if (current) change(replaced(name) && transmittersOf(current).includes(name) ? withNodeAddresses(current, nodes(), name) : toggleSender(current, nodes(), name)); } })),
-      ...senders.filter((sender) => sender.name !== undefined && replaced(sender.name)).map((sender): ViewContextAction => ({ label: senderText(sender), icon: 'warning', checked: true, keepOpen: true,
-        run: () => { const current = frame(); if (current) change(toggleSender(current, nodes(), sender.name!)); } })),
-      ...alone.map((sender): ViewContextAction => ({ label: senderText(sender), icon: 'blank', checked: true, keepOpen: true, run: () => { const current = frame(); if (current) change(withoutSender(current)); } })),
+      ...[...listed, ...kept.filter((sender) => sender.name === undefined)].map(entry),
     ];
   }
   function last(): ViewContextAction {
@@ -67,16 +59,14 @@ export function senderField(frame: () => ManualFrameDefinition | undefined, node
     } } };
     return { label: t('New node…', '新しいノード…'), icon: 'add', run: () => {}, input: { submit: (typed) => {
       const current = frame(); if (typed === NO_NODE) return t('This name cannot be used.', 'この名前は使えません。');
-      if (current && !transmittersOf(current).includes(typed)) change(toggleSender(current, nodes(), typed)); return undefined;
+      if (current && !transmittersOf(current).includes(typed)) change(toggleSender(current, nodes(), { name: typed })); return undefined;
     } } };
   }
   function menu(): void {
-    hideHoverPopup();
+    kept = [];
     const box = open.getBoundingClientRect();
     showActionMenu([], caption, box.left, box.bottom + 2, open, { trigger: open, section: { title: caption, items, last } });
   }
-  warning.title = '';
-  bindHoverPopup(element, (popup) => { const value = frame(); return !!value && open.getAttribute('aria-expanded') !== 'true' && hoverText(popup, deviation(value)); }, { focus: 'keyboard' });
   open.addEventListener('keydown', (event) => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open.click(); } });
   return { element, show, markInvalid(invalid) { if (invalid) open.setAttribute('aria-invalid', 'true'); else open.removeAttribute('aria-invalid'); } };
 }

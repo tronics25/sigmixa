@@ -10,7 +10,8 @@ import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { formatCanId } from '../../core/frame/canId';
 import { mergeTags, usedTags, withTags } from '../../core/frame/frameTags';
-import { j1939Pgn } from '../../core/frame/j1939';
+import { claimedSources } from '../../core/frame/frameSenders';
+import { j1939Pgn, matchesByPgn } from '../../core/frame/j1939';
 import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { reconcileFrameTableReferences } from '../../core/dbc/valueTableReferences';
 import { validNodeAttributes } from '../../core/dbc/attributeEditing';
@@ -71,7 +72,9 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   private properties() {
     const { valueTables, attributeDefinitions, nodes } = this.store.current.database ?? {};
     const networks = projectNetworks(this.store.current).map(({ id, name, attributes }) => ({ id, name, attributes }));
-    return { networks, tables: valueTables, catalog: { attributeDefinitions, nodes }, identityRevision: this.identityChanges.length };
+    const project = this.store.current; const all = projectNetworks(project);
+    const claims = [...project.frames, ...(project.analysisGroups ?? []).flatMap((group) => group.frames)].flatMap((frame) => matchesByPgn(frame) ? [{ frameId: frame.id, networkId: networkOf(all, frame).id, pgn: j1939Pgn(frame.canId), sources: claimedSources(frame, nodes) }] : []);
+    return { networks, tables: valueTables, catalog: { attributeDefinitions, nodes, ...(claims.length ? { claims } : {}) }, identityRevision: this.identityChanges.length };
   }
 
   /**
@@ -119,7 +122,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   canIdsChanged(changes: ReturnType<typeof changedCanIds>): void {
     for (const [panel, item] of this.shown) {
       const change = changes.find((entry) => entry.frameId === item.frameId && entry.groupId === item.groupId);
-      if (change && !this.awaitingReady.has(panel)) void this.send(panel, { type: 'canId', from: change.from, to: change.to });
+      if (change && !this.awaitingReady.has(panel)) void this.send(panel, { type: 'canId', from: change.from, to: change.to, ...(change.sources ? { sources: change.sources } : {}) });
     }
   }
 

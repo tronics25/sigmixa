@@ -1,6 +1,6 @@
 import { normalizeTags } from '../frame/frameTags';
 import { SEND_MODES } from '../timing/sendingPattern';
-import type { ManualDerivedSignalDefinition, ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
+import type { FrameSource, ManualDerivedSignalDefinition, ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
 import { formatCanId, parseCanId } from '../frame/canId';
 import { E2E_PROFILES, type E2EConfig, type E2EDataIdMode } from '../e2e/e2e';
 import type { DbcAttributes, DbcAttributeValue, ManualSignalGroup } from '../manual/manualDefinition';
@@ -388,6 +388,7 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
     ...(frame.e2e !== undefined ? { e2e: coerceE2E(frame.e2e) } : {}),
     ...optional('transmitter', typeof frame.transmitter === 'string' && frame.transmitter ? frame.transmitter : undefined),
     ...optional('extraTransmitters', stringList(frame.extraTransmitters)),
+    ...optional('sourceAddresses', frameSources(frame.sourceAddresses)),
     ...optional('tags', normalizeTags(frame.tags)),
     ...optional('comment', typeof frame.comment === 'string' ? frame.comment : undefined),
     ...optional('attributes', attributes(frame.attributes)),
@@ -407,6 +408,12 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
 /** `{ [key]: value }`, or nothing when the value is missing or empty, so data without DBC fields is stored as before. */
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
   return value === undefined || (Array.isArray(value) && !value.length) ? {} : { [key]: value } as { [P in K]?: V };
+}
+function frameSources(value: unknown): FrameSource[] | undefined {
+  return Array.isArray(value) ? value.flatMap((item): FrameSource[] => {
+    const { address, node } = record(item);
+    return typeof address === 'number' && Number.isInteger(address) && address >= 0 && address <= 0xff ? [{ address, ...(typeof node === 'string' && node ? { node } : {}) }] : [];
+  }) : undefined;
 }
 function finite(value: unknown): number | undefined { return typeof value === 'number' && Number.isFinite(value) ? value : undefined; }
 function stringList(value: unknown): string[] | undefined { return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined; }

@@ -6,6 +6,7 @@ import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableR
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
 import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, j1939Sources, nodeAddresses, pgnText, usesJ1939 } from '../../core/frame/j1939';
+import { withDefaultSources } from '../../core/frame/frameSenders';
 import { frameIdText, frameKind, mergeTags, withTags, type FrameKind } from '../../core/frame/frameTags';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
@@ -227,7 +228,7 @@ body{font-size:var(--vscode-font-size,13px)}
 .bit-details[open] .bit-summary-label .codicon{transform:rotate(90deg)}
 /* A button that opens a menu and looks like the selects beside it. */
 .menu-select{box-sizing:border-box;display:flex;align-items:center;gap:var(--sm-space-xs);min-width:120px;max-width:280px;height:var(--sm-control-height);padding:0 var(--sm-space-xs) 0 var(--sm-space-md);font-size:var(--sm-font-body);text-align:left;background:var(--vscode-input-background)}.menu-select:hover{background:var(--vscode-input-background)}
-.menu-select>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu-select>.signal-warning{color:var(--vscode-editorWarning-foreground)}.menu-select>.signal-warning[hidden]{display:none}.menu-select>.codicon{flex:none;font-size:var(--sm-font-heading)}
+.menu-select>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu-select>.codicon{flex:none;font-size:var(--sm-font-heading)}
 ${FRAME_TABLE_STYLES}
 #app{min-width:0;min-height:100vh;padding:0}
 .value-label-toggle{flex:0 0 24px}.value-label-toggle:not(.has-labels){opacity:.55}.value-label-toggle.has-labels{color:var(--vscode-textLink-foreground)}
@@ -646,11 +647,14 @@ function switchIdKind(pgn: boolean): void {
   const id = Number.isInteger(frame.canId) ? frame.canId : 0;
   const canId = frame.extended && Number.isInteger(frame.canId) ? id : j1939CanId(J1939_DEFAULT_PRIORITY, j1939Pgn(id), nodeSource());
   // A parameter group is up to 8 bytes only on Classical CAN.
-  updateFrame({ ...(frame.frameLength <= 8 ? { canFd: undefined } : {}), canId, extended: true, j1939: true, attributes });
+  // As from a DBC: a node's address another Frame of the PGN claims stays that Frame's.
+  const { id: frameId, networkId = networks[0]?.id } = frame;
+  const { sourceAddresses } = withDefaultSources({ ...frame, canId, extended: true, j1939: true }, (propertyCatalog.claims ?? []).flatMap((item) => item.frameId !== frameId && item.pgn === j1939Pgn(canId) && item.networkId === networkId ? item.sources : []), propertyCatalog.nodes);
+  updateFrame({ ...(frame.frameLength <= 8 ? { canFd: undefined } : {}), canId, extended: true, j1939: true, attributes, sourceAddresses });
 }
 /** The source address a new PGN gets in its CAN ID: its sending node's, else FE (any source). */
 function nodeSource(): number {
-  return (frame && j1939Sources({ ...frame, extended: true, j1939: true, canId: J1939_ANY_SOURCE_ADDRESS }, nodeAddresses(propertyCatalog.nodes))?.[0]) ?? J1939_ANY_SOURCE_ADDRESS;
+  return frame?.sourceAddresses?.[0]?.address ?? (frame && j1939Sources({ ...frame, extended: true, j1939: true, canId: J1939_ANY_SOURCE_ADDRESS }, nodeAddresses(propertyCatalog.nodes))?.[0]) ?? J1939_ANY_SOURCE_ADDRESS;
 }
 
 /** The Frame's comment, a row of its own in the card. */
@@ -1505,7 +1509,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
   } else if (message.type === 'tags') {
     knownTags = message.knownTags; takeTags(message.tags);
   } else if (message.type === 'canId' && frame) {
-    const follow = (item: ManualFrameDefinition): ManualFrameDefinition => item.canId === message.from ? { ...item, canId: message.to } : item;
+    const follow = (item: ManualFrameDefinition): ManualFrameDefinition => item.canId === message.from && (!message.sources || JSON.stringify(item.sourceAddresses) === JSON.stringify(message.sources.from)) ? { ...item, canId: message.to, ...(message.sources ? { sourceAddresses: message.sources.to } : {}) } : item;
     frame = follow(frame); history.map(follow); render();
   } else if (message.type === 'network') {
     takeNetwork(message.networkId);

@@ -1,11 +1,12 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
-import { matchesByPgn } from '../frame/j1939';
+import { frameSenders, otherClaims, sameSender, withDefaultSources } from '../frame/frameSenders';
+import { chosenSources, matchesByPgn, sourceAddressText } from '../frame/j1939';
 import { parseValueLabelRaw, validateFrameDefinition, type DbcAttributes, type DbcAttributeValue, type ManualFrameDefinition, type ManualSignalDefinition } from '../manual/manualDefinition';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcDatabase } from './database';
 import { busTypeAllowsFd } from '../project/networks';
 import { activationModel } from '../manual/frameActivation';
 import {
-  DBC_NAME_LIMIT, FRAME_FORMATS, FRAME_TAGS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_SOURCE, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
+  DBC_NAME_LIMIT, FRAME_FORMATS, FRAME_TAGS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_SOURCE, J1939_SOURCES, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
 } from './dbcText';
 
 export interface DbcExportResult {
@@ -35,7 +36,7 @@ export function frameTables(frame: ManualFrameDefinition): string[] { return fra
 type Definition = { -readonly [K in keyof DbcAttributeDefinition]: DbcAttributeDefinition[K] } & { values?: string[] };
 const SOURCE = 'export.dbc';
 /** Attributes kept as Frame fields; written from those fields. */
-const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE, FRAME_TAGS]);
+const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE, J1939_SOURCES, FRAME_TAGS]);
 const NODE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.node, ORIGINAL_NAME]);
 const SIGNAL_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.signal, ORIGINAL_NAME]);
 const VARIABLE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.environmentVariable, ORIGINAL_NAME]);
@@ -162,6 +163,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   for (const node of nodes) attributeLines('BU_', nodeName(node.name), node.attributes, NODE_NAME_ATTRIBUTES);
   // Frames and their Signals
   const cycleDefault = cycleTime?.default === undefined ? 0 : Number(cycleTime.default);
+  const claimsOf = otherClaims(exported.map(({ frame }) => frame), database.nodes);
   for (const { dbcId, frame, signalNames } of exported) {
     attributeLines('BO_', `${dbcId}`, frame.attributes, FRAME_FIELD_ATTRIBUTES);
     if (cycleTime) {
@@ -174,6 +176,9 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
       if (name !== undefined) attributeLine('BO_', `${dbcId}`, 'GenMsgSendType', name);
     }
     if (writeFormats) attributeLine('BO_', `${dbcId}`, 'VFrameFormat', dbcFrameFormat(frame));
+    // Not where reading this DBC gives the same.
+    const sources = chosenSources(frame); const read = sources && frameSenders(withDefaultSources(frame, claimsOf(frame), database.nodes), database.nodes); const now = sources && frameSenders(frame, database.nodes);
+    if (sources && !(read!.length === now!.length && now!.every((sender) => read!.some((item) => sameSender(item, sender))))) attributeLine('BO_', `${dbcId}`, J1939_SOURCES, sources.map(({ address, node }) => sourceAddressText(address) + (node === undefined ? '' : ` ${nodeName(node)}`)).join(','), () => ({ name: J1939_SOURCES, objectType: 'BO_', valueType: 'STRING', default: '' }));
     if (frame.tags?.length) attributeLine('BO_', `${dbcId}`, FRAME_TAGS, frame.tags.join(','), () => ({ name: FRAME_TAGS, objectType: 'BO_', valueType: 'STRING', default: '' }));
     for (const signal of frame.signals) {
       const target = `${dbcId} ${signalNames.get(signal.id)}`;
