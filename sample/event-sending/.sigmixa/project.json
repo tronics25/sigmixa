@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 4,
+  "frames": [
+    {
+      "id": "ff-event-410",
+      "name": "Level Request",
+      "frameLength": 1,
+      "origin": {
+        "type": "manual"
+      },
+      "signals": [
+        {
+          "id": "sig-request-level",
+          "name": "Request Level",
+          "unit": "",
+          "byteOffset": 0,
+          "bitOffset": 0,
+          "lengthBits": 8,
+          "signedness": "unsigned",
+          "byteOrder": "little",
+          "conversion": {
+            "type": "scale-offset",
+            "lsb": 1,
+            "lsbText": "1",
+            "offset": 0
+          }
+        }
+      ],
+      "derivedSignals": [],
+      "canId": "410"
+    }
+  ],
+  "plugins": [],
+  "pluginBindings": [],
+  "externalCsvSources": [],
+  "lookupTables": [],
+  "calculations": [],
+  "clips": [],
+  "viewStates": {
+    "group-view": {
+      "activeTab": "visualize-view",
+      "visualizeViews": [
+        {
+          "id": "view-request-level",
+          "kind": "graph",
+          "name": "Request Level",
+          "height": 240,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-request-level"
+            ],
+            "chartColors": {
+              "sig-request-level": "#2563eb"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": true,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "empty"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
+        }
+      ],
+      "visualizeSelectedViewId": "view-request-level",
+      "visualizeOptionsCollapsed": true,
+      "chartSignalGrouping": "frame",
+      "tableSignalGrouping": "frame",
+      "traceSettings": {
+        "pinnedIds": [
+          "s:1040"
+        ],
+        "defaultMode": "decoded",
+        "columns": [
+          "channel",
+          "direction",
+          "receivedAt",
+          "age",
+          "count",
+          "interval",
+          "minInterval",
+          "maxInterval",
+          "expected",
+          "deviation"
+        ],
+        "sort": "canId",
+        "descending": false
+      }
+    }
+  }
+}

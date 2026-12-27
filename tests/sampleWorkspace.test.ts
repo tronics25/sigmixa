@@ -246,7 +246,7 @@ test('the heartbeat has irregular intervals and a dropout, and one multiplexed F
   assert.ok(decoded.diagnostics.some((item) => item.code === 'FRAME_TOO_SHORT'));
 });
 
-const LEVELS = ['', 'basic', 'brake-analysis', 'parking-drive', 'city-drive'];
+const LEVELS = ['', 'basic', 'brake-analysis', 'parking-drive', 'city-drive', 'event-sending'];
 const readLevel = (folder: string) => migrateProject(JSON.parse(readFileSync(path.join(workspace, folder, '.sigmixa/project.json'), 'utf8')));
 
 test('brake analysis manages several logs as one group, with its own definitions on top of the common ones', () => {
@@ -308,6 +308,22 @@ test('the city drive turns right and left, takes the ramp onto the bridge, brake
   assert.ok(Math.max(...series('sig-route-x')) - Math.min(...series('sig-route-x')) > 500, 'the route leaves the ±327 m of the common position frames');
 });
 
+test('the event sending log sends each Request Level three times 50 ms apart, with 28 s of silence before 15', async () => {
+  const [definition] = readLevel('event-sending').frames; const samples: Array<[number, number]> = []; const diagnostics: unknown[] = [];
+  assert.deepEqual(validateFrameDefinition(definition).diagnostics, []);
+  await parseAscFile(path.join(workspace, 'event-sending/event-sending.asc'), {
+    sourceId: 'event-sending', onDiagnostics: (items) => diagnostics.push(...items),
+    onFrames: (frames) => { for (const frame of frames) { assert.equal(frame.canId, definition.canId); const decoded = decodeManualFrame(frame, definition); diagnostics.push(...decoded.diagnostics); for (const item of decoded.decoded) samples.push([item.sample.timestamp, item.sample.value]); } },
+  });
+  assert.deepEqual(diagnostics, []); assert.equal(samples.length, 39);
+  for (let index = 0; index < samples.length; index += 3) {
+    const [first, second, third] = samples.slice(index, index + 3);
+    assert.ok(Math.abs(second[0] - first[0] - 0.05) < 1e-6 && Math.abs(third[0] - second[0] - 0.05) < 1e-6); assert.ok(first[1] === second[1] && second[1] === third[1]);
+  }
+  const high = samples.findIndex(([, value]) => value === 15);
+  assert.deepEqual([samples[high - 1], samples[high]], [[40.1, 0], [68, 15]]);
+});
+
 test('every prepared view shows Signals that exist, on axes of their own unit systems', async () => {
   const project = readLevel('');
   const units = new Map<string, string | undefined>();
@@ -358,6 +374,7 @@ test('every log opens with views whose Signals are in that log', async () => {
     ['brake-analysis/road-test.asc', groupView('brake-analysis'), chain('brake-analysis', '')],
     ['parking-drive/parking-garage.asc', groupView('parking-drive'), chain('parking-drive', '')],
     ['city-drive/drive.asc', groupView('city-drive'), chain('city-drive', '')],
+    ['event-sending/event-sending.asc', groupView('event-sending'), chain('event-sending', '')],
     // Each log's own views ("This file").
     ['basic/sigmixa-basic.asc', levels.get('basic')!.viewStates['log:sigmixa-basic.asc'], chain('basic', '')],
     ['brake-analysis/road-test.asc', levels.get('brake-analysis')!.viewStates['log:road-test.asc'], chain('brake-analysis', '')],

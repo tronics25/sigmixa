@@ -149,7 +149,7 @@ Plugin authors can use the [SigMixa Plugin SDK](docs/plugin-sdk.md). Plugins are
 
 ## Sample workspace
 
-Open the [`sample`](sample) directory as a VS Code workspace. Start with `city-drive/drive.asc`, a four-minute drive on real roads in Hiroshima to look around first, with its GNSS route on a map; the sample guide also shows conditions to try on it. `basic/` shows decoding, Plugins, time series and the trace, in ASC, BLF, MF4 and CANedge compressed MF4 (.MFC), and a CSV and MDF log of converted values. `brake-analysis/` shows analysis groups and Clips, `parking-drive/` 3D and 2D trajectories, `e2e-check/` the E2E check and `bus-errors/` bus events. See the [sample guide](sample/README.md).
+Open the [`sample`](sample) directory as a VS Code workspace. Start with `city-drive/drive.asc`, a four-minute drive on real roads in Hiroshima to look around first, with its GNSS route on a map; the sample guide also shows conditions to try on it. `basic/` shows decoding, Plugins, time series and the trace, in ASC, BLF, MF4 and CANedge compressed MF4 (.MFC), and a CSV and MDF log of converted values. `brake-analysis/` shows analysis groups and Clips, `parking-drive/` 3D and 2D trajectories, `e2e-check/` the E2E check, `bus-errors/` bus events and `event-sending/` the receive points of a Frame sent on events. See the [sample guide](sample/README.md).
 
 ## Compatibility notes
 

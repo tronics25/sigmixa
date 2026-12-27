@@ -12,6 +12,7 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `city-drive/drive.asc` again | condition search: find the moments a condition holds in the RAW log, the Table and Visualize |
 | `e2e-check/e2e.asc` | the E2E check: CRC and alive counter faults in protected Frames |
 | `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
+| `event-sending/event-sending.asc` | receive points: when the values of a Frame sent on events were received |
 
 Each folder is an analysis group. Its logs open with the views the group shares, except the CAN logs in `basic/`, which open with their own views. Switch the view settings between **This file** and **Shared in group** to see the other ones.
 
@@ -88,6 +89,13 @@ Ten seconds of three Frames protected by AUTOSAR E2E, each with a few deliberate
 - `350` Body Heartbeat has only a 4-bit alive counter: it repeats at 6.0 s.
 - In Visualize, **Frame timing** marks the six failed frames with red lines, and **E2E errors** selects each in turn. In **RAW Log**, choose **E2E errors** in the frame filter to list them. The trace shows the **E2E** column.
 - Open a Frame in the Frame editor to see its **E2E** settings.
+
+## Event sending — `event-sending/event-sending.asc`
+
+A Frame sent on events: `410` sends each Request Level three times, 50 ms apart, then nothing for up to 28 s.
+
+- **Whole view.** The slope from 0 to 15 (40 s to 68 s) has a dot at both ends and none on it: nothing was received in between.
+- **Zoom in** on either end until the three values stand apart: each has its dot.
 
 ## Condition search — `city-drive/drive.asc`
 

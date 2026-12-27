@@ -28,6 +28,8 @@ README_INTERNAL.md
 !sample/e2e-check/.sigmixa/project.json
 !sample/bus-errors/.sigmixa/
 !sample/bus-errors/.sigmixa/project.json
+!sample/event-sending/.sigmixa/
+!sample/event-sending/.sigmixa/project.json
 # Backups and temp files written by ProjectStore (migration, recovery, atomic save)
 sample/.sigmixa/*.bak
 sample/.sigmixa/*.tmp
