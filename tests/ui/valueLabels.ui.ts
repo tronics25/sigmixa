@@ -230,9 +230,9 @@ test('a value table used by a Frame Signal shows its use and asks before it is d
     const signal = () => savedProject(harness).frames.find(item => item.name === 'BenchFrame')!.signals[0];
     await harness.execute('sigmixa.openFrame', savedProject(harness).frames.find(item => item.name === 'BenchFrame')!.id);
     const frame = (await harness.waitFor(() => harness.screens.find(item => item.panel?.viewType === 'sigmixa.frameDefinition'), 'Frame editor')).page;
-    await frame.locator(`[data-signal-id="${signal().id}"] input`).first().focus();
-    // The Properties pane's Source: its name is its caption followed by the choice shown.
-    await frame.getByRole('combobox', { name: /^Source\b/ }).selectOption('Driving');
+    await frame.getByRole('button', { name: /^Value labels: 0/ }).click();
+    // Its name is its caption followed by the choice shown.
+    await frame.getByRole('combobox', { name: /^Value table\b/ }).selectOption('Driving');
     await harness.waitFor(() => signal().labelSource?.table === 'Driving', 'Signal linked to the table');
 
     const { page } = await openCommonDefinitions(harness);

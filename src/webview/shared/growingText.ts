@@ -30,6 +30,16 @@ export function growingText(input: HTMLTextAreaElement): HTMLTextAreaElement {
   observer().observe(input); return input;
 }
 
+/** The rows below move up when a cell closes: while the mouse is down it stays open, or the click would land on another row. */
+let pressed = false; let tracking = false; const closing = new Set<() => void>();
+function trackPointer(): void {
+  if (tracking) return; tracking = true;
+  document.addEventListener('pointerdown', () => { pressed = true; }, true);
+  // The click comes after the release.
+  const release = () => { pressed = false; setTimeout(() => { if (pressed) return; closing.forEach((close) => close()); closing.clear(); }); };
+  for (const event of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(event, release, true); window.addEventListener('blur', release);
+}
+
 /** A textarea in a table cell: one line ending in "…", with the whole text as its tooltip, and as high as its text while it has the keyboard. */
 export function growingCell(input: HTMLTextAreaElement): HTMLElement {
   const cell = document.createElement('div'); cell.className = 'growing-cell';
@@ -37,6 +47,8 @@ export function growingCell(input: HTMLTextAreaElement): HTMLElement {
   const show = () => { line.textContent = input.value; input.title = input.value; };
   for (const event of ['input', 'change', 'blur']) input.addEventListener(event, show);
   // Scrolled to its caret while it was edited: the one line starts with the text again.
-  input.addEventListener('blur', () => { input.scrollTop = 0; });
+  const close = () => { if (document.activeElement === input) return; input.classList.remove('is-open'); input.scrollTop = 0; };
+  trackPointer(); input.addEventListener('focus', () => { input.classList.add('is-open'); });
+  input.addEventListener('blur', () => { if (pressed) closing.add(close); else close(); });
   cell.append(growingText(input), line); show(); return cell;
 }

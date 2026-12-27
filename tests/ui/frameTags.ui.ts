@@ -108,12 +108,12 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
       const can = icon('[data-choice-value=can]');
       return { title: icon('h1').getAttribute('aria-label'), card: kind(document.querySelector('.frame-card')!), can: kind(can), grey: can.classList.contains('is-unused'), pgn: kind(icon('[data-choice-value=pgn]')), word: document.querySelector('.frame-kind-name')?.textContent ?? '' };
     });
-    const captionTops = () => card.locator('> .field > span:first-child').evaluateAll((items) => new Set(items.map((item) => Math.round(item.getBoundingClientRect().top * 2))).size);
+    const captionTops = () => card.locator('> .field:not(.frame-comment-field) > span:first-child').evaluateAll((items) => new Set(items.map((item) => Math.round(item.getBoundingClientRect().top * 2))).size);
     const captions = () => card.locator('> .field').evaluateAll((items) => items.map((item) => item.firstElementChild!.firstChild!.textContent));
     const fill = () => card.evaluate((item) => getComputedStyle(item).backgroundColor);
     const size = { width: 1280, height: 620 }; await page.setViewportSize(size); await page.addStyleTag({ content: `html{${THEMES.dark}}` });
     assert.deepEqual(await state(), { title: '標準', card: 'standard', can: 'standard', grey: false, pgn: 'pgn', word: '標準' }); assert.equal(await page.getByText('ID の種類', { exact: true }).filter({ visible: true }).count(), 0);
-    assert.deepEqual(await captions(), ['CAN ID', 'フレーム名', 'フレーム長', '期待周期 (ms)', '送信モード', 'Multiplexing']); const fills = [await fill()];
+    assert.deepEqual(await captions(), ['CAN ID', '送信ノード', 'フレーム名', 'フレーム長', '期待周期 (ms)', '送信モード', 'Multiplexing', 'コメント']); const fills = [await fill()];
     await picture(page, 'header-standard');
 
     // The colour, the icons and the word follow the ID while it is typed; the Frame is saved when it is entered.
@@ -132,15 +132,15 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
 
     // The arrow keys switch the kind, and the keyboard focus stays on it.
     await kinds.getByRole('button', { name: 'CAN ID' }).focus(); await page.keyboard.press('ArrowRight'); await until(async () => (await state()).card === 'pgn', 'PGN');
-    assert.deepEqual(await state(), { title: 'PGN', card: 'pgn', can: 'standard', grey: true, pgn: 'pgn', word: '' }); assert.deepEqual((await captions()).slice(0, 3), ['PGN', '送信元', 'フレーム名']);
+    assert.deepEqual(await state(), { title: 'PGN', card: 'pgn', can: 'standard', grey: true, pgn: 'pgn', word: '' }); assert.deepEqual((await captions()).slice(0, 3), ['PGN', '送信ノード', 'フレーム名']);
     assert.equal(await kinds.getByRole('button', { name: 'J1939 PGN' }).evaluate((item) => item === document.activeElement && item.getAttribute('aria-pressed') === 'true'), true);
     fills.push(await fill()); assert.equal(new Set(fills).size, 3, `three colours: ${fills}`); await picture(page, 'header-pgn');
-    const pgn = page.getByRole('textbox', { name: 'PGN', exact: true }); await page.locator('select[data-source-select]').selectOption('any'); await pgn.fill('F004'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === 'true', 'a used PGN is red'); await picture(page, 'header-error-pgn');
+    const pgn = page.getByRole('textbox', { name: 'PGN', exact: true }); await page.getByRole('button', { name: /^送信ノード:/ }).click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('00'); await page.keyboard.press('Enter'); await page.keyboard.press('Escape'); await pgn.fill('F004'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === 'true', 'a used PGN is red'); await picture(page, 'header-error-pgn');
     await pgn.fill('zz'); await pgn.press('Enter'); await until(async () => await pgn.inputValue() === '', 'not a PGN'); assert.equal((await state()).card, 'pgn', 'still a PGN while the number is wrong');
     await pgn.fill('FF12'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === null, 'a free PGN');
 
     // Wide, Multiplexing ends the row; narrow, the fields wrap inside the card.
-    const edges = () => card.evaluate((item) => { const own = item.getBoundingClientRect(); const fields = [...item.children].map((field) => field.getBoundingClientRect()); return { right: own.right - fields.at(-1)!.right, inside: fields.every((field) => field.left >= own.left && field.right <= own.right && field.bottom <= own.bottom), lines: new Set(fields.map((field) => Math.round(field.bottom))).size, heights: [...item.querySelectorAll('input:not([type=checkbox]),select')].map((control) => control.getBoundingClientRect().height) }; });
+    const edges = () => card.evaluate((item) => { const own = item.getBoundingClientRect(); const fields = [...item.querySelectorAll(':scope>:not(.frame-comment-field)')].map((field) => field.getBoundingClientRect()); return { right: own.right - fields.at(-1)!.right, inside: fields.every((field) => field.left >= own.left && field.right <= own.right && field.bottom <= own.bottom), lines: new Set(fields.map((field) => Math.round(field.bottom))).size, heights: [...item.querySelectorAll('input:not([type=checkbox]),select')].map((control) => control.getBoundingClientRect().height) }; });
     await page.setViewportSize({ width: 1700, height: 620 }); const wide = await edges(); assert.equal(wide.lines, 1); assert.equal(await captionTops(), 1, 'the captions in line'); assert.ok(Math.abs(wide.right - 13) < 1, `${wide.right}`); assert.deepEqual([...new Set(wide.heights)], [28]);
     await page.setViewportSize({ width: 520, height: 760 }); const narrow = await edges(); assert.ok(narrow.lines > 1 && narrow.inside, JSON.stringify(narrow)); await picture(page, 'header-narrow');
 
@@ -170,14 +170,14 @@ test('Frame editor: every field of the card is a little larger alike, and no val
         return pen.measureText(text).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 2 > width;
       }).map((item) => item.closest('.field')!.textContent);
       const captions = [...card.querySelectorAll('.field > span:first-child')];
-      return { controls: [...new Set([...controls, card.querySelector('.check-field')!].map(size))], captions: [...new Set(captions.map((item) => getComputedStyle(item).fontSize))], twoLines: captions.some((item) => item.getBoundingClientRect().height > 17), cut, others: [size(document.querySelector('.frame-kind-switch button')!)] };
+      return { controls: [...new Set([...controls, card.querySelector('.menu-select')!, card.querySelector('.frame-comment-field>textarea')!, card.querySelector('.check-field')!].map(size))], captions: [...new Set(captions.map((item) => getComputedStyle(item).fontSize))], twoLines: captions.some((item) => item.getBoundingClientRect().height > 17), cut, others: [size(document.querySelector('.frame-kind-switch button')!)] };
     });
-    // The narrowest card that holds the fields in one line, about as wide as with type of 13 px (English: up to 6 px more).
-    const least = () => page.evaluate(() => { const card = document.querySelector<HTMLElement>('.frame-card')!; for (let width = 1200; width > 300; width--) { card.style.width = `${width}px`; if (new Set([...card.children].map((item) => Math.round(item.getBoundingClientRect().bottom))).size > 1) { card.style.width = ''; return width + 1; } } return 0; });
+    // The narrowest card that holds the fields in one line, so that one line is enough in an editor of 1000 px.
+    const least = () => page.evaluate(() => { const card = document.querySelector<HTMLElement>('.frame-card')!; for (let width = 1200; width > 300; width--) { card.style.width = `${width}px`; if (new Set([...card.querySelectorAll(':scope>:not(.frame-comment-field)')].map((item) => Math.round(item.getBoundingClientRect().bottom))).size > 1) { card.style.width = ''; return width + 1; } } return 0; });
     const expected = { controls: ['14px 28'], captions: ['12px'], twoLines: false, cut: [], others: ['13px 26'] };
     const widths: number[] = [];
-    assert.deepEqual(await sizes(), expected); widths.push(await least()); await page.locator('[data-choice-value=pgn]').click(); await page.locator('.frame-card.is-pgn').waitFor(); await page.locator('select[data-source-select]').selectOption('any'); await harness.settle(200); assert.deepEqual(await sizes(), expected); widths.push(await least());
-    console.log(`${language}: one line from ${widths.join(' / ')} px`); const limits = language === 'ja' ? [862, 938] : [955, 1029]; widths.forEach((width, index) => assert.ok(width <= limits[index], `${language}: ${width} > ${limits[index]}`));
+    assert.deepEqual(await sizes(), expected); widths.push(await least()); await page.locator('[data-choice-value=pgn]').click(); await page.locator('.frame-card.is-pgn').waitFor(); await page.locator('.menu-select').click(); await page.getByRole('menuitemcheckbox').first().click(); await harness.settle(200); assert.deepEqual(await sizes(), expected); widths.push(await least());
+    console.log(`${language}: one line from ${widths.join(' / ')} px`); const limits = language === 'ja' ? [966, 938] : [1084, 1048]; widths.forEach((width, index) => assert.ok(width <= limits[index], `${language}: ${width} > ${limits[index]}`));
   }, language);
 });
 
@@ -348,8 +348,8 @@ test('Frame editor: tags are added and removed above the card, and follow what t
   await withList(async (harness, _screen, list) => {
     const { page, field, input, plus, shown } = await openEditor(harness, list, 'EEC1'); const inFocus = () => input.evaluate((item) => item === document.activeElement);
     assert.deepEqual(await shown(), ['Drive', '<b>bold</b>']);
-    // Only here: the properties have the sending nodes and the comment, and no tags.
-    assert.equal(await page.getByRole('combobox', { name: '送信ノード', exact: true }).count(), 1); assert.equal(await page.getByRole('combobox', { name: 'タグ', exact: true }).count(), 0); assert.equal(await page.locator('.property-fields .is-tag').count(), 0);
+    // Only here: the card has the sending nodes and the comment, and no tags.
+    assert.equal(await page.getByRole('button', { name: /^送信ノード:/ }).count(), 1); assert.equal(await page.getByRole('combobox', { name: 'タグ', exact: true }).count(), 0); assert.equal(await page.locator('.frame-card .is-tag').count(), 0);
 
     // Known tags of every Frame are offered, not those it has. Enter adds, and the next can be typed at once.
     await row(list, 'ET1').click({ button: 'right' }); await list.getByRole('menuitem', { name: '新しいタグ…' }).click();
@@ -424,22 +424,18 @@ test('Frame editor: the tags grow upwards beside the title, and the ID kind stay
     await page.setViewportSize({ width: 1100, height: 520 }); await until(async () => (await boxes()).over <= 0, 'laid out');
     const none = await boxes(); sound(none, 'none'); assert.equal((await plus.innerText()).trim(), 'タグを追加'); assert.equal(none.layout, 'line'); await pictures('top-tags-0');
     await type(2); const one = await boxes(); sound(one, 'one line'); assert.equal(one.lines, 1); assert.equal(one.card.top, none.card.top); assert.equal((await plus.innerText()).trim(), ''); assert.ok(one.tags.top >= one.title.bottom, 'on the line of the ID kind'); await pictures('top-tags-1');
-    // As large as the text of the ID kind, on its middle; the chips of the sending nodes stay small.
+    // As large as the text of the ID kind, on its middle.
     const size = (selector: string) => page.locator(selector).first().evaluate((item) => { const box = item.getBoundingClientRect(); return { font: getComputedStyle(item).fontSize, height: box.height, middle: box.top + box.height / 2 }; });
     const kind = await size('.frame-kind-switch .choice-group>button'); assert.equal(kind.font, '13px');
     const level = async (selector: string) => { const at = await size(selector); assert.deepEqual([at.font, at.height], ['13px', 24], selector); assert.ok(Math.abs(at.middle - kind.middle) <= 0.5, `${selector}: ${at.middle}, not ${kind.middle}`); };
     await level('.frame-top-tags>.frame-tag'); await level('.frame-tag-add'); await plus.click(); await level('.frame-tag-entry>input'); await input.press('Escape');
-    const small = await size('.property-fields .frame-tag.is-node'); assert.deepEqual([small.font, small.height], ['11px', 16]);
     let count = 2; const grow = async (lines: number) => { while ((await boxes()).lines < lines) { count += 1; assert.ok(count <= 20); await type(count); } return boxes(); };
     const two = await grow(2); sound(two, 'two lines'); assert.equal(two.layout, 'side'); assert.equal(two.card.top, none.card.top, 'two lines take no more height'); assert.ok(two.tags.left > two.title.right); await pictures('top-tags-2');
     await plus.click(); await input.fill('Typing'); await pictures('top-tags-entry'); await input.fill('Typing, now'); await input.press('Enter'); sound(await boxes(), 'an error'); await pictures('top-tags-error'); await input.press('Escape');
     const three = await grow(3); sound(three, 'three lines'); assert.ok(three.card.top > none.card.top); assert.ok(Math.abs(three.title.top - none.title.top) < 1, 'the title stays at the top'); await pictures('top-tags-3');
-    // Every width, with the properties open and closed.
+    // Every width.
     const layouts = new Set<string | undefined>();
-    for (const open of [true, false]) {
-      if (!open) await page.locator('.editor-side-panel>header button').first().click();
-      for (const width of [1100, 900, 760, 640, 520, 420]) { await page.setViewportSize({ width, height: 520 }); await harness.settle(80); const at = await boxes(); sound(at, `${width}px, properties ${open ? 'open' : 'closed'}`); layouts.add(at.layout); if (at.layout === 'stacked') assert.ok(at.tags.top >= at.title.bottom && at.tags.bottom <= at.kind.top); }
-    }
+    for (const width of [1100, 900, 760, 640, 520, 420]) { await page.setViewportSize({ width, height: 520 }); await harness.settle(80); const at = await boxes(); sound(at, `${width}px`); layouts.add(at.layout); if (at.layout === 'stacked') assert.ok(at.tags.top >= at.title.bottom && at.tags.bottom <= at.kind.top); }
     assert.deepEqual([...layouts].sort(), ['side', 'stacked']); await pictures('top-tags-narrow');
     // All 20: no more can be added, and the reason is in the tooltip.
     await type(20); assert.equal(await plus.isDisabled(), true); assert.match((await plus.getAttribute('title'))!, /20個まで/); assert.equal(await input.count(), 0); sound(await boxes(), '20 tags');
