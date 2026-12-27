@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- Graphs now mark both ends of a stretch without values with a dot, also when a frame sends each value a few times in a row. ([#2](https://github.com/tronics25/sigmixa/issues/2))
+
 ## 2.7.0 - 2026-12-13
 
 - Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.

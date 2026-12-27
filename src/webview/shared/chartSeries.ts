@@ -6,9 +6,10 @@ import type { ChartContext } from './svgCanvas';
 /** The radius of a receive point, in pixels: big enough to see at a glance. */
 const RECEIVE_DOT_RADIUS = 3;
 /**
- * The least plot width, in pixels, between a sample and each of its neighbours on the line for its receive point to be
- * drawn. Closer than this, the dots (6 px wide, 8 px on an emphasized line) would run into each other and into the
- * line, so they are left out there until zoomed in; where the samples stand apart, they get their dots.
+ * The least plot width, in pixels, between a sample and the one before or after it on the line for its receive point to
+ * be drawn. Closer than this on both sides, the dots (6 px wide, 8 px on an emphasized line) would run into each other
+ * and into the line, so they are left out there until zoomed in. One wide side is enough: both ends of a wide stretch
+ * without samples get their dots.
  */
 const RECEIVE_POINT_SPACING = 10;
 /** A stretch of line spanning less than this many pixels both across and up is not visible as a line. */
@@ -18,8 +19,9 @@ const VISIBLE_LINE_SPAN = 1;
  * Draws a Signal's line on a canvas: `point` for each drawable sample, `end` where the line stops.
  * With `receivePoints` (every receive time is known: see hasEveryReceiveTime), a sample drawn between `left` and `right`
  * (the plot) also gets a dot at its receive time where it stands apart: at least RECEIVE_POINT_SPACING pixels across from
- * the samples before and after it on the line (across a gap too). So a sparse stretch shows its dots while a dense
- * cluster on the same line does not, and zooming in brings the cluster's dots out.
+ * the sample before or the one after it on the line (across a gap too). So both ends of a wide stretch without samples
+ * show their dots while the inside of a dense cluster does not, and zooming in brings the cluster's dots out. The first
+ * and the last sample have one neighbour, which alone decides.
  * A stretch of line too short to see (a lone sample between gaps, or samples on the same spot) follows the same rule:
  * a receive point where it stands apart, otherwise a mark as wide as the line, so its value stays visible.
  */
@@ -49,7 +51,9 @@ export class SeriesPath {
   /** Decides the pending sample's receive point, now that its spacing to the next sample (`spacingAfter`) is known. */
   private settle(spacingAfter: number): void {
     const pending = this.pending; if (!pending || pending[0] < this.left || pending[0] > this.right) return;
-    if (this.spacingBefore >= RECEIVE_POINT_SPACING && spacingAfter >= RECEIVE_POINT_SPACING) this.receiveDots.push(pending);
+    // Infinity: no sample on that side. It neither brings out a dot nor hides one, unless the sample is the only one.
+    const spacings = [this.spacingBefore, spacingAfter].filter((spacing) => spacing !== Infinity);
+    if (!spacings.length || spacings.some((spacing) => spacing >= RECEIVE_POINT_SPACING)) this.receiveDots.push(pending);
   }
   private dot(x: number, y: number, radius: number): void { this.context.moveTo(x + radius, y); this.context.arc(x, y, radius, 0, Math.PI * 2); }
 }

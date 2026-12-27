@@ -63,13 +63,13 @@ test('receive points are bigger than the line; a lone sample takes the same dot 
 test('receive points are drawn only inside the plot; samples just outside still count as neighbours', () => {
   const { context, calls } = fakeContext(); const path = new SeriesPath(context, true, 10, 60);
   for (const x of [0, 5, 12, 30, 45, 63, 80]) path.point(x, 0); path.stroke();
-  assert.deepEqual(calls.filter((call) => call.startsWith('dot')), ['dot 30,0', 'dot 45,0'], '12 is 7 px from 5; 63 is outside');
+  assert.deepEqual(calls.filter((call) => call.startsWith('dot')), ['dot 12,0', 'dot 30,0', 'dot 45,0'], '12 is 7 px from 5 but 18 px from 30; 63 is outside');
 });
 
-test('receive points: a sample exactly 10 px from each neighbour gets its dot; 9.9 px does not', () => {
+test('receive points: a sample exactly 10 px from a neighbour gets its dot; 9.9 px from its only one does not', () => {
   const { context, calls } = fakeContext(); const path = new SeriesPath(context, true);
   for (const x of [0, 10, 20, 29.9]) path.point(x, 0); path.stroke();
-  assert.deepEqual(calls.filter((call) => call.startsWith('dot')), ['dot 0,0', 'dot 10,0']);
+  assert.deepEqual(calls.filter((call) => call.startsWith('dot')), ['dot 0,0', 'dot 10,0', 'dot 20,0']);
 });
 
 test('samples that fall on the same spot, or less than a pixel apart, are drawn as one dot; a visible stretch is not', () => {
@@ -86,16 +86,22 @@ test('a single sample on its own is drawn as a dot', () => {
   assert.deepEqual(calls.filter((call) => call.startsWith('dot')), ['dot 4,6']);
 });
 
-test('receive points: a sparse series with a dense cluster gets dots on the sparse part only (spacing to each neighbour >= 10 px)', async () => {
+test('receive points: a sparse series with a dense cluster gets dots up to both ends of the cluster, not inside it (spacing to a neighbour >= 10 px)', async () => {
   const { hasEveryReceiveTime } = await import('../src/webview/shared/chartSeries');
   const xs = [0, 50, 100, 150, 200, 203, 206, 209, 260, 320];
   const series = { samples: xs.map((x) => ({ timestamp: x, value: 0 })), totalSamplesInRange: xs.length };
   const { context, calls } = fakeContext(); const path = new SeriesPath(context, hasEveryReceiveTime(series), 0, 400);
   for (const sample of series.samples) path.point(sample.timestamp, 0); path.stroke();
-  assert.deepEqual(calls.filter((call) => call.startsWith('dot')), ['dot 0,0', 'dot 50,0', 'dot 100,0', 'dot 150,0', 'dot 260,0', 'dot 320,0']);
+  assert.deepEqual(calls.filter((call) => call.startsWith('dot')), ['dot 0,0', 'dot 50,0', 'dot 100,0', 'dot 150,0', 'dot 200,0', 'dot 209,0', 'dot 260,0', 'dot 320,0']);
 });
 
-test('Visualize lanes use the same rule: receive points on the sparse part of a line only, not in its dense cluster', async () => {
+test('receive points: values sent a few times in a row get a dot at both ends of the silence between them; an evenly dense line gets none', () => {
+  const dots = (xs: readonly number[]) => { const { context, calls } = fakeContext(); const path = new SeriesPath(context, true); for (const x of xs) path.point(x, 0); path.stroke(); return calls.filter((call) => call.startsWith('dot')); };
+  assert.deepEqual(dots([0, 0.5, 1, 221, 221.5, 222]), ['dot 1,0', 'dot 221,0'], 'the first and the last sample have one neighbour, which is close');
+  assert.deepEqual(dots([0, 3, 6, 9, 12, 15]), []);
+});
+
+test('Visualize lanes use the same rule: receive points up to both ends of a dense cluster, not inside it', async () => {
   const globals = globalThis as unknown as Record<string, unknown>;
   const probe = { fillStyle: '#000' }; const saved = { document: globals.document, getComputedStyle: globals.getComputedStyle };
   globals.document = { documentElement: { lang: 'en' }, createElement: () => ({ getContext: () => probe }) }; globals.getComputedStyle = () => ({ getPropertyValue: () => '' });
@@ -109,6 +115,6 @@ test('Visualize lanes use the same rule: receive points on the sparse part of a 
     }) as unknown as CanvasRenderingContext2D;
     const times = [0, 50, 100, 150, 200, 203, 206, 209, 260, 320];
     paintChartLanes(context, [{ name: 'A', color: '#ff0000', lines: [{ runs: [times.map((time, index) => ({ time, value: index % 2 }))], complete: true }] }], { left: 0, width: 400, top: 0 }, { start: 0, end: 400 });
-    assert.deepEqual(receiveDots, [0, 50, 100, 150, 260, 320]);
+    assert.deepEqual(receiveDots, [0, 50, 100, 150, 200, 209, 260, 320]);
   } finally { globals.document = saved.document; globals.getComputedStyle = saved.getComputedStyle; }
 });
