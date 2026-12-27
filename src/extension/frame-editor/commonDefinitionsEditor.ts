@@ -1,5 +1,4 @@
 import { applyCommonEdit, applyCommonRows } from './commonDefinitionEdits';
-import { defineAttribute, saveAttributeDefinition } from './defineAttribute';
 import { formatCanId } from '../../core/frame/canId';
 import type { FrameDefinitionEditor } from './frameDefinitionEditor';
 import { usesJ1939 } from '../../core/frame/j1939';
@@ -13,7 +12,7 @@ import * as vscode from 'vscode';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
-import type { AttributeDefined, CommonRowEdit, LabelMessage, LabelPage, CommonSaveResult, CommonListState, NetworkUse, NodeUse, ValueTableUse } from './labelProtocol';
+import type { CommonRowEdit, LabelMessage, LabelPage, CommonSaveResult, NetworkUse, NodeUse, ValueTableUse } from './labelProtocol';
 
 /**
  * A saved step of Common Definitions: the project it left, and how it renamed what other editors refer to, so an undo
@@ -90,7 +89,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     for (const signal of db?.independentSignals ?? []) {
       if (signal.labelSource) tableUses.push({table:signal.labelSource.table,signalId:signal.id,label:signal.name});
     }
-    return { type: 'common', tableUses, nodeUses, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], independentSignals: db?.independentSignals ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], networks, networkUses, usesJ1939: projectUsesJ1939(this.store.current), attributeDefinitions: db?.attributeDefinitions ?? [] };
+    return { type: 'common', tableUses, nodeUses, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], networks, networkUses, usesJ1939: projectUsesJ1939(this.store.current), attributeDefinitions: db?.attributeDefinitions ?? [] };
   }
 
   open(): void {
@@ -100,43 +99,23 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     const panel = vscode.window.createWebviewPanel('sigmixa.commonDefinitions', title, vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true });
     this.common = panel;
     this.ready = false;
-    let listState: CommonListState | undefined;
     panel.onDidDispose(() => { this.common = undefined; });
     panel.webview.onDidReceiveMessage(async (message: LabelMessage) => {
       if (message.type === 'ready') {
         this.ready = true; this.history.reset({ project: this.store.current });
         const page = this.page;
         this.pageSnapshot = JSON.stringify(page);
-        await panel.webview.postMessage({ ...page, listState });
+        await panel.webview.postMessage(page);
         return;
       }
       if (message.type === 'openTableUse') { this.frames.open(message.frameId,message.signalId,message.groupId); return; }
       if (message.type === 'openWorkspace') { await vscode.commands.executeCommand('sigmixa.openDefinitionsPage', ''); return; }
-      if (message.type === 'openSection') {
-        if (message.section === 'list' || message.section === 'independent') {
-          if (message.listState) listState = message.listState;
-          const entry = message.section === 'independent' ? 'frameDefinition' : 'valueLabels';
-          this.ready = false;
-          panel.webview.html = frameDefinitionHtml(panel.webview, this.uri, title, vscode.env.language, entry, message.section);
-        }
-        return;
-      }
-      if (message.type === 'copyIndependent') { await this.copyIndependent(message.id); return; }
       if (message.type === 'changeIdentity') { await this.changeIdentity(panel, message); return; }
       if (message.type === 'clipboard') { await answerClipboard(panel.webview, message); return; }
       if (message.type === 'stepHistory') { await this.stepHistory(panel, message.redo); return; }
-      if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') {
-        let error: string | undefined;
-        try { if (message.type === 'defineAttribute') await defineAttribute(this.store, message); else await saveAttributeDefinition(this.store, message.edit); }
-        catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
-        const { objectType, name } = message.type === 'defineAttribute' ? message : message.edit.value;
-        await panel.webview.postMessage({ type: 'attributeDefined', objectType, name: error ? undefined : name, error, page: this.page } satisfies AttributeDefined);
-        return;
-      }
       let name = '';
       switch (message.type) {
         case 'saveEnvironment': case 'saveNode': name = message.value.name; break;
-        case 'saveIndependent': name = message.value.id; break;
         case 'saveCommonRows': name = message.selected; break;
         case 'saveTable': name = message.name; break;
         case 'saveDefinition': name = JSON.stringify([message.value.objectType, message.value.name]); break;
@@ -279,24 +258,6 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       this.history.reset({ project: this.store.current });
       await respond(false, false, error instanceof Error ? error.message : String(error));
     }
-  }
-
-  private async copyIndependent(id: string): Promise<void> {
-    const project = this.store.current;
-    const source = project.database?.independentSignals?.find(signal => signal.id === id);
-    if (!source) return;
-    const levels = [{ name: t('Workspace', 'ワークスペース'), frames: project.frames, id: undefined }, ...(project.analysisGroups ?? [])];
-    const choices = levels.flatMap(level => level.frames.filter(frame => frame.origin?.type !== 'plugin').map(frame => ({
-      label: formatCanId(frame.canId, frame.extended) + '  ' + frame.name, description: level.name, frameId: frame.id, groupId: level.id,
-    })));
-    const selected = await vscode.window.showQuickPick(choices, { title: t('Copy to Frame', 'フレームへコピー'), matchOnDescription: true });
-    if (!selected) return;
-    const current = this.store.current.database?.independentSignals?.find(signal => signal.id === id);
-    if (JSON.stringify(source) !== JSON.stringify(current)) {
-      void vscode.window.showErrorMessage(t('The source Signal changed. Select it again.', 'コピー元が変更されました。シグナルを選び直してください。'));
-      return;
-    }
-    this.frames.copySignal(selected.frameId, selected.groupId, source);
   }
 
   dispose(): void { this.changes.dispose(); this.common?.dispose(); }

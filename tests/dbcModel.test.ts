@@ -8,7 +8,7 @@ import { applyAttributeDefinition, sameDefault } from '../src/core/dbc/attribute
 import { applyCommonMetadata } from '../src/core/dbc/commonMetadata';
 import { applyNetworks } from '../src/core/project/networkEdits';
 import { networkDatabase, projectNetworks, splitDatabase } from '../src/core/project/networks';
-import { applyIndependentList, applyStandaloneEdit } from '../src/core/dbc/standaloneEditing';
+import { applyStandaloneEdit } from '../src/core/dbc/standaloneEditing';
 import { hasCommonDbcDefinitions, mergeDbcDatabase, type DbcAttributeDefinition, type DbcDatabase } from '../src/core/dbc/database';
 import { createManualSignal, decodeProjection } from '../src/core/manual/manualDefinition';
 import { emptyProject, parseProjectJson, serializeProject, type SigMixaProject } from '../src/core/project/schema';
@@ -459,8 +459,8 @@ test('edited environment variables and independent Signals reopen in the workspa
   const sig = { ...signal, name: 'BenchSpeed', byteOrder: 'big' as const, byteOffset: 1, bitOffset: 7, lengthBits: 16, signedness: 'signed' as const,
     unit: 'rpm', minimum: -5, maximum: 250, conversion: { ...signal.conversion, lsb: 0.5, lsbText: '0.5', offset: -5 },
     comment: '速度', receivers: ['Bench'], valueLabels: database.valueTables![1].values, labelSource: { table: 'OnOff', individual: signal.valueLabels } };
-  const saved = applyStandaloneEdit(edited.database, { type: 'saveIndependent', before: signal, value: sig });
-  assert.ok('database' in saved);
+  // Independent Signals have no page of their own: what a DBC or project has of them is kept as it is.
+  const saved = { database: { ...edited.database, independentSignals: [sig] } };
   const file = splitWorkspace({ ...emptyProject(), frames, database: saved.database }, [''], []).get('')!;
   const reopened = parseProjectJson(JSON.stringify(serializeProject(file)));
   assert.deepEqual(reopened.database?.independentSignals?.[0].labelSource, sig.labelSource);
@@ -479,32 +479,14 @@ test('edited environment variables and independent Signals reopen in the workspa
   assert.equal(selected.database.independentSignals, undefined);
 });
 
-test('standalone edits reject conflicting snapshots, invalid inputs and stale linked labels', () => {
+test('standalone edits reject conflicting snapshots and invalid inputs', () => {
   const { database } = full();
-  const v = database.environmentVariables![0], s = database.independentSignals![0];
+  const v = database.environmentVariables![0];
   assert.deepEqual(applyStandaloneEdit(database, { type: 'saveEnvironment', before: v, value: { ...v, dataSize: -1 } }), { error: 'variable' });
   assert.deepEqual(applyStandaloneEdit(database, { type: 'saveEnvironment', before: v, value: { ...v, attributes: { EnvPriority: 11 } } }), { error: 'attribute' });
-  assert.deepEqual(applyStandaloneEdit(database, { type: 'saveIndependent', before: s, value: { ...s, bitOffset: 8 } }), { error: 'signal' });
-  assert.deepEqual(applyStandaloneEdit(database, { type: 'saveIndependent', before: s, value: { ...s, labelSource: { table: 'OnOff' } } }), { error: 'conflict' });
   const create = applyStandaloneEdit(database, { type: 'saveEnvironment', value: { ...v, name: 'NewMode' } });
   assert.ok('database' in create);
   assert.deepEqual(applyStandaloneEdit(create.database, { type: 'saveEnvironment', before: v, value: { ...v, name: 'NewMode' } }), { error: 'name' });
-  assert.deepEqual(applyStandaloneEdit(database, { type: 'saveIndependent', before: { ...s, name: 'Old' }, value: s }), { error: 'conflict' });
+  assert.deepEqual(applyStandaloneEdit(database, { type: 'saveEnvironment', before: { ...v, unit: 'old' }, value: v }), { error: 'conflict' });
 });
 
-test('independent Signal table edits are atomic and allow overlapping bit layouts', () => {
-  const { database } = full();
-  const before = database.independentSignals!;
-  const base = before[0], second = { ...base, id: 'second', name: 'Second' };
-  const edited = applyIndependentList(database, before, [base, second]);
-  assert.ok('database' in edited);
-  assert.equal(edited.database.independentSignals?.length, 2);
-  assert.deepEqual(applyIndependentList(edited.database, before, []), { error: 'conflict' });
-  assert.deepEqual(applyIndependentList(database, before, [base, { ...second, name: base.name }]), { error: 'name' });
-  const renamed = applyIndependentList(edited.database, [base, second], [{ ...base, name: second.name }, { ...second, name: base.name }]);
-  assert.ok('database' in renamed);
-  const remaining = [renamed.database.independentSignals![1]];
-  const removed = applyIndependentList(renamed.database, renamed.database.independentSignals!, remaining);
-  assert.ok('database' in removed);
-  assert.deepEqual(removed.database.independentSignals, remaining);
-});

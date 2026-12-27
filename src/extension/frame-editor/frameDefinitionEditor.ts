@@ -11,13 +11,12 @@ import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { formatCanId } from '../../core/frame/canId';
 import { mergeTags, usedTags, withTags } from '../../core/frame/frameTags';
 import { j1939Pgn } from '../../core/frame/j1939';
-import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition, type ManualSignalDefinition } from '../../core/manual/manualDefinition';
+import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { reconcileFrameTableReferences } from '../../core/dbc/valueTableReferences';
 import { validNodeAttributes } from '../../core/dbc/attributeEditing';
 import { updateFrameIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import type { ProjectStore } from '../storage/projectStore';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
-import { defineAttribute, saveAttributeDefinition } from './defineAttribute';
 import type { FrameEditorToExtension, FrameEditorToWebview } from './frameDefinitionProtocol';
 import { answerClipboard } from './definitionClipboard';
 
@@ -41,7 +40,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
 
   /** The Frame each panel shows, and the tags last sent to it. */
   private readonly shown = new Map<vscode.WebviewPanel, { readonly frameId: string; readonly groupId?: string; tags: string; network?: string }>();
-  private readonly awaitingReady = new Map<vscode.WebviewPanel, ManualSignalDefinition[]>();
+  private readonly awaitingReady = new Set<vscode.WebviewPanel>();
 
   constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore) {
     let signature = JSON.stringify(this.properties());
@@ -151,7 +150,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', frame.name, { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
-    this.awaitingReady.set(panel, []); this.shown.set(panel, { frameId, groupId, tags: '', network: frame.networkId });
+    this.awaitingReady.add(panel); this.shown.set(panel, { frameId, groupId, tags: '', network: frame.networkId });
     panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); this.shown.delete(panel); });
     panel.onDidChangeViewState(({ webviewPanel }) => {
       if (webviewPanel.active) void this.send(webviewPanel, { type: 'sortSignals', ...this.properties() });
@@ -159,7 +158,6 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     panel.webview.onDidReceiveMessage((message: FrameEditorToExtension) => {
       if (message.type === 'ready') {
         void this.send(panel, { type: 'init', ...this.properties(), knownTags: this.knownTags(), frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths(), ...(focusIdentity ? { focusIdentity } : {}) });
-        for (const signal of this.awaitingReady.get(panel) ?? []) void this.send(panel, { type: 'appendSignal', signal });
         this.awaitingReady.delete(panel);
         const focus = this.pendingFocus.get(panel);
         if (focus) { void this.send(panel,{type:'focusSignal',id:focus}); this.pendingFocus.delete(panel); }
@@ -168,26 +166,8 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, message.baseTags, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);
-      else if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') void (async () => {
-        let error: string | undefined;
-        try { if (message.type === 'defineAttribute') await defineAttribute(this.store, message); else await saveAttributeDefinition(this.store, message.edit); }
-        catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
-        const { objectType, name } = message.type === 'defineAttribute' ? message : message.edit.value;
-        await this.send(panel, { type: 'attributeDefined', objectType, name: error ? undefined : name, error, catalog: this.properties().catalog });
-      })();
     });
     if (focusSignalId) this.pendingFocus.set(panel,focusSignalId);
-  }
-
-  copySignal(frameId: string, groupId: string | undefined, source: ManualSignalDefinition): void {
-    const frame = this.frames(groupId).find(item => item.id === frameId);
-    if (!frame || frame.origin?.type === 'plugin') { void vscode.window.showErrorMessage(t('Select an editable Frame.', '編集できるフレームを選択してください。')); return; }
-    this.open(frameId, undefined, groupId);
-    const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`)!;
-    const signal = { ...structuredClone(source), id: randomUUID() };
-    const pending = this.awaitingReady.get(panel);
-    if (pending) pending.push(signal);
-    else void this.send(panel, { type: 'appendSignal', signal });
   }
 
   /** Shows a definition changed elsewhere (renamed in the sidebar) in its open page. */

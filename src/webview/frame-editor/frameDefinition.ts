@@ -1478,10 +1478,6 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
     widths = initialWidths(message.widths ?? saved.widths);
     fitTextColumnsOnEntry();
     editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; render();
-  } else if (message.type === 'appendSignal' && frame) {
-    addedSignalId = message.signal.id;
-    updateFrame({ signals: [...frame.signals, message.signal] });
-    render();
   } else if (message.type === 'focusSignal') {
     focusSignalRow(message.id);
   } else if (message.type === 'identityChanged' && frame) {

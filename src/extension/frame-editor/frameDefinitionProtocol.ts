@@ -1,10 +1,9 @@
 import type { ClipboardRequest, ClipboardText } from './definitionClipboard';
-import type { DbcAttributeObjectType, DbcDatabase, DbcValueTable } from '../../core/dbc/database';
+import type { DbcDatabase, DbcValueTable } from '../../core/dbc/database';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
-import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/manual/manualDefinition';
+import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import type { ProjectNetwork } from '../../core/project/networks';
 import type { DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
-import type { DefineAttributeRequest, SaveAttributeDefinitionRequest } from './labelProtocol';
 
 
 /** A network as a Frame chooses it. */
@@ -18,9 +17,7 @@ export type FrameEditorToExtension =
     /** The Frame's tags as this page last had them from the extension: tags changed in the list since are kept. */ readonly baseTags: readonly string[] }
   | { readonly type: 'saveViewState'; readonly widths: Readonly<Record<string, number>> }
   /** A breadcrumb step: opens the Frame definitions page of that level ('' = the workspace). */
-  | { readonly type: 'openList'; readonly level: string }
-  | DefineAttributeRequest
-  | SaveAttributeDefinitionRequest;
+  | { readonly type: 'openList'; readonly level: string };
 
 export type FrameEditorToWebview =
   | ClipboardText
@@ -37,7 +34,4 @@ export type FrameEditorToWebview =
   | { readonly type: 'tableRenamed'; readonly from: string; readonly to: string }
   | { readonly type: 'tableDeleted'; readonly name: string; readonly values: Readonly<Record<string, string>> }
   | { readonly type: 'identityChanged'; readonly edit: DefinitionIdentityEdit; readonly identityRevision: number }
-  | { readonly type: 'appendSignal'; readonly signal: ManualSignalDefinition }
-  /** The answer to defineAttribute: the new attribute's name, or the reason it was refused. */
-  | { readonly type: 'attributeDefined'; readonly objectType: DbcAttributeObjectType; readonly name?: string; readonly error?: string; readonly catalog?: PropertyCatalog }
   | { readonly type: 'saveResult'; readonly revision: number; readonly identityRevision?: number; readonly saved: boolean; readonly diagnostics: readonly Diagnostic[]; readonly frame?: ManualFrameDefinition };

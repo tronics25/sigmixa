@@ -1,20 +1,18 @@
-import type { CommonListState, CommonSection, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import type { LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { definitionPageTitle, type Crumb } from '../shared/breadcrumb';
 import { t } from '../shared/i18n';
 import { el } from './valueLabelGrid';
 
 /**
- * The frame of a Common Definitions page: the title as breadcrumbs (workspace › Common Definitions › …) above the page.
- * Common Definitions is one page; independent Signals, opened from a value table's Signals, are a step below it.
+ * The frame of the Common Definitions page: the title as breadcrumbs (workspace › Common Definitions) above the page.
  */
-export function definitionShell(page: LabelPage, _state: CommonListState, section: CommonSection,
-  open: (target: CommonSection, key?: string) => void, openWorkspace: () => void) {
+export function definitionShell(page: LabelPage, openWorkspace: () => void) {
   const host = el('div'); host.className = 'common-shell';
   const head = el('header');
   const title = t('Common Definitions', '共通定義');
   const crumbs = (next: LabelPage): Crumb[] => [
     ...(next.workspaceName ? [{ label: next.workspaceName, open: openWorkspace }] : []),
-    ...(section === 'independent' ? [{ label: title, open: () => open('network') }, { label: t('Independent Signals', '独立シグナル') }] : [{ label: title }]),
+    { label: title },
   ];
   // The title row: breadcrumbs, then tags the page puts beside them.
   const row = el('div'); row.className = 'common-title-row';
@@ -23,9 +21,7 @@ export function definitionShell(page: LabelPage, _state: CommonListState, sectio
   head.append(row);
   const main = el('section'); main.className = 'common-main';
   host.append(head, main);
-  return { host, main, tags, update(next: LabelPage): void { row.firstElementChild!.replaceWith(definitionPageTitle(crumbs(next))); }, lock(value: boolean) {
-    head.querySelectorAll('button').forEach(control => { control.disabled = value; });
-  } };
+  return { host, main, tags, update(next: LabelPage): void { row.firstElementChild!.replaceWith(definitionPageTitle(crumbs(next))); } };
 }
 
 /**
@@ -47,9 +43,6 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-shell>header{padding:var(--sm-space-lg) var(--sm-space-lg) 0}
 .common-shell>header h1{margin:0;overflow-wrap:anywhere}
 .common-main{display:flex;flex-direction:column;overflow:auto;min-height:0;min-width:0;padding:var(--sm-space-md) var(--sm-space-lg) var(--sm-space-lg);gap:var(--sm-space-sm)}
-.common-main>#app{flex:1;min-height:0;overflow:clip}
-.common-main #content{padding:0;min-height:0;overflow:auto}
-.common-main #signal-details{position:static;height:100%}
 .common-main .definition-subtable td.table-name :is(input,textarea,select,button){font-family:var(--vscode-font-family)}
 /* Common Definitions: a column of cards as wide as the editor. Columns have fixed widths, so typing never moves them. */
 .common-page{--common-border:var(--vscode-panel-border,rgba(128,128,128,.35));--common-card:var(--vscode-sideBar-background,var(--vscode-editor-background))}

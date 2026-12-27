@@ -1,7 +1,7 @@
 import { limitDefaultContextMenu } from '../shared/contextMenu';
 import { FRAME_TABLE_STYLES, definitionTableHeading } from './frameTable';
 import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
-import type { CommonListState, CommonRowEdit, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import type { CommonRowEdit, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { DESIGN_TOKENS } from '../shared/designTokens';
 import { BREADCRUMB_STYLES } from '../shared/breadcrumb';
@@ -23,7 +23,6 @@ const app = document.querySelector<HTMLElement>('#app')!;
 document.head.insertAdjacentHTML('beforeend', `<style>${DESIGN_TOKENS}${FRAME_TABLE_STYLES}${BREADCRUMB_STYLES}*{box-sizing:border-box}body{padding:0}main{min-width:0}fieldset{border:0;padding:0;margin:0;min-width:0}${COMMON_LAYOUT_STYLES}</style>`);
 installOverlayScrollbars(document);
 let page: LabelPage;
-const listState: CommonListState = {};
 let dirty = false;
 let composing = false;
 let revision = 0;
@@ -59,7 +58,7 @@ function card(title: string, ...content: HTMLElement[]): HTMLElement {
 
 function render(retainScroll = false): void {
   const scrollTop = retainScroll ? scroller?.scrollTop ?? 0 : 0;
-  const shell = definitionShell(page, listState, 'network', () => {}, () => leave(() => api.postMessage({ type: 'openWorkspace' })));
+  const shell = definitionShell(page, () => leave(() => api.postMessage({ type: 'openWorkspace' })));
   shell.host.classList.add('common-page'); shell.main.classList.add('definition-page');
   app.replaceChildren(shell.host);
   scroller = shell.main;
@@ -90,10 +89,7 @@ function render(retainScroll = false): void {
   const shownJ1939 = !!page.usesJ1939;
   const nodes = nodeTable(page, shownJ1939, { changed, changeIdentity,
     openFrame: use => leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId, groupId: use.groupId })) });
-  const tables = valueTableBrowser(page, changed, use => {
-    if (use.frameId) leave(() => api.postMessage({ type: 'openTableUse', frameId: use.frameId!, signalId: use.signalId, groupId: use.groupId }));
-    else leave(() => api.postMessage({ type: 'openSection', section: 'independent', listState: { section: 'independent', key: use.signalId } }));
-  });
+  const tables = valueTableBrowser(page, changed, (frameId, use) => leave(() => api.postMessage({ type: 'openTableUse', frameId, signalId: use.signalId, groupId: use.groupId })));
   const tags = () => shell.tags.replaceChildren(...[...networks.summary(), page.nodes.length + ' Nodes', page.tables.length + ' Value Tables']
     .map(text => { const tag = el('span', text); tag.className = 'common-tag'; return tag; }));
   tags(); networks.records.addEventListener('change', tags);
@@ -173,7 +169,6 @@ function received(next: LabelPage | CommonSaveResult): void {
   }
   const first = !page;
   page = next;
-  if (first) Object.assign(listState, next.listState);
   if (!dirty && !pending) render(!first);
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
