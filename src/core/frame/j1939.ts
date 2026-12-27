@@ -55,12 +55,24 @@ export function transmittersOf(frame: Pick<ManualFrameDefinition, 'transmitter' 
   return [...new Set([frame.transmitter, ...(frame.extraTransmitters ?? [])].filter((name): name is string => !!name))];
 }
 /**
- * The source addresses a Frame matched by PGN must come from: those its sending nodes have now, else the one in its CAN ID.
+ * The source address in the CAN ID of a Frame matched by PGN, when its sending nodes have others: a DBC may give a Frame
+ * a CAN ID its node's address does not fit. Undefined: they agree, or one of them is not given.
+ */
+export function deviatingSource(frame: ManualFrameDefinition, addresses: ReadonlyMap<string, number>): number | undefined {
+  if (!matchesByPgn(frame)) return undefined;
+  const source = j1939SourceAddress(frame.canId); if (source === J1939_ANY_SOURCE_ADDRESS) return undefined;
+  const own = transmittersOf(frame).flatMap((name) => addresses.get(name) ?? []);
+  return own.length && !own.includes(source) ? source : undefined;
+}
+/**
+ * The source addresses a Frame matched by PGN must come from: those its sending nodes have now, else the one in its CAN ID,
+ * which also counts where it is none of the nodes' (`deviatingSource`), so a Frame always applies to its own CAN ID.
  * Undefined: any source (neither gives one, or the Frame is not matched by PGN). `addresses`: `nodeAddresses` of the project.
  */
 export function j1939Sources(frame: ManualFrameDefinition, addresses: ReadonlyMap<string, number>): readonly number[] | undefined {
   if (!matchesByPgn(frame)) return undefined;
   const own = [...new Set(transmittersOf(frame).flatMap((name) => addresses.get(name) ?? []))];
+  const deviating = deviatingSource(frame, addresses); if (deviating !== undefined) return [deviating];
   if (own.length) return own;
   const source = j1939SourceAddress(frame.canId);
   return source === J1939_ANY_SOURCE_ADDRESS ? undefined : [source];

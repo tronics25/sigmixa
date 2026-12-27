@@ -209,6 +209,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         }
         return next.project;
       });
+      this.frames.canIdsChanged(changedCanIds(base!, this.store.current));
       // A delete that unlinked Frames cannot be undone here: Frame editors already open keep the Frames without the links.
       if (frames) this.history.reset({ project: this.store.current });
       else this.remember(base!, { rename: replacement === undefined ? undefined : edit });

@@ -1,30 +1,32 @@
-import { j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, matchesByPgn, nodeAddresses, transmittersOf } from '../frame/j1939';
+import { deviatingSource, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, nodeAddresses, transmittersOf } from '../frame/j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 import { frameKey, overrideKey } from './analysisGroups';
 import type { SigMixaProject } from './schema';
 
 /**
- * The project after its nodes' source addresses changed (`before` has the earlier ones). Which frames a PGN matches follows
- * the nodes anyway; here the CAN ID of a Frame that had its node's earlier address gets the new one too, so other tools
- * read the same source from an exported DBC. A CAN ID another Frame of its level has is not taken.
+ * The project after its nodes changed (`before` has the earlier ones). The CAN ID of a Frame matched by PGN gets the new
+ * source address of its node, so the Frame follows it, also in an exported DBC. One that deviated from its nodes before
+ * (`deviatingSource`) stays as it is. `keep`: leave a CAN ID as it is where another Frame of its level has the new one.
  */
-export function followNodeAddresses(before: SigMixaProject, project: SigMixaProject): SigMixaProject {
+export function followNodeAddresses(before: SigMixaProject, project: SigMixaProject, keep = false): SigMixaProject {
+  if (before.database?.nodes === project.database?.nodes) return project;
   const old = nodeAddresses(before.database?.nodes); const now = nodeAddresses(project.database?.nodes);
-  if ([...now].every(([name, address]) => (old.get(name) ?? address) === address)) return project;
-  const next = (frame: ManualFrameDefinition): number => {
-    if (!matchesByPgn(frame)) return frame.canId;
-    const source = j1939SourceAddress(frame.canId); const nodes = transmittersOf(frame);
-    if (nodes.some((name) => now.get(name) === source)) return frame.canId;
-    const node = nodes.find((name) => old.get(name) === source && now.has(name));
-    return node === undefined ? frame.canId : j1939CanId(j1939Priority(frame.canId), j1939Pgn(frame.canId), now.get(node)!, frame.canId);
-  };
   const key = overrideKey(project);
-  const level = (frames: readonly ManualFrameDefinition[]) => {
-    const moved = frames.map((frame) => { const canId = next(frame); return canId === frame.canId ? frame : { ...frame, canId }; });
+  const level = (frames: readonly ManualFrameDefinition[], earlier: readonly ManualFrameDefinition[]) => {
+    const known = new Map(earlier.map((frame) => [frame.id, frame]));
+    const moved = frames.map((frame) => {
+      const previous = known.get(frame.id); if (!previous || deviatingSource(frame, now) === undefined || deviatingSource(previous, old) !== undefined) return frame;
+      const source = j1939SourceAddress(frame.canId); const names = transmittersOf(frame);
+      // Of several nodes, the one whose address the CAN ID had; a renamed one is at the same place.
+      const node = names[transmittersOf(previous).findIndex((name) => old.get(name) === source)]; const address = (node === undefined ? undefined : now.get(node)) ?? names.flatMap((name) => now.get(name) ?? [])[0];
+      return { ...frame, canId: j1939CanId(j1939Priority(frame.canId), j1939Pgn(frame.canId), address, frame.canId) };
+    });
+    if (!keep) return moved;
     const count = new Map<string, number>(); for (const frame of moved) count.set(key(frame), (count.get(key(frame)) ?? 0) + 1);
     return moved.map((frame, index) => frame === frames[index] || count.get(key(frame)) === 1 ? frame : frames[index]);
   };
-  return { ...project, frames: level(project.frames), ...(project.analysisGroups ? { analysisGroups: project.analysisGroups.map((group) => ({ ...group, frames: level(group.frames) })) } : {}) };
+  const groups = new Map((before.analysisGroups ?? []).map((group) => [group.id, group.frames]));
+  return { ...project, frames: level(project.frames, before.frames), ...(project.analysisGroups ? { analysisGroups: project.analysisGroups.map((group) => ({ ...group, frames: level(group.frames, groups.get(group.id) ?? []) })) } : {}) };
 }
 
 /** The Frames of every level whose CAN ID differs between two versions of a project, by ID and level. */

@@ -3,6 +3,7 @@ import { usesJ1939 } from '../frame/j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 import { overrideKey } from '../project/analysisGroups';
 import { newFrameConflicts } from '../project/networkConflicts';
+import { changedCanIds, followNodeAddresses } from '../project/nodeSources';
 import { busTypeAllowsFd, busTypeOf, compactNetwork, freeNetworkName, isFdFrame, isInitialNetwork, networkFrames, networkMisfit, networkValues, projectNetworks, protocolAllowsPgn, protocolOf, splitDatabase, withFrameNetwork, withNetworks, type ProjectNetwork, type SharedDatabase } from '../project/networks';
 import type { SigMixaProject } from '../project/schema';
 import { mergeDbcDatabase, replaceDbcFrame, type DbcDatabase, type DbcMergeMode } from './database';
@@ -64,21 +65,26 @@ export function planDbcImport(project: SigMixaProject, imported: ImportedDbc, ta
   const placed = imported.frames.map((frame) => withFrameNetwork(frame, networks, network.id));
 
   const isImported = new Set(placed); const root = new Set(base.frames);
+  // The Frames there are follow a node whose source address the DBC changes. A Frame of the DBC meets one as it was or as it is then.
+  const database = merged.database satisfies SharedDatabase | undefined; const followed = followNodeAddresses(base, { ...base, database }, true);
+  const earlier = new Map(followed.frames.map((frame, index) => [frame, base.frames[index]]));
   const met = new Map<ManualFrameDefinition, Set<ManualFrameDefinition>>(); const blocked = new Set<ManualFrameDefinition>();
-  for (const { frames } of newFrameConflicts(base, { ...base, database: merged.database satisfies SharedDatabase | undefined, frames: [...base.frames, ...placed] })) {
-    const own = frames.find((frame) => isImported.has(frame)); const other = frames.find((frame) => !isImported.has(frame)); if (!own || !other) continue;
+  const versions = changedCanIds(base, followed).length ? [{ ...base, database }, followed] : [followed];
+  for (const { frames } of versions.flatMap((there) => newFrameConflicts(base, { ...there, frames: [...there.frames, ...placed] }))) {
+    const own = frames.find((frame) => isImported.has(frame)); const found = frames.find((frame) => !isImported.has(frame)); if (!own || !found) continue;
+    const other = earlier.get(found) ?? found;
     met.set(own, (met.get(own) ?? new Set()).add(other));
     // A Plugin's Frame, and one of a group, stay as they are.
     if (!root.has(other) || other.origin?.type === 'plugin') blocked.add(own);
   }
-  const frames: (ManualFrameDefinition | undefined)[] = [...base.frames]; const place = new Map(base.frames.map((frame, index) => [frame, index]));
+  const frames: (ManualFrameDefinition | undefined)[] = [...followed.frames]; const place = new Map(base.frames.map((frame, index) => [frame, index]));
   const chosen: { readonly frame: ManualFrameDefinition; readonly instead?: ManualFrameDefinition }[] = [];
   const diagnostics: Diagnostic[] = []; const replacedIds: string[] = []; let added = 0; let replaced = 0; let skipped = 0;
   for (const frame of placed) {
     const others = [...met.get(frame) ?? []];
     if (!others.length) { chosen.push({ frame }); added++; continue; }
     if (mode === 'skip' || blocked.has(frame)) { skipped++; continue; }
-    const left = others.filter((other) => frames[place.get(other)!] === other);
+    const left = others.filter((other) => frames[place.get(other)!] !== undefined);
     if (!left.length) { chosen.push({ frame }); added++; continue; }
     chosen.push({ frame, instead: left[0] }); replaced++; for (const other of left) frames[place.get(other)!] = undefined;
     replacedIds.push(...left.map((other) => other.id));
@@ -89,7 +95,7 @@ export function planDbcImport(project: SigMixaProject, imported: ImportedDbc, ta
     const next = replaceDbcFrame(instead, frame, sourceId); diagnostics.push(...next.diagnostics); frames[place.get(instead)!] = next.frame;
   });
   const conflicts = (items: readonly Diagnostic[]) => items.filter((item) => !NETWORK_DEFINITION.test(item.id));
-  const { database: _previous, ...rest } = base;
+  const { database: _previous, ...rest } = followed;
   return {
     project: { ...rest, frames: frames.filter((frame) => frame !== undefined), ...(merged.database ? { database: merged.database satisfies SharedDatabase } : {}) },
     conflicts: met.size, sharedConflicts: conflicts(mergeDbcDatabase(base.database, shared ?? {}, 'skip', sourceId).diagnostics).length,

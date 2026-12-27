@@ -111,10 +111,27 @@ test('an independent Signal is only named among the Signals that use a value tab
   } finally { host.answer = undefined; await harness.close(); }
 });
 
+/** ETC2 with 03 in its CAN ID, sent by Engine, which has 05. */
+const MISMATCH = (() => { const id = (0x18f00503 | 0x80000000) >>> 0; return ['BU_: Engine Trans', `BO_ ${id} ETC2: 8 Engine`, ' SG_ Gear : 0|8@1+ (1,0) [0|255] "" Trans', 'BA_DEF_ BU_  "NmStationAddress" HEX 0 255;', 'BA_DEF_ BO_  "VFrameFormat" ENUM  "StandardCAN","ExtendedCAN","reserved","J1939PG";', 'BA_ "NmStationAddress" BU_ Engine 5;', 'BA_ "NmStationAddress" BU_ Trans 6;', `BA_ "VFrameFormat" BO_ ${id} 3;`]; })();
+
+test('a CAN ID that does not fit its node: the field warns, and choosing the node takes its address', async () => {
+  const harness = await start('ja');
+  try {
+    await importNew(harness, MISMATCH); const page = await openFrame(harness, 'ETC2'); await page.setViewportSize({ width: 1400, height: 700 }); const field = page.locator('.menu-select'); const warning = field.locator('.signal-warning');
+    const id = () => (frameOf(harness, 'ETC2').canId as unknown as number).toString(16).toUpperCase(); const text = () => field.locator('span').first().innerText(); const ticked = () => page.getByRole('menuitemcheckbox', { checked: true }).allInnerTexts().then((items) => items.map((item) => item.trim()));
+    assert.equal(id(), '18F00503'); assert.equal(await text(), 'Engine (03)'); assert.equal(await warning.isVisible(), true); assert.equal(await warning.getAttribute('title'), 'CAN ID の SA は 03 です。NODES の Engine の SA は 05 です。');
+    const style = await page.addStyleTag({ content: `html{${THEMES.dark}}` }); mkdirSync(path.join(repository, 'work', 'frame-editor-ui'), { recursive: true });
+    await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch.png'), clip: { x: 0, y: 0, width: 700, height: 230 } });
+    await field.click(); assert.deepEqual(await ticked(), ['Engine (03)']); await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch-menu.png') });
+    await page.getByRole('menuitemcheckbox', { name: 'Engine (05)', exact: true }).click(); await harness.waitFor(() => id() === '18F00505', 'the address of the node'); assert.deepEqual(await ticked(), ['Engine (05)']); await page.keyboard.press('Escape');
+    assert.equal(await text(), 'Engine (05)'); assert.equal(await warning.isVisible(), false); await style.evaluate((element) => element.remove());
+  } finally { host.answer = undefined; await harness.close(); }
+});
+
 const COMMON = '--vscode-font-family:-apple-system,BlinkMacSystemFont,sans-serif;--vscode-editor-font-family:Menlo,monospace;--vscode-font-size:13px;';
 const THEMES = {
-  dark: `${COMMON}--vscode-foreground:#cccccc;--vscode-descriptionForeground:#9d9d9d;--vscode-editor-background:#1f1f1f;--vscode-sideBar-background:#181818;--vscode-panel-border:#2b2b2b;--vscode-focusBorder:#0078d4;--vscode-input-background:#313131;--vscode-input-foreground:#cccccc;--vscode-input-border:#3c3c3c;--vscode-list-hoverBackground:#2a2d2e;--vscode-list-activeSelectionBackground:#04395e;--vscode-textLink-foreground:#4daafc;--vscode-button-secondaryBackground:#313131;--vscode-menu-background:#1f1f1f;--vscode-menu-foreground:#cccccc;--vscode-charts-blue:#3794ff;--vscode-charts-green:#89d185;--vscode-errorForeground:#f85149`,
-  light: `${COMMON}--vscode-foreground:#3b3b3b;--vscode-descriptionForeground:#3b3b3b;--vscode-editor-background:#ffffff;--vscode-sideBar-background:#f8f8f8;--vscode-panel-border:#e5e5e5;--vscode-focusBorder:#005fb8;--vscode-input-background:#ffffff;--vscode-input-foreground:#3b3b3b;--vscode-input-border:#cecece;--vscode-list-hoverBackground:#f2f2f2;--vscode-list-activeSelectionBackground:#e8e8e8;--vscode-textLink-foreground:#005fb8;--vscode-button-secondaryBackground:#e5e5e5;--vscode-menu-background:#ffffff;--vscode-menu-foreground:#3b3b3b;--vscode-charts-blue:#1a85ff;--vscode-charts-green:#388a34;--vscode-errorForeground:#f85149`,
+  dark: `${COMMON}--vscode-foreground:#cccccc;--vscode-descriptionForeground:#9d9d9d;--vscode-editor-background:#1f1f1f;--vscode-sideBar-background:#181818;--vscode-panel-border:#2b2b2b;--vscode-focusBorder:#0078d4;--vscode-input-background:#313131;--vscode-input-foreground:#cccccc;--vscode-input-border:#3c3c3c;--vscode-list-hoverBackground:#2a2d2e;--vscode-list-activeSelectionBackground:#04395e;--vscode-textLink-foreground:#4daafc;--vscode-button-secondaryBackground:#313131;--vscode-menu-background:#1f1f1f;--vscode-menu-foreground:#cccccc;--vscode-charts-blue:#3794ff;--vscode-charts-green:#89d185;--vscode-errorForeground:#f85149;--vscode-editorWarning-foreground:#cca700`,
+  light: `${COMMON}--vscode-foreground:#3b3b3b;--vscode-descriptionForeground:#3b3b3b;--vscode-editor-background:#ffffff;--vscode-sideBar-background:#f8f8f8;--vscode-panel-border:#e5e5e5;--vscode-focusBorder:#005fb8;--vscode-input-background:#ffffff;--vscode-input-foreground:#3b3b3b;--vscode-input-border:#cecece;--vscode-list-hoverBackground:#f2f2f2;--vscode-list-activeSelectionBackground:#e8e8e8;--vscode-textLink-foreground:#005fb8;--vscode-button-secondaryBackground:#e5e5e5;--vscode-menu-background:#ffffff;--vscode-menu-foreground:#3b3b3b;--vscode-charts-blue:#1a85ff;--vscode-charts-green:#388a34;--vscode-errorForeground:#f85149;--vscode-editorWarning-foreground:#bf8803`,
 };
 
 test('pictures of the page in both themes, wide and narrow', async () => {

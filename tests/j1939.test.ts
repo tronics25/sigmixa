@@ -8,7 +8,11 @@ import { RawLogDocument } from '../src/extension/editors/rawLogDocument';
 import { PluginRegistry } from '../src/core/plugin/pluginHost';
 import { emptyProject, parseProjectJson, serializeProject } from '../src/core/project/schema';
 import { FrameDefinitions } from '../src/core/frame/definitionSet';
-import { concreteSignalId, FrameIndex, j1939CanId, j1939Pgn, j1939Sources, nodeAddresses } from '../src/core/frame/j1939';
+import { concreteSignalId, deviatingSource, FrameIndex, j1939CanId, j1939Pgn, j1939Sources, nodeAddresses, transmittersOf } from '../src/core/frame/j1939';
+import { frameSenders, senderText, toggleSender, withNodeAddresses, withoutSender } from '../src/core/frame/frameSenders';
+import { applyDefinitionIdentity } from '../src/core/dbc/definitionIdentity';
+import { planDbcImport } from '../src/core/dbc/networkImport';
+import { projectNetworks } from '../src/core/project/networks';
 import { frameMatchesDefinition } from '../src/core/manual/manualDecoder';
 import { frameConflicts } from '../src/core/project/networkConflicts';
 import { changedCanIds, followNodeAddresses } from '../src/core/project/nodeSources';
@@ -45,10 +49,10 @@ const ALL = [0x00, 0x03, 0x21, 0xfe];
 
 test('J1939 sources: those of the sending nodes, else the one in the CAN ID, else any', () => {
   const sources = (canId: number, ...nodes: string[]) => j1939Sources(frame('x', canId, nodes), nodeAddresses(NODES));
-  assert.deepEqual(sources(0x0cf004fe, 'Engine'), [0]); assert.deepEqual(sources(0x0cf00421, 'Engine'), [0], 'a node comes before the CAN ID');
-  assert.deepEqual(sources(0x0cf004fe, 'Engine', 'Trans'), [0, 3]); assert.deepEqual(sources(0x0cf00421, 'Engine', 'Gateway'), [0]);
+  assert.deepEqual(sources(0x0cf004fe, 'Engine'), [0]); assert.deepEqual(sources(0x0cf00421, 'Engine'), [0x21], 'a CAN ID none of the nodes has the address of counts itself');
+  assert.deepEqual(sources(0x0cf004fe, 'Engine', 'Trans'), [0, 3]); assert.deepEqual(sources(0x0cf004fe, 'Engine', 'Gateway'), [0]); assert.deepEqual(sources(0x0cf00403, 'Engine', 'Trans'), [0, 3], 'one of several nodes has it'); assert.deepEqual(sources(0x0cf00421, 'Engine', 'Trans'), [0x21], 'none of several');
   assert.deepEqual(sources(0x0cf00421, 'Gateway'), [0x21], 'a node without an address'); assert.deepEqual(sources(0x0cf00400), [0], 'no node');
-  assert.deepEqual(sources(0x0cf00421, 'Unknown'), [0x21]); assert.deepEqual(sources(0x0cf00421, 'Null'), [0x21], 'the null address is none'); assert.deepEqual(sources(0x0cf00400, 'Tool'), [33], 'an address kept as text');
+  assert.deepEqual(sources(0x0cf00421, 'Unknown'), [0x21]); assert.deepEqual(sources(0x0cf00421, 'Null'), [0x21], 'the null address is none'); assert.deepEqual(sources(0x0cf004fe, 'Tool'), [33], 'an address kept as text');
   assert.equal(sources(0x0cf004fe), undefined); assert.equal(sources(0x0cf004fe, 'Gateway'), undefined);
   assert.equal(j1939Sources({ ...frame('id', 0x0cf00400), j1939: undefined }, nodeAddresses(NODES)), undefined, 'a CAN ID Frame has none');
 });
@@ -57,7 +61,7 @@ test('J1939 matching: only the sources of a definition match, whatever says them
   const x = (canId: number, ...nodes: string[]) => found([frame('x', canId, nodes, 'X')], ALL).map(Boolean);
   assert.deepEqual(x(0x18f00400), [true, false, false, false], 'the CAN ID alone: 03 and 21 do not match');
   assert.deepEqual(x(0x18f004fe, 'Engine'), [true, false, false, false], 'a node, FE in the CAN ID');
-  assert.deepEqual(x(0x0cf00421, 'Engine'), [true, false, false, false], 'the CAN ID is not taken once the node has another source');
+  assert.deepEqual(x(0x0cf00421, 'Engine'), [false, false, true, false], 'the CAN ID, not its node with another source');
   assert.deepEqual(x(0x0cf004fe, 'Engine'), [true, false, false, false], 'nor is FE');
   assert.deepEqual(x(0x0cf00400, 'Engine', 'Trans'), [true, true, false, false]);
   assert.deepEqual(x(0x0cf00421, 'Gateway'), [false, false, true, false]);
@@ -82,7 +86,7 @@ test('J1939 matching: two Frames of one PGN', () => {
 
 test('J1939 matching: another source address of a node counts at once', () => {
   const engine = frame('e', 0x0cf00400, ['Engine'], 'E'); const moved = [node('Engine', 0x05), ...NODES.slice(1)];
-  assert.deepEqual(found([engine], [0x00, 0x05]), ['E', undefined]); assert.deepEqual(found([engine], [0x00, 0x05], moved), [undefined, 'E']);
+  assert.deepEqual(found([engine], [0x00, 0x05]), ['E', undefined]); assert.deepEqual(found(followNodeAddresses(project([engine]), project([engine], moved)).frames, [0x00, 0x05], moved), [undefined, 'E']);
   const before = project([engine, frame('t', 0x0cf00403, ['Trans']), frame('fe', 0x0cf005fe, ['Engine']), frame('own', 0x0cf00600), frame('gw', 0x0cf00700, ['Gateway'])]); const after = { ...before, database: { nodes: moved } };
   assert.equal(manualAnalysisDelta(before, after), undefined, 'the log is decoded again as a whole');
   assert.ok(manualAnalysisDelta(before, { ...before, database: { nodes: NODES.map((item) => ({ ...item, comment: 'c' })) } }), 'not for a comment');
@@ -95,6 +99,51 @@ test('J1939 matching: another source address of a node counts at once', () => {
   const swapped = applyCommonRows(before, [{ type: 'saveNode', before: NODES[0], value: node('Engine', 0x03) }, { type: 'saveNode', before: NODES[1], value: node('Trans', 0x00) }]);
   assert.deepEqual(swapped.frames.slice(0, 2).map((item) => item.canId.toString(16)), ['cf00403', 'cf00400']);
   assert.throws(() => applyCommonRows(before, [{ type: 'saveNode', before: NODES[0], value: node('Engine', 0x03) }]), /PGN/, 'two Frames of one PGN from one source');
+});
+
+/** ETC2 with 03 in its CAN ID, sent by Engine, which has 05. */
+const MISMATCH = (nodes = 'Engine', address = 5, id = 0x18f00503) => ['BU_: Engine Trans Gateway', '', `BO_ ${(id | 0x80000000) >>> 0} ETC2: 8 ${nodes.split(',')[0]}`, ' SG_ Gear : 0|8@1+ (1,0) [0|255] "" Gateway', '',
+  ...(nodes.includes(',') ? [`BO_TX_BU_ ${(id | 0x80000000) >>> 0} : ${nodes};`] : []), 'BA_DEF_ BU_  "NmStationAddress" HEX 0 255;', 'BA_DEF_ BO_  "VFrameFormat" ENUM  "StandardCAN","ExtendedCAN","reserved","J1939PG";',
+  `BA_ "NmStationAddress" BU_ Engine ${address};`, 'BA_ "NmStationAddress" BU_ Trans 6;', `BA_ "VFrameFormat" BO_ ${(id | 0x80000000) >>> 0} 3;`].join('\n');
+
+test('J1939 mismatch: a Frame of a DBC applies to its own CAN ID when its node has another address, and keeps the node', () => {
+  const sources = [0x03, 0x05, 0x06, 0x21]; const open = (text: string) => { const result = importDbc(text); return { ...emptyProject(), frames: result.frames, database: result.database }; };
+  const matched = (value: ReturnType<typeof project>) => { const set = new FrameDefinitions(value); return sources.filter((source) => set.lookup(0x18f00500 | source, true, 1)); };
+  const shown = (value: ReturnType<typeof project>) => frameSenders(value.frames[0], value.database?.nodes).map(senderText).join(', ');
+  const own = open(MISMATCH()); assert.deepEqual(matched(own), [0x03], '05 is not matched'); assert.equal(shown(own), 'Engine (03)'); assert.equal(own.frames[0].transmitter, 'Engine');
+  assert.deepEqual(matched(open(MISMATCH('Engine', 3))), [0x03]); assert.equal(shown(open(MISMATCH('Engine', 3))), 'Engine (03)');
+  assert.deepEqual(matched(open(MISMATCH('Engine', 5, 0x18f005fe))), [0x05], 'FE'); assert.deepEqual(matched(open(MISMATCH('Gateway'))), [0x03], 'a node without an address'); assert.equal(shown(open(MISMATCH('Gateway'))), 'Gateway (03)');
+  const both = open(MISMATCH('Engine,Trans')); assert.deepEqual(transmittersOf(both.frames[0]), ['Engine', 'Trans']); assert.deepEqual(matched(both), [0x03]); assert.equal(shown(both), 'Engine (03), Trans (03)');
+  assert.deepEqual(matched(open(MISMATCH('Engine,Trans', 3))), [0x03, 0x06], 'one of several has it');
+
+  // Saved and opened, exported and imported again.
+  const saved = parseProjectJson(JSON.stringify(serializeProject(own))); assert.deepEqual(matched(saved), [0x03]); assert.equal(shown(saved), 'Engine (03)');
+  const text = exportDbc(own.frames, own.database).text; assert.match(text, new RegExp(`BO_ ${(0x18f00503 | 0x80000000) >>> 0} ETC2: 8 Engine`)); assert.match(text, /"NmStationAddress" BU_ Engine 5;/);
+  const again = open(text); assert.deepEqual(matched(again), [0x03]); assert.equal(shown(again), 'Engine (03)');
+
+  // Another address in NODES: a Frame that never had the node's stays; one that has it follows from then on.
+  const nodes = own.database!.nodes!; const edit = (value: ReturnType<typeof project>, address: number) => { const before = value.database!.nodes!.find((item) => item.name === 'Engine')!; return applyCommonRows(value, [{ type: 'saveNode', before, value: { ...before, attributes: { ...before.attributes, NmStationAddress: address } } }]); };
+  const six = edit(own, 0x21); assert.deepEqual(matched(six), [0x03]); assert.equal(deviatingSource(six.frames[0], nodeAddresses(six.database?.nodes)), 0x03);
+  const three = edit(own, 0x03); assert.deepEqual(matched(three), [0x03]); assert.equal(deviatingSource(three.frames[0], nodeAddresses(three.database?.nodes)), undefined); assert.deepEqual(matched(edit(three, 0x21)), [0x21]);
+  const identity = (value: ReturnType<typeof project>, name: string, replacement?: string) => { const result = applyDefinitionIdentity(value, { target: { kind: 'node', name }, replacement }); if ('error' in result) throw new Error(result.error); return result.project; };
+  const renamed = identity(own, 'Engine', 'Motor'); assert.equal(shown(renamed), 'Motor (03)'); assert.deepEqual(matched(renamed), [0x03]);
+
+  assert.deepEqual(matched(identity(open(MISMATCH('Engine,Trans', 3)), 'Engine')), [0x06], 'of two nodes, the one left'); assert.deepEqual(matched(identity(both, 'Engine')), [0x03]);
+
+  // Chosen again, it is matched by the node's address.
+  const choose = (patch: ReturnType<typeof withoutSender>, from = own) => ({ ...from, frames: [{ ...from.frames[0], ...patch }] });
+  const chosen = choose(withNodeAddresses(own.frames[0], nodes, 'Engine')); assert.deepEqual(matched(chosen), [0x05]); assert.equal(shown(chosen), 'Engine (05)'); assert.equal(chosen.frames[0].canId, 0x18f00505);
+  const cleared = choose(withoutSender(own.frames[0])); assert.equal(shown(cleared), ''); assert.equal(shown(choose(toggleSender(cleared.frames[0], nodes, 'Engine'), cleared)), 'Engine (05)');
+  assert.equal(shown(choose(toggleSender(own.frames[0], nodes, 'Gateway'))), 'Engine (03), Gateway', 'a node without an address changes nothing');
+  assert.equal(shown(choose(toggleSender(own.frames[0], nodes, 'Trans'))), 'Engine (05), Trans (06)');
+});
+
+test('J1939 mismatch: a DBC that changes the address of a node there moves the Frames that had it, not its own', () => {
+  const nodes = [node('Engine', 0x05)]; const before = project([frame('old', 0x0cf00405, ['Engine'], 'OLD')], nodes); const imported = importDbc(MISMATCH('Engine', 0x21));
+  const [network] = projectNetworks(before); const plan = planDbcImport(before, imported, network, 'replace', 'm.dbc');
+  assert.deepEqual(plan.project.frames.map((item) => item.canId.toString(16)), ['cf00421', '18f00503']);
+  // The same Frame again: found by its CAN ID, before or after the node's change.
+  for (const id of [0x18f00505, 0x18f00521]) { const result = planDbcImport(project([frame('old', 0x18f00505, ['Engine'], 'ETC2')], nodes), importDbc(MISMATCH('Engine', 0x21, id)), network, 'replace', 'm.dbc'); assert.deepEqual([result.conflicts, result.project.frames.map((item) => item.canId)], [1, [id]]); }
 });
 
 test('J1939 definitions: own Signal IDs for the own CAN ID, one set per other CAN ID', () => {
@@ -157,14 +206,13 @@ for (const onWorkers of [false, true]) test(`a log is decoded from the sources o
   if (onWorkers) Object.assign(parallelLoadSettings, { minBytes: 0, ascRangeBytes: 3000, workers: 3, minStoredFrames: 0, storedPieceFrames: 250, workerScript: path.join(__dirname, 'logWorker.js') });
   else Object.assign(parallelLoadSettings, { minBytes: Infinity, minStoredFrames: Infinity });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-j1939-nodes-')); const count = 3000; const file = writeLog(root, count); const other = Math.ceil(count / 3);
-  // Its own CAN ID is one of the log's, but its node sends it from 21.
-  const first = project([frame('eec1', 0x0cf00400, ['Engine'])], [node('Engine', 0x21)]);
+  const first = project([frame('eec1', 0x0cf004fe, ['Engine'])], [node('Engine', 0x21)]);
   const doc = new RawLogDocument(vscode.Uri.file(file), file, first, 1, new PluginRegistry());
   const totals = () => ['eec1-speed', concreteSignalId('eec1-speed', 0x0cf00400), concreteSignalId('eec1-speed', 0x0cf00421)].map((id) => doc.signalTablePage([id], 0, 1).total);
   try {
     await doc.whenReady(); assert.deepEqual(totals(), [0, 0, other]);
-    await doc.rebuildSignals(project([frame('eec1', 0x0cf00400, ['Engine'])], [node('Engine', 0x00)]), 2, true); assert.deepEqual(totals(), [count - other, 0, 0]);
-    await doc.rebuildSignals(project([frame('eec1', 0x0cf00400, ['Engine'])], [node('Engine', 0x05)]), 3, true); assert.deepEqual(totals(), [0, 0, 0]);
+    await doc.rebuildSignals(project([frame('eec1', 0x0cf004fe, ['Engine'])], [node('Engine', 0x00)]), 2, true); assert.deepEqual(totals(), [0, count - other, 0]);
+    await doc.rebuildSignals(project([frame('eec1', 0x0cf004fe, ['Engine'])], [node('Engine', 0x05)]), 3, true); assert.deepEqual(totals(), [0, 0, 0]);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); Object.assign(parallelLoadSettings, saved); }
 });
 

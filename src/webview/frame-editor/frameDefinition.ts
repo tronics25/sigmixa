@@ -226,7 +226,7 @@ body{font-size:var(--vscode-font-size,13px)}
 .bit-details[open] .bit-summary-label .codicon{transform:rotate(90deg)}
 /* A button that opens a menu and looks like the selects beside it. */
 .menu-select{box-sizing:border-box;display:flex;align-items:center;gap:var(--sm-space-xs);min-width:120px;max-width:280px;height:var(--sm-control-height);padding:0 var(--sm-space-xs) 0 var(--sm-space-md);font-size:var(--sm-font-body);text-align:left;background:var(--vscode-input-background)}.menu-select:hover{background:var(--vscode-input-background)}
-.menu-select>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu-select>.codicon{flex:none;font-size:var(--sm-font-heading)}
+.menu-select>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu-select>.signal-warning{color:var(--vscode-editorWarning-foreground)}.menu-select>.signal-warning[hidden]{display:none}.menu-select>.codicon{flex:none;font-size:var(--sm-font-heading)}
 ${FRAME_TABLE_STYLES}
 #app{min-width:0;min-height:100vh;padding:0}
 .value-label-toggle{flex:0 0 24px}.value-label-toggle:not(.has-labels){opacity:.55}.value-label-toggle.has-labels{color:var(--vscode-textLink-foreground)}

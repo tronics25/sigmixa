@@ -1,5 +1,6 @@
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/manual/manualDefinition';
+import { matchesByPgn } from '../../core/frame/j1939';
 import { applyStandaloneEdit } from '../../core/dbc/standaloneEditing';
 import type { SigMixaProject } from '../../core/project/schema';
 import { sameDefault, applyAttributeDefinition, DEFINITION_PROBLEM_TEXT } from '../../core/dbc/attributeDefinitionEdit';
@@ -36,7 +37,8 @@ export function applyCommonRows(project: SigMixaProject, edits: readonly CommonR
   // A Frame matched by PGN is taken from the sources its nodes have: two of one PGN must not get the same.
   next = followNodeAddresses(project, next);
   const [conflict] = newFrameConflicts(project, next);
-  if (conflict) throw new Error(conflictText(conflict, placeLabel));
+  // Their CAN IDs may have become the same as well: what the user changed is the source.
+  if (conflict) throw new Error(conflictText(conflict.frames.every(matchesByPgn) ? { ...conflict, kind: 'pgn' } : conflict, placeLabel));
   return next;
 }
 
