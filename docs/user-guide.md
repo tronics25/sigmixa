@@ -54,9 +54,23 @@ The Frame editor saves valid definitions automatically. If it lists a problem, c
 
 For a directly decoded Signal, set Name, Unit, Byte, Bit, Length, signedness, byte order, Scale, Offset and optional Min/Max. Scale may be positive or negative. The value is RAW × Scale + Offset, rounded once at the end: a power-of-two Scale shifts RAW and keeps the shifted-out bits as the fraction (RAW 5 with Scale 0.5 is 2.5), and a decimal Scale uses exact rational arithmetic.
 
-Focus a Signal cell to see its **Properties** on the right. The cell keeps keyboard focus. Edit the physical limits in the Signal table’s **MIN** and **MAX** columns. The pane contains the comment, receiving nodes, value labels, attributes and, on multiplexed Frames, the current activation condition. Edit that condition in the **ACTIVE WHEN** column. An icon beside the name indicates assigned labels. Selecting another row updates the pane. Drag the divider to resize it or use **Close properties** to return to the cell. Selecting the Frame name shows Frame properties, including senders and E2E settings. In **Individual settings**, enter RAW integers and labels such as `0 = Off` and `1 = On`. Move between cells with the arrow keys or Tab. Enter on the last row adds a row. Paste two columns copied from a spreadsheet to enter several labels at once.
+The card at the top holds what belongs to the Frame. **Sending node** offers the nodes of the common definitions, with their source address (SA) if they have one; tick one or more. On a CAN ID Frame, **New node…** adds one. On a PGN Frame, the sending node also decides which frames are decoded (see **J1939 PGN** below). **Comment** is as high as its text, up to ten lines.
 
-In **Frame Definitions → Common Definitions**, select a category on the left. The list on the right scrolls independently. Edit cells directly or use the search field to find an item across categories. Use the add row at the bottom of the table, or press Enter in the last row. Paste spreadsheet rows starting at the destination cell. Use Tab and the arrow keys to move between cells. Columns fit their contents; double-click the column edge to fit it again. Selecting a row shows its additional properties. Valid changes save automatically. A spreadsheet paste saves together. Invalid edits stay available for correction. A node shows its transmitted Frames, received Signals and accessible environment variables. In Value tables, filter by name, label text or a decimal or hexadecimal RAW value. Edit the name directly. Click **VALUES** or focus it and press Enter or F2 to edit pairs such as `0:OFF, 1:ON`. Typing a comma at the end inserts the next unused RAW value and a colon, preserving hexadecimal notation. Paste two spreadsheet columns or separate pairs with commas or line breaks. Use double quotes for a label containing a comma, quote or line break, and double any embedded quotation mark. Enter or leaving the cell commits valid input. Escape restores the text from the start of the edit. Choose the **SIGNALS** count to open a referencing Signal. Renaming the table updates its workspace references. The trash button deletes the whole table after confirmation. If a Signal uses the table, change its Source before deleting the table. Open **Nodes** to add a node and edit its comment and attributes. Under **Attribute definitions**, choose the object type and name for a new attribute. Edit its value type, numeric limits and optional default in the row. Select an ENUM row to see the DBC index of each label. Edit labels in the INDEX / LABEL table, add one at the bottom, or paste a column of labels. You can assign network, node, Frame and Signal attributes in the corresponding properties. In DBC, a default applies to all declarations with the same name, with separate defaults for relation attributes. A DBC containing only shared definitions can also be imported or exported.
+A Signal's comment is in the **COMMENT** column. It shows one line; focus it to see and edit the whole text. The physical limits are in **MIN** and **MAX**, and the condition of a multiplexed Signal in **ACTIVE WHEN**.
+
+The icon beside a Signal's name opens its value labels below the row; it is faded while there are none. Enter RAW integers and labels such as `0 = Off` and `1 = On`. Move between cells with the arrow keys or Tab. Enter on the last row adds a row. Paste two columns copied from a spreadsheet to enter several labels at once.
+
+**Common Definitions**, at the top of **FRAME DEFINITIONS**, is one page with the cards **NETWORKS**, **NODES** and **VALUE TABLES**. Its tables work like the Signal table: edit cells directly, add a row at the bottom or with Enter in the last row, and paste spreadsheet rows starting at a cell. Valid changes save automatically. **NODES** has each node's name, comment and, on a J1939 network, its SA. In **VALUE TABLES**, click **VALUES** or press Enter or F2 on it to edit pairs such as `0:OFF, 1:ON`. Typing a comma at the end inserts the next unused RAW value. Use double quotes for a label containing a comma, quote or line break. Renaming a node or a value table updates its references. The counts in **FRAMES** and **SIGNALS** list where an item is used. Deleting an item in use asks first; a Signal that used a deleted value table keeps its labels as its own.
+
+#### J1939 PGN
+
+Choose **J1939 PGN** above the card to define a Frame by its PGN. It decodes the frames of that PGN with any priority, from its sending nodes:
+
+- **Nodes with an SA**: the frames from the SAs those nodes have in **NODES**. With several nodes, any of them. Changing an SA in **NODES** takes effect at once.
+- **No node, or only nodes without an SA**: the frames from the SA in the Frame's CAN ID. **Enter SA…** sets it, from `00` to `FF`; the SA of a registered node selects that node.
+- **Not specified**: the frames from any SA. In a DBC, this is a CAN ID whose SA is `FE`.
+
+A definition with exactly the received CAN ID comes first, then a PGN from its sending nodes, then a PGN from any SA. Several Frames can share a PGN as long as their SAs differ.
 
 #### Networks
 
@@ -73,11 +87,7 @@ With two or more networks, choose a Frame's network beside the **CAN ID** / **J1
 
 If the channels are connected differently in some logs, put those logs in an analysis group and enter the channels at the top of its **Group Frame Definitions**. An empty box uses the channels of the level above, shown in grey. Frames of a Plugin apply on every channel.
 
-Choose **Environment variables** for access nodes, initial values, data size and labels. You can paste several variables at once. Opening an item under **Independent Signals** focuses its row in the same Signal table as a Frame. Edits save automatically. Focus a row to edit its receivers and labels in Properties. **Copy to Frame…** opens the destination Frame with a new Signal. Its position and name can be adjusted in the Signal table. The independent definition stays in Common Definitions. Full DBC export includes both types of shared objects.
-
-In a Frame’s properties, open **Signal groups**. Select an existing group or **+ New group**, enter its DBC name and repetition count, select its directly decoded Signals, and choose **Save group**. Renaming a Signal keeps its membership. Deleting one removes it from the group. An empty group keeps its name and repetition count on export.
-
-To share a value table across Frames, open **Frame Definitions → Common Definitions** in the sidebar. Enter a table name and its RAW labels in the central editor. Select that name in the **Source** under the Signal’s **Value labels**. Editing the shared table updates its linked Signals. Switching back to **Individual settings** restores that Signal’s previous labels. The numeric value remains available for calculations and CSV.
+To use the same labels in several Signals, add a table under **VALUE TABLES** and choose it as the **Value table** in the Signal's value labels. Editing the table updates every Signal that uses it. **Do not use (own labels)** restores the Signal's previous labels. The numeric value remains available for calculations and CSV.
 
 Enable Multiplexing on a Frame to show **ACTIVE WHEN**. One Signal is the `Multiplexer`; others are `Always`, a value such as `1`, or ranges such as `2-4`. Use the arrows above the layout to inspect each Multiplexer value.
 
@@ -100,7 +110,7 @@ Use **Signal flow** to see a Derived Signal's upstream dependencies and jump to 
 
 ### E2E check
 
-For a Frame protected by AUTOSAR End-to-End protection, select the Frame name, open **E2E** in its properties and choose among P01, P02, P05, P11, P22, or **Counter only** for a plain alive counter. Choose the CRC Signal and the counter Signal; Signals named like a CRC or a counter, or at the profile's standard place, are chosen for you. Enter the Data ID in hexadecimal, or, for P02 and P22, the Data ID List of 16 values. P01 and P11 also take the Data ID mode. A setting the profile cannot use, such as an 8-bit CRC for P05, is listed under the editor.
+For a Frame protected by AUTOSAR End-to-End protection, open **E2E** below the byte layout and choose among P01, P02, P05, P11, P22, or **Counter only** for a plain alive counter. Choose the CRC Signal and the counter Signal; Signals named like a CRC or a counter, or at the profile's standard place, are chosen for you. Enter the Data ID in hexadecimal, or, for P02 and P22, the Data ID List of 16 values. P01 and P11 also take the Data ID mode. A setting the profile cannot use, such as an 8-bit CRC for P05, is listed under the editor.
 
 Each log then checks every frame of the CAN ID, per channel, against the frame before it: the CRC, a counter that repeats, a counter that skips values, and a counter outside the profile's range. The first frame on a channel has no counter check. E2E settings are saved with the Frame definitions; DBC import and export do not carry them.
 
@@ -250,15 +260,11 @@ DBC import supports:
 
 Files written in UTF-8, Shift_JIS or Windows-1252 are read. Nested multiplexing uses each Signal's direct selector. In **ACTIVE WHEN**, enter a value or range such as `1, 2-4`, a selector such as `[Mode] = 3`, or `Multiplexer [Mode] = 3` for a nested selector. A compound condition such as `[ValidPosition] == "ON" and [MUX] == 1` reads values from the same received frame. Export records compound conditions in the `SigMixaActiveWhen` attribute. CAN tools need support for this attribute to apply those conditions.
 
-Enable **Match by J1939 PGN** in a Frame's properties to decode matching extended CAN IDs. An exact CAN ID match takes priority. When multiple definitions share a PGN, a frame needs an exact CAN ID match to disambiguate them.
-
 The first DBC goes into the workspace's own network when that has no Frames yet. After that, SigMixa asks whether to add a new network for the DBC or to import it into an existing one. If its CAN IDs are already defined, a new network can be given channels of its own, so that both definitions stay. A network that already exists keeps its settings. If a DBC names a protocol or bus type that its own Frames do not fit, the network becomes J1939 or CAN FD.
 
 CAN IDs already defined on the same channels require confirmation before they are replaced. A replaced Frame keeps its own tags, and the DBC's tags are added up to 20; tags left out are listed in the **SigMixa DBC** output.
 
-Use **Common Definitions → Attribute definitions** to set the type and default for a node relation attribute. To assign a value, open the Frame or focus a Signal row, then choose the node under **Attributes → Node relation attributes**. For an independent Signal or an environment variable, select its row in **Common Definitions**. Removing a value clears that node's assignment for the selected object.
-
-Select a node or an attribute definition in **Common Definitions** to rename or delete it. Renaming updates its references. Deleting shows how many node references or attribute assignments will be cleared.
+Attributes, receiving nodes, Signal groups, environment variables and independent Signals of an imported DBC are not shown. They are kept with the definitions, follow a renamed or deleted node or Signal, and are written back on export.
 
 With two or more networks, exporting all Frames asks for a folder and writes one DBC per network, named after it and in its encoding. Each file has the nodes and value tables its Frames use, and those no Frame uses. Channels are not part of a DBC and are not written.
 

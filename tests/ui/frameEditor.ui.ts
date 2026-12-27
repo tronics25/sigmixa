@@ -127,9 +127,10 @@ test('pictures of the page in both themes, wide and narrow', async () => {
       : line.startsWith('VAL_ 256 Gear') ? `VAL_ ${pgn} StarterMode 0 "Not requested" 1 "Active" 2 "Finished" ;\n${line}` : line));
     const shoot = async (page: Page, name: string, prepare: () => Promise<void> = async () => {}) => {
       for (const width of [1400, 900]) {
-        await page.setViewportSize({ width, height: 800 }); const session = await page.context().newCDPSession(page); await session.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 2, mobile: false }); await harness.settle(150); await prepare();
+        await page.setViewportSize({ width, height: 800 }); const session = await page.context().newCDPSession(page); await session.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 2, mobile: false });
         for (const theme of ['dark', 'light'] as const) {
           const style = await page.addStyleTag({ content: `html{${THEMES[theme]}}` }); await page.evaluate((value) => document.body.classList.add(value), `vscode-${theme}`);
+          await harness.settle(100); await prepare(); await page.mouse.move(2, 2); await harness.settle(50);
           await page.screenshot({ path: path.join(shots, `${name}-${width}-${theme}.png`) });
           await page.evaluate((value) => document.body.classList.remove(value), `vscode-${theme}`); await style.evaluate((element) => element.remove());
         }
