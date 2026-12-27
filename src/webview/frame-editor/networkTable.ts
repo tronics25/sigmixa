@@ -3,6 +3,7 @@ import { withAttribute } from '../../core/dbc/attributeEditing';
 import type { DbcAttributeDefinition, DbcSourceEncoding } from '../../core/dbc/database';
 import { busTypeAllowsFd, busTypeOf, channelsText, compactNetwork, freeNetworkName, networkNameKey, nextNetworkName, parseChannels, protocolAllowsPgn, protocolOf, type NetworkMisfit, type ProjectNetwork } from '../../core/project/networks';
 import type { CommonRowEdit, LabelPage, NetworkUse } from '../../extension/frame-editor/labelProtocol';
+import { growingCell } from '../shared/growingText';
 import { t } from '../shared/i18n';
 import { choiceCell, textCell } from './definitionRow';
 import { deleteRowButton, focusTableInput, frameTable } from './frameTable';
@@ -74,12 +75,12 @@ export function networkTable(page: LabelPage, actions: { changed(): void; openFr
     const protocol = choiceCell(t('Protocol', 'プロトコル'), choices(PROTOCOLS, protocolOf(before)), protocolOf(before));
     const bus = choiceCell(t('Bus type', 'バス種別'), choices(BUS_TYPES, busTypeOf(before)), busTypeOf(before));
     const encoding = choiceCell(t('Encoding', '文字コード'), ENCODINGS, before.sourceEncoding ?? 'utf-8');
-    const comment = el('textarea'); comment.rows = 1; comment.value = before.comment ?? ''; comment.setAttribute('aria-label', t('Comment', 'コメント'));
+    const comment = el('textarea'); comment.value = before.comment ?? ''; comment.setAttribute('aria-label', t('Comment', 'コメント'));
     const frames = referenceCount(t('Frames of the network', 'ネットワークのフレーム'), 'symbol-structure', records);
     const remove = deleteRowButton(t('Delete network', 'ネットワークを削除'), () => {
       entries.splice(entries.indexOf(entry), 1); entry.row.remove(); sheet.fitColumns(); update(); change();
     });
-    const row = sheet.appendRow(name, channels, protocol, bus, encoding, comment, frames.button, remove);
+    const row = sheet.appendRow(name, channels, protocol, bus, encoding, growingCell(comment), frames.button, remove);
     // Only what was chosen here is written: a value the DBC gives in another spelling stays as it is.
     const touched = new Set<HTMLSelectElement>();
     for (const select of [protocol, bus, encoding]) select.addEventListener('change', () => { touched.add(select); update(); });

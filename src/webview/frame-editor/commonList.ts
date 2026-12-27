@@ -67,7 +67,6 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-card .definition-table-scroll{flex:none;overflow:auto hidden;border:1px solid var(--common-border);border-radius:4px;background:var(--vscode-editor-background)}
 /* Rows, cells and controls are the shared table's own; only the column widths below are this page's. */
 .common-card .definition-subtable{width:100%!important;min-width:0!important}
-.common-card .definition-subtable td textarea{resize:none}
 /* Too many columns for a narrow editor: this table scrolls sideways instead of squeezing them. */
 .common-card .network-table.definition-subtable{min-width:900px!important}
 /* Wider than a narrow page: its add button stays in view while the table scrolls sideways. */

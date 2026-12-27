@@ -2,6 +2,7 @@ import { keepHeaderInView, STICKY_HEADER_STYLES } from '../shared/stickyHeader';
 import { editableTable, focusTableInput, DEFINITION_CONTROL_STYLES, type TableInput } from '../shared/editableTable';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { DEFINITION_NAME_MIN_WIDTH, appendOrStop, asOneStep, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
+import { fitText } from '../shared/growingText';
 import { pasteBlock } from '../../core/manual/tablePaste';
 import { bindDefinitionRowMenu, type DefinitionRowActions } from './definitionRowMenu';
 
@@ -117,7 +118,7 @@ export function frameTable(labels: readonly string[], numeric: readonly number[]
         const before = initial.get(input);
         if (!restoresOnEscape(before, input.value)) return;
         event.preventDefault(); event.stopPropagation();
-        input.value = before;
+        input.value = before; if (input instanceof HTMLTextAreaElement) fitText(input);
         focusTableInput(input); editing.restore(input); return;
       }
       navigateDefinitionTable(event, row, {

@@ -9,20 +9,15 @@ import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn,
 import { frameIdText, frameKind, mergeTags, withTags, type FrameKind } from '../../core/frame/frameTags';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
-import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
-import type { AttributeDefinitionEdit } from '../../core/dbc/attributeDefinitionEdit';
-import type { AttributeDefined, CommonListState, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { bitTile, BIT_TILE_STYLES } from './bitTile';
-import { field, headerFields, panelGroup } from '../shared/definitionField';
+import { field, headerFields } from '../shared/definitionField';
 import type { FrameNetwork, PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
-import { signalGroupFields } from './signalGroups';
 import { senderField } from './senderField';
 import { FRAME_TOP_STYLES, frameTagField, layoutFrameTop } from './frameTagField';
-import { attributeFields, chipField, commentField, keepChipEntries, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
-import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
+import type { DbcValueTable } from '../../core/dbc/database';
 import { frameKindIcon, frameKindLabel, setFrameKindIcon } from '../shared/frameKindIcon';
 import { FRAME_TAG_STYLES } from '../shared/frameTagChips';
-import { EditorSidePanel } from '../shared/editorSidePanel';
+import { growingCell, growingText } from '../shared/growingText';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { appendOrStop, asOneStep, bindDefinitionHistory, freeName, joinsOneStep, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
 import { EditHistory, TypingSteps } from '../../core/manual/editHistory';
@@ -44,7 +39,7 @@ import {
   occupiedBits,
   orderSignalsByDataPosition,
   parseMultiplexerActivation,
-  validateFrameDefinition, validateSignalFields,
+  validateFrameDefinition,
   type ManualFrameDefinition,
   type ManualDerivedSignalDefinition,
   type ManualSignalDefinition,
@@ -61,19 +56,11 @@ import { dependencyDiagram } from './dependencyDiagram';
 import { BREADCRUMB_STYLES, definitionPageTitle } from '../shared/breadcrumb';
 import { dataIdModes, E2E_PROFILES, formatDataIdList, hasCrc, parseDataId, parseDataIdList, suggestE2E, usesDataIdList, type E2EDataIdMode, type E2EProfile } from '../../core/e2e/e2e';
 
-declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension | LabelMessage): void; getState(): unknown; setState(value: unknown): void };
+declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension): void; getState(): unknown; setState(value: unknown): void };
 const vscode = acquireVsCodeApi();
 connectRowClipboard(message => vscode.postMessage(message));
 limitDefaultContextMenu();
 const app = document.getElementById('app')!;
-const independent = document.body.dataset.section === 'independent';
-let lastPage: LabelPage | undefined;
-let baseline: readonly ManualSignalDefinition[] = [];
-let pendingRevision: number | undefined;
-let independentDirty = false;
-let initialSignal: string | undefined;
-let independentShell: ReturnType<typeof definitionShell> | undefined;
-const independentLocation: CommonListState = {};
 installOverlayScrollbars(document);
 /** Grid tables have no column attribute on cells, so a column is its position within the row. */
 const columnHover = bindColumnHover(app, (element) => {
@@ -107,9 +94,8 @@ let selectedSignalId: string | undefined;
 let renderPending = false;
 let expandedDerivedId: string | undefined;
 let expandedDependencyId: string | undefined;
-let selectedGroup = '';
-let inspectedSignalId: string | undefined;
-const relationSelection: { node?: string } = {};
+/** The Signal whose value labels are open below its row, one at a time. */
+let expandedLabelsId: string | undefined;
 let valueTables: readonly DbcValueTable[] = [];
 let propertyCatalog: PropertyCatalog = {};
 let knownTags: readonly string[] = [];
@@ -137,112 +123,9 @@ let frameTop: HTMLElement | undefined;
 const tagField = frameTagField(() => knownTags, (tags) => updateFrame({ tags: tags.length ? tags : undefined }), () => { if (frameTop?.isConnected) layoutFrameTop(frameTop); });
 /** The nodes that send the Frame, on its card: the same element through every redraw, as its menu stays open. */
 const sendingNode = senderField(() => frame, () => propertyCatalog.nodes, (patch) => { updateFrame(patch); refreshValidation(); });
-let renderedProperties = '';
-let restoringCell = false;
-let lastCellKey: string | undefined;
-function activeRow(): HTMLElement | undefined {
-  return Array.from(content.querySelectorAll<HTMLElement>('.signal-row,.derived-row')).find(row => row.dataset.signalId === inspectedSignalId);
-}
-function propertySnapshot(): string {
-  if (!frame) return '';
-  const direct = frame.signals.find(item => item.id === inspectedSignalId);
-  if (direct) return JSON.stringify([direct, frame.multiplexing, frame.signals.map(item => [item.id, item.name])]);
-  const derived = frame.derivedSignals?.find(item => item.id === inspectedSignalId);
-  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
-}
-function inspectSignal(id?: string, reveal = false): void {
-  if (!frame) return;
-  const same = id === inspectedSignalId; if (!same) relationSelection.node = undefined;
-  inspectedSignalId = id;
-  if (independent && !id) { propertiesPanel.close(); renderedProperties = ''; return; }
-  if (reveal) propertiesPanel.open();
-  content.querySelectorAll<HTMLElement>('.is-inspected').forEach(row => row.classList.remove('is-inspected'));
-  if (!propertiesPanel.isOpen) { renderedProperties = ''; return; }
-  activeRow()?.classList.add('is-inspected');
-  const snapshot = propertySnapshot();
-  if (snapshot === renderedProperties) return;
-  renderedProperties = snapshot;
-  const direct = frame.signals.find(item => item.id === id), derived = frame.derivedSignals?.find(item => item.id === id);
-  if (same) queueMicrotask(keepChipEntries(propertiesBody));
-  propertiesBody.replaceChildren(el('h2', direct?.name ?? derived?.name ?? frame.name));
-  const nodes = [...new Set([...(propertyCatalog.nodes ?? []).map(node => node.name), ...frame.signals.flatMap(signal => signal.receivers ?? []), ...(frame.extraTransmitters ?? []), ...(frame.transmitter ? [frame.transmitter] : [])])];
-  const overview = t('Overview', '概要'), attrs = t('Attributes', '属性');
-  if (direct) {
-    const change = (patch: Partial<ManualSignalDefinition>, live = false) => {
-      updateSignal(direct.id, signal => ({ ...signal, ...patch }));
-      if (live) renderedProperties = propertySnapshot();
-      else { inspectSignal(id); render(); }
-    };
-    propertiesBody.append(panelGroup(overview, commentField(direct.comment, comment => change({ comment }, true)),
-      chipField(t('Receiving nodes', '受信ノード'), direct.receivers ?? [], () => nodes, receivers => change({ receivers: receivers.length ? receivers : undefined }))));
-    const labels = el('div');
-    renderSignalLabels(labels, direct, valueTables, edit => {
-      const live = edit.source === 'individual' && !direct.labelSource;
-      if (edit.source === 'individual') change({ valueTableName: undefined, labelSource: undefined, valueLabels: Object.keys(edit.values).length ? edit.values : undefined }, live);
-      else {
-        const current = frame!.signals.find(item => item.id === id)!;
-        change({ valueTableName: undefined, labelSource: { table: edit.name, individual: current.labelSource ? current.labelSource.individual : current.valueLabels }, valueLabels: valueTables.find(table => table.name === edit.name)?.values });
-      }
-      const indicator = activeRow()?.querySelector<HTMLElement>('.value-label-indicator');
-      if (indicator) updateLabelIndicator(indicator, frame!.signals.find(item => item.id === id)!);
-    });
-    propertiesBody.append(panelGroup(t('Value labels', '値ラベル'), labels));
-    if (frame.multiplexing) {
-      const activation = !direct.multiplexing && !direct.activeWhen ? t('Always active', '常に有効') : formatMultiplexerActivation(direct, frame.signals);
-      propertiesBody.append(panelGroup(t('Multiplexing', 'マルチプレクス'), el('p', activation)));
-    }
-    propertiesBody.append(panelGroup(attrs, attributeFields(propertyCatalog, 'SG_', direct.attributes, attributes => change({ attributes }),
-      attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('SG_', attribute), editDefinition }),
-      relationAttributeFields(propertyCatalog, 'BU_SG_REL_', direct.nodeAttributes, direct.receivers ?? [], relationSelection,
-        nodeAttributes => change({ nodeAttributes }, true))));
-    if (independent) {
-      const copy = button(t('Copy to Frame…', 'フレームへコピー…'), () => vscode.postMessage({ type: 'copyIndependent', id: direct.id }));
-      copy.disabled = independentDirty;
-      copy.dataset.copyIndependent = '';
-      propertiesBody.append(copy);
-    }
-  } else if (derived) {
-    const operation = derived.operation;
-    const title = operation.type === 'expression' ? t('Expression', '計算式') : operation.type === 'lookup' ? t('Linear interpolation', '線形補間') : t('Filter', 'フィルター');
-    propertiesBody.append(panelGroup(t('Derived Signal', '派生シグナル'), el('strong', title), el('p', operation.type === 'expression' ? operation.expression : operation.input)));
-  } else {
-    const change = (patch: Partial<ManualFrameDefinition>, live = false) => { updateFrame(patch); if (live) renderedProperties = propertySnapshot(); else { inspectSignal(); render(); } };
-    const senders = [...new Set([...(frame.transmitter ? [frame.transmitter] : []), ...(frame.extraTransmitters ?? [])])];
-    propertiesBody.append(
-      panelGroup(overview, commentField(frame.comment, comment => change({ comment }, true))),
-      panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
-        attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute), editDefinition }),
-      relationAttributeFields(propertyCatalog, 'BU_BO_REL_', frame.nodeAttributes, senders, relationSelection,
-        nodeAttributes => change({ nodeAttributes }, true))));
-    propertiesBody.append(panelGroup(t('Signal groups', 'シグナルグループ'), signalGroupFields(frame, selectedGroup, (groups, selected) => {
-      selectedGroup = selected;
-      change({ signalGroups: groups.length ? groups : undefined });
-    })), buildE2ESection(frame));
-  }
-}
-/** A definition edited below its attribute's name; the extension answers with attributeDefined. */
-function editDefinition(edit: AttributeDefinitionEdit): void { vscode.postMessage({ type: 'saveAttributeDefinition', edit }); }
-/** The value typed with the attribute being defined, set once the extension has defined it (attributeDefined). */
-let definingValue = '';
-function requestAttribute(objectType: 'BO_' | 'SG_', attribute: NewAttribute): void {
-  definingValue = attribute.value;
-  vscode.postMessage({ type: 'defineAttribute', objectType, name: attribute.name, valueType: attribute.valueType, values: attribute.values });
-}
-function attributeDefined(objectType: DbcAttributeObjectType, name: string | undefined, error: string | undefined, catalog: PropertyCatalog): void {
-  propertyCatalog = catalog;
-  // A refused definition edit keeps what was typed below the attribute, with the reason.
-  const opened = propertiesBody.querySelector('.attribute-definition .definition-status');
-  if (error && opened) { opened.textContent = error; return; }
-  renderedProperties = '';
-  if (name) withNewAttribute(objectType, name, definingValue, () => inspectSignal(inspectedSignalId));
-  else inspectSignal(inspectedSignalId);
-  // Refused definitions are rare (a namesake's default that does not fit): say why where the row was.
-  if (error) propertiesBody.querySelector('[data-add-attribute]')?.parentElement?.append(Object.assign(el('p', error), { className: 'error', role: 'status' }));
-}
 function setValueTables(tables: readonly DbcValueTable[] = []): void {
   if (JSON.stringify(tables) === JSON.stringify(valueTables)) return;
   valueTables = tables;
-  renderedProperties = '';
   if (frame) frame = { ...frame, signals: frame.signals.map(signal => signal.labelSource
     ? { ...signal, valueLabels: tables.find(table => table.name === signal.labelSource!.table)?.values } : signal) };
 }
@@ -253,13 +136,14 @@ interface RenderViewState {
   readonly windowX: number;
   readonly windowY: number;
   readonly scrollAreas: Readonly<Record<string, { readonly left: number; readonly top: number }>>;
+  readonly active?: HTMLElement;
   readonly activeControlKey?: string;
   readonly selectionStart?: number | null;
   readonly selectionEnd?: number | null;
 }
 
 const columnDefinitions: readonly SizingColumn<ManualSignalDefinition>[] = [
-  { id: 'name', label: 'NAME', minWidth: DEFINITION_NAME_MIN_WIDTH, maxWidth: 4096, flex: 1, value: (signal) => signal.name },
+  { id: 'name', label: 'NAME', minWidth: DEFINITION_NAME_MIN_WIDTH, maxWidth: 4096, value: (signal) => signal.name },
   { id: 'unit', label: 'UNIT', minWidth: 112, maxWidth: 4096, value: (signal) => signal.unit },
   { id: 'byte', label: 'BYTE', minWidth: 48, maxWidth: 48, value: (signal) => String(signal.byteOffset) },
   { id: 'bit', label: 'BIT', minWidth: 44, maxWidth: 44, value: (signal) => String(signal.bitOffset) },
@@ -267,10 +151,11 @@ const columnDefinitions: readonly SizingColumn<ManualSignalDefinition>[] = [
   { id: 'signed', label: 'TYPE', minWidth: 116, maxWidth: 116, value: (signal) => signal.signedness },
   { id: 'endian', label: 'BYTE ORDER', minWidth: 96, maxWidth: 96, value: (signal) => signal.byteOrder },
   { id: 'scale', label: 'SCALE', minWidth: 104, maxWidth: 104, value: (signal) => scaleFor(signal).lsbText },
-  { id: 'offset', label: 'OFFSET', minWidth: 74, maxWidth: 74, value: (signal) => String(scaleFor(signal).offset) },
-  { id: 'minimum', label: 'MIN', minWidth: 74, maxWidth: 74, value: (signal) => signal.minimum === undefined ? '' : String(signal.minimum) },
-  { id: 'maximum', label: 'MAX', minWidth: 74, maxWidth: 74, value: (signal) => signal.maximum === undefined ? '' : String(signal.maximum) },
+  { id: 'offset', label: 'OFFSET', minWidth: 74, maxWidth: 240, value: (signal) => String(scaleFor(signal).offset) },
+  { id: 'minimum', label: 'MIN', minWidth: 74, maxWidth: 240, value: (signal) => signal.minimum === undefined ? '' : String(signal.minimum) },
+  { id: 'maximum', label: 'MAX', minWidth: 74, maxWidth: 240, value: (signal) => signal.maximum === undefined ? '' : String(signal.maximum) },
   { id: 'activation', label: 'ACTIVE WHEN', minWidth: 136, maxWidth: 370, value: signal => formatMultiplexerActivation(signal, frame?.signals) },
+  { id: 'comment', label: 'COMMENT', minWidth: 160, maxWidth: 160, flex: 1, value: signal => signal.comment ?? '' },
   { id: 'actions', label: '', minWidth: 36, maxWidth: 36, value: () => '' },
 ];
 
@@ -343,38 +228,16 @@ body{font-size:var(--vscode-font-size,13px)}
 .menu-select{box-sizing:border-box;display:flex;align-items:center;gap:var(--sm-space-xs);min-width:120px;max-width:280px;height:var(--sm-control-height);padding:0 var(--sm-space-xs) 0 var(--sm-space-md);font-size:var(--sm-font-body);text-align:left;background:var(--vscode-input-background)}.menu-select:hover{background:var(--vscode-input-background)}
 .menu-select>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu-select>.codicon{flex:none;font-size:var(--sm-font-heading)}
 ${FRAME_TABLE_STYLES}
-#app{display:flex;min-width:0;min-height:100vh;padding:0}#content{flex:1 1 0;min-width:0}
-#signal-details{position:sticky;top:0;align-self:flex-start;height:100vh} .property-fields{padding:0 var(--sm-space-md)}
-.value-label-indicator{flex:none;color:var(--vscode-descriptionForeground)}.value-label-indicator[hidden]{display:none}.is-inspected{box-shadow:inset 2px 0 var(--vscode-focusBorder)}
+#app{min-width:0;min-height:100vh;padding:0}
+.value-label-toggle{flex:0 0 24px}.value-label-toggle:not(.has-labels){opacity:.55}.value-label-toggle.has-labels{color:var(--vscode-textLink-foreground)}
+.value-label-editor{box-sizing:border-box;padding:var(--sm-space-md) var(--sm-space-lg);border-left:3px solid var(--signal-color);border-bottom:1px solid var(--vscode-panel-border)}.value-label-editor>*{max-width:420px}.value-label-editor>strong{display:block;margin-bottom:var(--sm-space-sm)}.value-label-editor>.field{margin-bottom:var(--sm-space-sm)}
+.header-fields>.frame-comment-field{flex:1 1 100%}.frame-comment-field>textarea{width:100%;min-height:var(--sm-control-height);padding-block:calc((var(--sm-control-height) - 20px)/2);line-height:18px;font-size:var(--sm-font-body)}
 
-</style><div id="content" class="definition-page"><p class="muted">${t('Loading frame definition…', 'フレーム定義を読み込み中…')}</p></div><aside id="signal-details" hidden><div class="property-fields"></div></aside>`;
+</style><div id="content" class="definition-page"><p class="muted">${t('Loading frame definition…', 'フレーム定義を読み込み中…')}</p></div>`;
 
 const content = document.getElementById('content')!;
 let contentWidth = 0;
 new ResizeObserver(() => { const width = content.clientWidth; if (width === contentWidth) return; contentWidth = width; if (frameTop?.isConnected) layoutFrameTop(frameTop); }).observe(content);
-const propertiesPanel = new EditorSidePanel(document.getElementById('signal-details')!, t('Properties', 'プロパティ'),
-  t('Close properties', 'プロパティを閉じる'), t('Resize properties', 'プロパティの幅を変更'), () => {
-    inspectSignal(inspectedSignalId);
-    const cells = activeRow()?.querySelectorAll<HTMLElement>('[data-control-key]');
-    const target = cells && (Array.from(cells).find(cell => cell.dataset.controlKey === lastCellKey) ?? cells[0]);
-    restoringCell = true; target?.focus({ preventScroll: true }); restoringCell = false;
-  });
-const propertiesBody = propertiesPanel.element.querySelector<HTMLElement>('.property-fields')!;
-
-
-content.addEventListener('focusin', event => {
-  const target = event.target as HTMLElement;
-  if (!restoringCell && !target.closest('[data-signal-id]') && target.closest('.header-fields,.frame-kind-row')) inspectSignal(undefined, true);
-});
-content.addEventListener('click', event => {
-  const target = event.target as HTMLElement;
-  if (target === content || target === frameTop || target.closest('h1') || target.classList.contains('section-heading')) inspectSignal(undefined, true);
-});
-window.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !isTableComposition(event) && !event.defaultPrevented && inspectedSignalId && propertiesPanel.isOpen) {
-    inspectSignal(undefined, true);
-  }
-});
 // ---- Keyboard entry in the Signal tables, as in a spreadsheet ----
 // ↑/↓ and Enter/Shift+Enter move within a column, Tab/Shift+Tab along a row and on to the next row, Esc puts back the value
 // the cell had. A cell is ready to type into as soon as it is entered (its text is selected); there is no separate edit mode.
@@ -382,14 +245,15 @@ window.addEventListener('keydown', event => {
 const ROW_SELECTOR = '.signal-row,.derived-row';
 const valueAtFocus = new WeakMap<HTMLElement, string>();
 let keyboardMoveAt = 0;
-const cellControls = (cell: Element): HTMLElement[] => Array.from(cell.querySelectorAll<HTMLElement>('input,select,button,summary')).filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length > 0);
+const cellControls = (cell: Element): HTMLElement[] => Array.from(cell.querySelectorAll<HTMLElement>('input,select,textarea,button,summary')).filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length > 0);
 function definitionControl(key: string | undefined): HTMLElement | undefined {
   return key === undefined ? undefined : Array.from(content.querySelectorAll<HTMLElement>('[data-control-key]')).find(item => item.dataset.controlKey === key);
 }
 let definitionVersion = 0;
+const isTextBox = (control: unknown): control is HTMLInputElement | HTMLTextAreaElement => control instanceof HTMLTextAreaElement || (control instanceof HTMLInputElement && control.type !== 'checkbox');
 function enterCell(control: HTMLElement | undefined): void {
   if (!control) return;
-  control.focus({ preventScroll: true }); if (control instanceof HTMLInputElement && control.type !== 'checkbox') control.select();
+  control.focus({ preventScroll: true }); if (isTextBox(control)) control.select();
   control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 /** Leaves the current cell (which commits it and may redraw the table), then enters the cell that had `key`. */
@@ -407,9 +271,9 @@ function moveToControl(from: HTMLElement, target: HTMLElement | undefined, other
 }
 content.addEventListener('focusin', (event) => {
   const control = event.target as HTMLElement; if (!control.closest(ROW_SELECTOR)) return;
-  if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) valueAtFocus.set(control, control.value);
+  if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) valueAtFocus.set(control, control.value);
   // Reached with Tab: the text is selected, so typing replaces it.
-  if (control instanceof HTMLInputElement && control.type !== 'checkbox' && performance.now() - keyboardMoveAt < 150) control.select();
+  if (isTextBox(control) && performance.now() - keyboardMoveAt < 150) control.select();
 });
 content.addEventListener('keydown', event => {
   if (event.defaultPrevented || isTableComposition(event) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -419,9 +283,9 @@ content.addEventListener('keydown', event => {
   if (!row) return;
   if (event.key === 'Escape') {
     const initial = valueAtFocus.get(control);
-    if ((control instanceof HTMLInputElement || control instanceof HTMLSelectElement) && restoresOnEscape(initial, control.value)) {
+    if ((control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) && restoresOnEscape(initial, control.value)) {
       event.preventDefault(); control.value = initial; control.dispatchEvent(new Event('input', { bubbles: true }));
-      if (control instanceof HTMLInputElement) control.select();
+      if (!(control instanceof HTMLSelectElement)) control.select();
     }
     return;
   }
@@ -445,14 +309,15 @@ const tableRows = (table: SignalTable) => Array.from(tableViewport(table)?.query
  * The row's values in the order shown: text and number boxes, checkboxes and choices. A choice shown as buttons counts once,
  * as its (hidden) select. Buttons such as delete are not values, so pasted columns never land on them.
  */
-const rowFields = (row: Element | undefined): (HTMLInputElement | HTMLSelectElement)[] => !row ? [] : Array.from(row.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select'))
+type CellField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+const rowFields = (row: Element | undefined): CellField[] => !row ? [] : Array.from(row.querySelectorAll<CellField>('input,select,textarea'))
   .filter((field) => !field.closest('.definition-subtable') && (field instanceof HTMLSelectElement ? field.dataset.choiceEnhanced !== undefined || field.getClientRects().length > 0 || !!field.parentElement?.querySelector('.choice-group') : field.type !== 'hidden' && field.getClientRects().length > 0));
 /** The value the focused control belongs to: itself, or the select behind a choice button. */
-const fieldOf = (control: HTMLElement): HTMLInputElement | HTMLSelectElement | undefined => control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control
+const fieldOf = (control: HTMLElement): CellField | undefined => control instanceof HTMLTextAreaElement || control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control
   : control.closest('.choice-group')?.parentElement?.querySelector<HTMLSelectElement>('select') ?? undefined;
-const fieldValue = (field: HTMLInputElement | HTMLSelectElement): string => field instanceof HTMLInputElement && field.type === 'checkbox' ? String(field.checked) : field.value;
+const fieldValue = (field: CellField): string => field instanceof HTMLInputElement && field.type === 'checkbox' ? String(field.checked) : field.value;
 /** Focuses a value: the box itself, or the pressed button of a choice. */
-function enterField(field: HTMLInputElement | HTMLSelectElement | undefined): void {
+function enterField(field: CellField | undefined): void {
   if (!field) return; const shown = field.getClientRects().length > 0 ? field : field.parentElement?.querySelector<HTMLElement>('.choice-group>button[aria-pressed=true]') ?? undefined; enterCell(shown);
 }
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -639,13 +504,12 @@ function fitRenderedColumns(): void {
     if (changed) applyTableWidths(columns, `${headerSelector},${rowSelector}`);
   }
 }
-const persist = () => { vscode.setState({ widths }); if (!independent) vscode.postMessage({ type: 'saveViewState', widths }); };
+const persist = () => { vscode.setState({ widths }); vscode.postMessage({ type: 'saveViewState', widths }); };
 const signalColumns = () => frame?.multiplexing ? columnDefinitions : columnDefinitions.filter((column) => column.id !== 'activation');
 
 function changed(record = true): void {
   if (record) remember();
   editRevision++;
-  if (independent) setIndependentDirty(true);
   serverDiagnostics = [];
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(saveFrame, 150);
@@ -662,7 +526,7 @@ function stepHistory(redo: boolean): void {
   if (!frame) return;
   const target = history.step(redo); if (!target) return;
   frame = target; typingSteps.clear();
-  editingSignalId = undefined; changed(false); refreshDependencyDiagram(); render(); inspectSignal(inspectedSignalId);
+  editingSignalId = undefined; changed(false); refreshDependencyDiagram(); render();
 }
 bindDefinitionHistory(stepHistory);
 function updateFrame(patch: Partial<ManualFrameDefinition>): void { if (frame) { frame = { ...frame, ...patch }; changed(); } }
@@ -788,6 +652,13 @@ function nodeSource(): number {
   return (frame && j1939Sources({ ...frame, extended: true, j1939: true, canId: J1939_ANY_SOURCE_ADDRESS }, nodeAddresses(propertyCatalog.nodes))?.[0]) ?? J1939_ANY_SOURCE_ADDRESS;
 }
 
+/** The Frame's comment, a row of its own in the card. */
+function frameCommentField(value: ManualFrameDefinition): HTMLElement {
+  const input = growingText(el('textarea')); input.value = value.comment ?? ''; input.dataset.controlKey = 'frame:comment';
+  input.addEventListener('input', () => updateFrame({ comment: input.value || undefined }));
+  const row = field(t('Comment', 'コメント'), input); row.classList.add('frame-comment-field'); return row;
+}
+
 function renderFrameHeader(): void {
   if (!frame) return;
   const openList = (level: string) => () => vscode.postMessage({ type: 'openList', level });
@@ -829,7 +700,7 @@ function renderFrameHeader(): void {
   const sendMode = document.createElement('select'); sendMode.setAttribute('aria-label', t('Send mode', '送信モード'));
   for (const [value, label] of [['', t('Automatic (estimated from each log)', '自動（ログから推定）')], ['periodic', t('Periodic', '周期')], ['event', t('On events', 'イベント')], ['mixed', t('Periodic + events', '周期＋イベント')]] as const) { const option = document.createElement('option'); option.value = value; option.textContent = label; option.selected = (frame.sendMode ?? '') === value; sendMode.appendChild(option); }
   sendMode.addEventListener('change', () => updateFrame({ sendMode: sendMode.value === 'periodic' || sendMode.value === 'event' || sendMode.value === 'mixed' ? sendMode.value : undefined }));
-  sendModeField.appendChild(sendMode); fields.append(sendModeField, multiplexingField);
+  sendModeField.appendChild(sendMode); fields.append(sendModeField, multiplexingField, frameCommentField(frame));
   const kindSwitch = idKindSwitch(pluginOwned);
   const showKind = (kind: FrameKind) => {
     setFrameKindIcon(titleIcon, kind, t); kindSwitch.className = `frame-kind-switch is-${kind}`;
@@ -893,8 +764,7 @@ function renderFrameHeader(): void {
     swatch.addEventListener('mouseleave', () => { hoveredSignalId = undefined; hoveredByteSignalIds = []; updateLinkedHighlights(); });
     byteCells!.appendChild(swatch);
   }
-  summary.appendChild(mini); bitDetails.append(summary); if (bitHeading.childElementCount) bitDetails.append(bitHeading); bitDetails.append(buildBitLayout(frame)); bitDetails.addEventListener('toggle', () => { bitLayoutExpanded = bitDetails.open; updateSummary(); }); content.appendChild(bitDetails);
-
+  summary.appendChild(mini); bitDetails.append(summary); if (bitHeading.childElementCount) bitDetails.append(bitHeading); bitDetails.append(buildBitLayout(frame)); bitDetails.addEventListener('toggle', () => { bitLayoutExpanded = bitDetails.open; updateSummary(); }); content.append(bitDetails, buildE2ESection(frame));
 }
 function renderDerivedSection(): void {
   if (!frame) return;
@@ -906,7 +776,6 @@ function renderDerivedSection(): void {
 
 function renderNow(viewport: { windowX: number; windowY: number }): void {
   if (!frame) return;
-  if (inspectedSignalId && !frame.signals.some(item => item.id === inspectedSignalId) && !frame.derivedSignals?.some(item => item.id === inspectedSignalId)) inspectedSignalId = undefined;
   const view = { ...captureRenderView(), ...viewport };
   previewDisposers.splice(0).forEach((dispose) => dispose());
   bitOwners.clear();
@@ -914,31 +783,20 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
   const data = activationPreviewText ? parseHexBytes(activationPreviewText) : undefined;
   previewActivation = hasAdvancedActivation(frame) ? (data && frameActivation(frame, data)) ?? (() => true) : undefined;
   content.replaceChildren();
-  if (!independent) renderFrameHeader();
+  renderFrameHeader();
   const add = addRowButton(t('+ Add Signal', '＋ シグナルを追加'), () => { if (!frame) return; const added = newSignalAt(frame, frame.signals.length, uuid()).signal; addedSignalId = added.id; updateFrame({ signals: [...frame.signals, added] }); render(); });
   add.dataset.addRow = 'signal';
   if (!newSignalAt(frame, frame.signals.length, 'probe').fits) { add.classList.add('is-full'); add.title = frameFullMessage(); }
-  if (!independent) content.append(definitionTableHeading('SIGNALS'));
+  content.append(definitionTableHeading('SIGNALS'));
   const signalTable = buildSignalTable(frame); signalTable.appendChild(addRow(add)); content.append(signalTable);
-  if (!independent) renderDerivedSection();
-  else {
-    discardIndependent.hidden = !independentDirty;
-    content.append(discardIndependent);
-  }
+  renderDerivedSection();
   const validation = validationDiagnostics();
   if (validation.length) content.appendChild(buildDiagnostics(validation));
   content.querySelectorAll<HTMLElement>('.header-fields input,.header-fields select').forEach((control, index) => { control.dataset.controlKey = `frame:${index}`; });
   content.querySelectorAll<HTMLSelectElement>('select[data-finite-choice]').forEach((select) => enhanceChoiceSelect(select));
-  inspectSignal(inspectedSignalId);
   restoreRenderView(view);
   // A Frame just registered: its ID is typed first.
   if (focusIdentity) { focusIdentity = false; const input = content.querySelector<HTMLInputElement>('[data-identity-input]'); input?.focus(); input?.select(); }
-  if (independent && initialSignal !== undefined) {
-    const selection = initialSignal;
-    initialSignal = undefined;
-    if (selection === '') add.click();
-    else content.querySelector<HTMLInputElement>(`.signal-row[data-signal-id="${CSS.escape(selection)}"] input`)?.focus({ preventScroll:true });
-  }
   fitRenderedColumns();
   columnHover.refresh();
   updateLinkedHighlights();
@@ -951,12 +809,12 @@ function captureRenderView(): RenderViewState {
     if (key) scrollAreas[key] = { left: element.scrollLeft, top: element.scrollTop };
   });
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-  const selection = active instanceof HTMLInputElement ? active : undefined;
+  const selection = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? active : undefined;
   return {
     windowX: window.scrollX,
     windowY: window.scrollY,
     scrollAreas,
-    activeControlKey: active?.dataset.controlKey,
+    active, activeControlKey: active?.dataset.controlKey,
     selectionStart: selection?.selectionStart,
     selectionEnd: selection?.selectionEnd,
   };
@@ -978,11 +836,13 @@ function restoreRenderView(view: RenderViewState): void {
         control = content.querySelector<HTMLButtonElement>('.bit-layout button[tabindex="0"]') ?? definitionControl('bit:preview');
       }
     }
-    restoringCell = true; control?.focus({ preventScroll: true }); restoringCell = false;
-    if (control instanceof HTMLInputElement && view.selectionStart != null && view.selectionEnd != null) {
+    control?.focus({ preventScroll: true });
+    if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && view.selectionStart != null && view.selectionEnd != null) {
       control.setSelectionRange(view.selectionStart, view.selectionEnd);
     }
   }
+  // The value labels that are open are the same elements as before.
+  else if (view.active?.isConnected && content.contains(view.active)) view.active.focus({ preventScroll: true });
   window.scrollTo(view.windowX, view.windowY);
   requestAnimationFrame(() => window.scrollTo(view.windowX, view.windowY));
 }
@@ -1071,22 +931,15 @@ function buildBitLayout(value: ManualFrameDefinition): HTMLElement {
 
 let addedSignalId: string | undefined;
 function linkSignalRow(row: HTMLElement, id: string, columns: readonly { id: string }[]): void {
-  row.dataset.signalId = id; row.classList.toggle('is-inspected', propertiesPanel.isOpen && inspectedSignalId === id); row.style.setProperty('--signal-color', definitionSignalColor(id));
+  row.dataset.signalId = id; row.style.setProperty('--signal-color', definitionSignalColor(id));
   // A row just added is tinted and its name takes the focus, so it is found at once and can be typed into.
   if (id === addedSignalId) { addedSignalId = undefined; row.classList.add('is-new'); requestAnimationFrame(() => { const name = row.querySelector<HTMLInputElement>('input'); name?.focus({ preventScroll: true }); name?.select(); row.scrollIntoView({ block: 'nearest' }); }); }
-  Array.from(row.children).forEach((cell, column) => cell.querySelectorAll<HTMLElement>('input,select,button,summary').forEach((control, index) => { control.dataset.controlKey = definitionControlKey(id, columns[column].id, index); }));
+  Array.from(row.children).forEach((cell, column) => cell.querySelectorAll<HTMLElement>('input,select,textarea,button,summary').forEach((control, index) => { control.dataset.controlKey = definitionControlKey(id, columns[column].id, index); }));
   row.querySelectorAll<HTMLInputElement>('input').forEach((input) => { input.addEventListener('mouseenter', () => { input.title = input.value; }); });
   row.addEventListener('mouseenter', () => { hoveredSignalId = id; updateLinkedHighlights(); });
   row.addEventListener('mouseleave', () => { hoveredSignalId = undefined; updateLinkedHighlights(); });
-  const inspectRow = () => {
-    if (restoringCell) return;
-    lastCellKey = (document.activeElement as HTMLElement | null)?.dataset.controlKey;
-    if (inspectedSignalId !== id || !propertiesPanel.isOpen) inspectSignal(id, true);
-  };
-  row.addEventListener('click', inspectRow);
-  row.addEventListener('focusin', () => { inspectRow(); editingSignalId = id; updateLinkedHighlights(); });
+  row.addEventListener('focusin', () => { editingSignalId = id; updateLinkedHighlights(); });
   row.addEventListener('focusout', () => queueMicrotask(() => { if (row.isConnected && !row.contains(document.activeElement) && editingSignalId === id) { editingSignalId = undefined; updateLinkedHighlights(); } }));
-
 }
 
 function updateLinkedHighlights(): void {
@@ -1120,7 +973,6 @@ function addRow(add: HTMLButtonElement): HTMLElement { const row = document.crea
  * shortened to the free bits there. `fits` is false when not even one bit is free (it overlaps or leaves the Frame).
  */
 function newSignalAt(value: ManualFrameDefinition, index: number, id: string): { signal: ManualSignalDefinition; fits: boolean } {
-  if (independent) return { signal: createManualSignal(id), fits: true };
   const layoutErrors = (signals: readonly ManualSignalDefinition[]) => signalLayoutErrors(value, signals);
   const base = createManualSignal(id, value.signals[index - 1], value.frameLength); const before = layoutErrors(value.signals);
   for (let lengthBits = base.lengthBits; lengthBits >= 1; lengthBits--) {
@@ -1141,8 +993,7 @@ function duplicateSignalAt(value: ManualFrameDefinition, index: number, id: stri
   const after = createManualSignal(id, original, value.frameLength);
   const { multiplexing, ...copied } = structuredClone(original);
   const signal: ManualSignalDefinition = { ...copied, ...(multiplexing?.type === 'multiplexer' ? {} : { multiplexing }), id, name: `${original.name.trim()}_${n}`,
-    ...(independent ? {} : { byteOffset: after.byteOffset, bitOffset: after.bitOffset }) };
-  if (independent) return { signal, fits: true };
+    byteOffset: after.byteOffset, bitOffset: after.bitOffset };
   const signals = [...value.signals.slice(0, index + 1), signal, ...value.signals.slice(index + 1)];
   return { signal, fits: signalLayoutErrors(value, signals) <= signalLayoutErrors(value, value.signals) };
 }
@@ -1156,7 +1007,7 @@ function columnGroupClass(index: number): string | undefined {
 function signalCellValue(cell: HTMLElement): string {
   const summary = cell.querySelector('summary');
   if (summary) return summary.textContent ?? '';
-  const field = cell.querySelector<HTMLInputElement | HTMLSelectElement>('input,select');
+  const field = cell.querySelector<CellField>('input,select,textarea');
   if (field) return fieldValue(field);
   return cell.innerText;
 }
@@ -1185,7 +1036,7 @@ function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
     const cells = [
       cell(signalNameInput(signal)),
       cell(sizedTextInput(signal.unit, (next) => updateSignal(signal.id, (current) => ({ ...current, unit: next })), 'unit', columns, '.signal-header,.signal-row')),
-      cell(numberInput(signal.byteOffset, 0, independent ? Math.floor((Number.MAX_SAFE_INTEGER - 63) / 8) : 63, (next) => updateSignal(signal.id, (current) => ({ ...current, byteOffset: next })))),
+      cell(numberInput(signal.byteOffset, 0, 63, (next) => updateSignal(signal.id, (current) => ({ ...current, byteOffset: next })))),
       cell(numberInput(signal.bitOffset, 0, 7, (next) => updateSignal(signal.id, (current) => ({ ...current, bitOffset: next })))),
       cell(numberInput(signal.lengthBits, 1, 64, (next) => updateSignal(signal.id, (current) => ({ ...current, lengthBits: next })))),
       cell(selectInput([['unsigned',t('Unsigned','符号なし')],['signed',t('Signed','符号あり')],['float',t('Float','浮動小数点')]], signal.signedness, (next) => updateSignal(signal.id, (current) => ({ ...current, signedness: next as 'unsigned' | 'signed' | 'float' })), false)),
@@ -1195,12 +1046,14 @@ function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
       cell(optionalNumberInput(signal.maximum, (next) => updateSignal(signal.id, (current) => ({ ...current, maximum: next }))))
     ];
     if (value.multiplexing) cells.push(cell(multiplexerActivationInput(signal)));
+    cells.push(cell(signalCommentInput(signal)));
     cells.push(cell(deleteRowButton(t(`Delete ${signal.name}`, `${signal.name}を削除`), () => { if (!frame) return;
       updateFrame({ signals: frame.signals.filter(item => item.id !== signal.id),
         signalGroups: frame.signalGroups?.map(group => ({ ...group, signalIds: group.signalIds.filter(id => id !== signal.id) })) });
       render(); })));
     cells.forEach((element, index) => { const group = columnGroupClass(index); if (group) element.classList.add(group); });
     row.append(...cells); linkSignalRow(row, signal.id, columns); wrap.appendChild(row);
+    if (expandedLabelsId === signal.id) wrap.appendChild(valueLabelEditor(signal));
   }
   if (!value.signals.length) { const empty = document.createElement('p'); empty.className = 'muted'; empty.style.padding = '8px'; empty.textContent = t('No manual signals are defined.', 'シグナルが定義されていません。'); wrap.appendChild(empty); }
   return wrap;
@@ -1220,16 +1073,47 @@ function signalNameInput(signal: ManualSignalDefinition): HTMLElement {
     }) });
     if (canRename) referencedName = name;
   }, 'name', signalColumns(), '.signal-header,.signal-row');
-  const indicator = el('span'); indicator.className = 'value-label-indicator codicon codicon-symbol-enum';
-  indicator.setAttribute('role', 'img'); updateLabelIndicator(indicator, signal);
-  wrap.append(input, indicator); return wrap;
+  const toggle = iconButton('symbol-enum', '', () => { expandedLabelsId = expandedLabelsId === signal.id ? undefined : signal.id; render(); });
+  toggle.classList.add('value-label-toggle'); toggle.setAttribute('aria-expanded', String(expandedLabelsId === signal.id)); updateLabelToggle(toggle, signal);
+  wrap.append(input, toggle); return wrap;
 }
-function updateLabelIndicator(indicator: HTMLElement, signal: ManualSignalDefinition): void {
+function updateLabelToggle(toggle: HTMLElement, signal: ManualSignalDefinition): void {
   const count = Object.keys(signal.valueLabels ?? {}).length;
-  indicator.hidden = !signal.labelSource && count === 0;
+  toggle.classList.toggle('has-labels', !!signal.labelSource || count > 0);
   const source = signal.labelSource ? ' · ' + signal.labelSource.table : '';
-  indicator.title = t(`Value labels: ${count}${source}`, `値ラベル: ${count}件${source}`);
-  indicator.setAttribute('aria-label', indicator.title);
+  toggle.title = t(`Value labels: ${count}${source}`, `値ラベル: ${count}件${source}`);
+  toggle.setAttribute('aria-label', toggle.title);
+}
+function signalCommentInput(signal: ManualSignalDefinition): HTMLElement {
+  const input = el('textarea'); input.value = signal.comment ?? ''; input.setAttribute('aria-label', t(`Comment for ${signal.name}`, `${signal.name}のコメント`));
+  input.addEventListener('input', () => updateSignal(signal.id, (current) => ({ ...current, comment: input.value || undefined })));
+  return growingCell(input);
+}
+
+/** The open value labels: kept through a redraw of the page, so what is typed there stays, until they change elsewhere. */
+let labelEditor: { readonly id: string; readonly host: HTMLElement; readonly title: HTMLElement; shown: string } | undefined;
+const shownLabels = (signal: ManualSignalDefinition) => JSON.stringify([signal.labelSource, signal.valueLabels, valueTables]);
+/** Below its Signal's row: the value table it uses, or its own labels. */
+function valueLabelEditor(signal: ManualSignalDefinition): HTMLElement {
+  const id = signal.id; const current = () => frame?.signals.find((item) => item.id === id) ?? signal;
+  if (labelEditor?.id !== id || labelEditor.shown !== shownLabels(signal)) {
+    const host = document.createElement('div'); host.className = 'value-label-editor'; host.style.setProperty('--signal-color', definitionSignalColor(id));
+    const title = el('strong'); host.append(title); labelEditor = { id, host, title, shown: shownLabels(signal) };
+    // Its length and type are read as they are when a label is typed.
+    const target = { id, name: signal.name, labelSource: signal.labelSource, valueLabels: signal.valueLabels, get signedness() { return current().signedness; }, get lengthBits() { return current().lengthBits; } };
+    renderSignalLabels(host, target, valueTables, (edit) => {
+      const own = edit.source === 'individual' && !current().labelSource;
+      updateSignal(id, (item) => edit.source === 'individual'
+        ? { ...item, valueTableName: undefined, labelSource: undefined, valueLabels: Object.keys(edit.values).length ? edit.values : undefined }
+        : { ...item, valueTableName: undefined, labelSource: { table: edit.name, individual: item.labelSource ? item.labelSource.individual : item.valueLabels }, valueLabels: valueTables.find((table) => table.name === edit.name)?.values });
+      if (!own) { render(); return; }
+      if (labelEditor?.id === id) labelEditor.shown = shownLabels(current());
+      const toggle = Array.from(content.querySelectorAll<HTMLElement>('.signal-row')).find((row) => row.dataset.signalId === id)?.querySelector<HTMLElement>('.value-label-toggle');
+      if (toggle) updateLabelToggle(toggle, current());
+    });
+    const select = host.querySelector('select'); if (select) select.dataset.controlKey = `value-labels:${id}:source`;
+  }
+  labelEditor.title.textContent = `${signal.name} · ${t('Value labels', '値ラベル')}`; return labelEditor.host;
 }
 
 function buildDerivedTable(value: ManualFrameDefinition): HTMLElement {
@@ -1546,54 +1430,12 @@ function saveFrame(): void {
     refreshValidation();
     return;
   }
-  if (independent) {
-    if (pendingRevision !== undefined || !independentDirty) return;
-    pendingRevision = editRevision;
-    discardIndependent.disabled = true;
-    vscode.postMessage({ type: 'saveIndependentList', before: baseline, values: structuredClone(frame.signals) });
-    return;
-  }
   const revision = editRevision;
   vscode.postMessage({ type: 'save', revision, identityRevision, frame: structuredClone(frame), baseTags });
   baseTags = frame.tags ?? [];
 }
 
-function signalDiagnostics(value: ManualFrameDefinition): readonly Diagnostic[] {
-  if (!independent) return validateFrameDefinition(value).diagnostics;
-  const items: Diagnostic[] = [];
-  const names = new Set<string>();
-  for (const signal of value.signals) {
-    const add = (code: string, message: string) => items.push({ id: signal.id + code, source: 'definition', severity: 'error', code, message, details: { signalId: signal.id } });
-    if (!signal.name.trim() || names.has(signal.name)) add('SIGNAL_NAME', t('Enter a unique Signal name.', '重複しないシグナル名を入力してください。'));
-    names.add(signal.name);
-    validateSignalFields(signal, add);
-  }
-  return items;
-}
-
-const discardIndependent = button(t('Discard edits', '変更を破棄'), () => {
-  if (lastPage && pendingRevision === undefined) {
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = undefined;
-    setIndependentDirty(false);
-    loadIndependent(lastPage);
-  }
-});
-function setIndependentDirty(value: boolean): void {
-  independentDirty = value;
-  independentShell?.lock(value);
-  const copy = propertiesBody.querySelector<HTMLButtonElement>('[data-copy-independent]');
-  if (copy) copy.disabled = value;
-  discardIndependent.hidden = !value;
-}
-function loadIndependent(page: LabelPage): void {
-  definitionVersion++;
-  baseline = page.independentSignals;
-  // The table owns its draft. Only its Signal array crosses the workspace save boundary.
-  frame = { id: 'independent', name: t('Independent Signals', '独立シグナル'), canId: 0, extended: false, frameLength: 0, signals: structuredClone(baseline) };
-  serverDiagnostics = []; renderedProperties = ''; resetHistory();
-  fitTextColumnsOnEntry(); render();
-}
+const signalDiagnostics = (value: ManualFrameDefinition): readonly Diagnostic[] => validateFrameDefinition(value).diagnostics;
 function validationDiagnostics(): readonly Diagnostic[] {
   if (!frame) return [];
   return [...new Map([...signalDiagnostics(frame), ...serverDiagnostics].map((item) => [`${item.code}:${item.details?.signalId ?? ''}:${item.message}`, item])).values()];
@@ -1623,54 +1465,19 @@ function sortSignalsForPageEntry(): void {
   render();
 }
 
-window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | LabelPage | CommonSaveResult | AttributeDefined>) => {
+window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) => {
   const message = event.data;
-  if (message.type === 'attributeDefined') {
-    if ('page' in message) { lastPage = message.page; independentShell?.update(message.page); attributeDefined(message.objectType, message.name, message.error, message.page); }
-    else attributeDefined(message.objectType, message.name, message.error, message.catalog ?? {});
-    return;
-  }
-  if (independent && (message.type === 'common' || message.type === 'commonSaved')) {
-    const page = message.type === 'common' ? message : message.page;
-    if (!independentShell) {
-      Object.assign(independentLocation, page.listState);
-      initialSignal = independentLocation.key ?? page.independentSignals[0]?.id;
-      independentShell = definitionShell(page, independentLocation, 'independent', (target, key) => {
-        if (independentDirty) return;
-        if (target === 'independent') {
-          if (key) content.querySelector<HTMLInputElement>(`.signal-row[data-signal-id="${CSS.escape(key)}"] input`)?.focus();
-          return;
-        }
-        vscode.postMessage({ type: 'openSection', section: 'list', listState: { ...independentLocation, section: target, key } });
-      }, () => vscode.postMessage({ type: 'openWorkspace' }));
-      const style = document.createElement('style'); style.textContent = COMMON_LAYOUT_STYLES; document.head.append(style);
-      app.replaceWith(independentShell.host); independentShell.main.append(definitionTableHeading('INDEPENDENT SIGNALS'), app);
-    } else independentShell.update(page);
-    lastPage = page; propertyCatalog = page; valueTables = page.tables;
-    if (message.type === 'commonSaved') {
-      const revision = pendingRevision;
-      pendingRevision = undefined; discardIndependent.disabled = false;
-      if (!message.ok) return;
-      baseline = page.independentSignals;
-      if (editRevision !== revision) { saveFrame(); return; }
-      setIndependentDirty(false);
-    } else if (!independentDirty) {
-      if (!frame || JSON.stringify(page.independentSignals) !== JSON.stringify(baseline)) loadIndependent(page);
-      else { renderedProperties = ''; inspectSignal(inspectedSignalId); }
-    }
-    return;
-  }
   if (message.type === 'init') {
     identityRevision = message.identityRevision ?? 0;
     activationPreviewText = '';
     definitionVersion++;
     crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; focusIdentity = message.focusIdentity === true;
     expandedDependencyId = undefined;
-    inspectedSignalId = undefined; relationSelection.node = undefined; renderedProperties = ''; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? []; networks = message.networks ?? []; baseNetwork = message.frame.networkId;
+    expandedLabelsId = undefined; labelEditor = undefined; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? []; networks = message.networks ?? []; baseNetwork = message.frame.networkId;
     const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; savedTags = baseTags = frame.tags ?? []; knownTags = message.knownTags ?? []; resetHistory();
     widths = initialWidths(message.widths ?? saved.widths);
     fitTextColumnsOnEntry();
-    editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; inspectSignal(undefined, true); render();
+    editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; render();
   } else if (message.type === 'appendSignal' && frame) {
     addedSignalId = message.signal.id;
     updateFrame({ signals: [...frame.signals, message.signal] });
@@ -1683,9 +1490,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     const rewrite = (value: ManualFrameDefinition) => updateFrameIdentity(value, message.edit);
     frame = rewrite(frame);
     history.map(rewrite);
-    if (message.edit.target.kind === 'node' && relationSelection.node === message.edit.target.name) relationSelection.node = message.edit.replacement;
-    renderedProperties = '';
-    inspectSignal(inspectedSignalId);
+    render();
   } else if (message.type === 'tableRenamed' && frame) {
     const rename = (item: ManualFrameDefinition): ManualFrameDefinition => ({...item,signals:item.signals.map(signal => {
       const next = renameSignalTable(signal,message.from,message.to);
@@ -1694,12 +1499,12 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     })});
     frame = rename(frame);
     history.map(rename);
-    renderedProperties = ''; inspectSignal(inspectedSignalId);
+    render();
   } else if (message.type === 'tableDeleted' && frame) {
     const unlink = (item: ManualFrameDefinition): ManualFrameDefinition => ({ ...item, signals: item.signals.map(signal => unlinkSignalTable(signal, message.name, message.values)) });
     frame = unlink(frame);
     history.map(unlink);
-    renderedProperties = ''; inspectSignal(inspectedSignalId);
+    render();
   } else if (message.type === 'tags') {
     knownTags = message.knownTags; takeTags(message.tags);
   } else if (message.type === 'canId' && frame) {
@@ -1709,16 +1514,15 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     takeNetwork(message.networkId);
   } else if (message.type === 'valueTables') {
     networks = message.networks ?? networks;
-    propertyCatalog = message.catalog ?? {}; renderedProperties = ''; setValueTables(message.tables); inspectSignal(inspectedSignalId); render();
+    propertyCatalog = message.catalog ?? {}; setValueTables(message.tables); render();
   } else if (message.type === 'sortSignals') {
     networks = message.networks ?? networks;
     setValueTables(message.tables);
-    sortSignalsForPageEntry(); inspectSignal(inspectedSignalId);
+    sortSignalsForPageEntry();
   }
   else if (message.type === 'saveResult') { if (!message.saved) baseTags = savedTags; if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
-      frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame); tagField.show(frame.tags ?? []);
-      inspectSignal(inspectedSignalId);
+      frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame); tagField.show(frame.tags ?? []); sendingNode.show();
     } refreshValidation(); }
 });
 document.addEventListener('visibilitychange', () => {
@@ -1726,7 +1530,7 @@ document.addEventListener('visibilitychange', () => {
     if (saveTimer) { clearTimeout(saveTimer); saveFrame(); }
     return;
   }
-  if (!independent) sortSignalsForPageEntry();
+  sortSignalsForPageEntry();
 });
 window.addEventListener('beforeunload', () => { if (saveTimer) { clearTimeout(saveTimer); saveFrame(); } });
 vscode.postMessage({ type: 'ready' });
