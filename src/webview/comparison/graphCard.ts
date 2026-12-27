@@ -7,7 +7,7 @@ import { convertDisplayUnit, preferredDisplayUnit, resolveDisplayUnit } from '..
 import type { ComparisonSeriesDto, ComparisonTargetStateDto } from '../../extension/comparison/comparisonProtocol';
 import type { SignalGroupDto } from '../../extension/editors/rawLogProtocol';
 import { layoutTimestampMarker, timestampGutterRows, paintTimestampConnector, paintValueBoxes, type HoverLabelRect, type ValueBox } from '../shared/chartHoverLabels';
-import { crossesSeriesGap, displaySeriesRange, interpolatedSeriesSample, hasEveryReceiveTime, SeriesPath } from '../shared/chartSeries';
+import { displaySeriesRange, interpolatedSeriesSample, hasEveryReceiveTime, SAMPLE_REACH, separatesSamples, SeriesPath } from '../shared/chartSeries';
 import { chartWheelGesture, wheelZoomFactor } from '../shared/chartWheel';
 import { enhanceChoiceSelect } from '../shared/choiceGroup';
 import { graphDisplayPolicy, partitionActualGraphs } from '../shared/graphDisplayPolicy';
@@ -596,6 +596,8 @@ export class GraphCard implements ComparisonCard {
     const definitions = new Map(this.host.definitions().map((definition) => [definition.id, definition]));
     const hover = interactive ? this.host.hoverTime() : undefined; const highlighted = interactive ? this.host.highlighted() : undefined;
     const markers = [...this.markers.values()].flatMap((marker) => { const time = this.markerTime(marker, entries.map(({ entry }) => entry)); return time === undefined ? [] : [{ id: marker.id, time }]; });
+    const left = 72; const right = groups.length > 1 ? 72 : 24; const plotW = Math.max(32, width - left - right);
+    const xMax = range.end === range.start ? range.start + 1 : range.end; const reach = SAMPLE_REACH * (xMax - range.start) / plotW;
     const lanes: ChartLane[] = this.shown.map((signalId) => {
       const own = entries.filter(({ entry }) => entry.signalId === signalId);
       // Each marker's value in each target, as the graph labels it.
@@ -604,12 +606,11 @@ export class GraphCard implements ComparisonCard {
         const value = this.value(entry, sample.value, displayUnit, normalized); const time = sample.timestamp - entry.anchor; if (!Number.isFinite(value)) return [];
         return [{ time: marker.time, sampleTime: time, value, dash: dashFor(entry.targetIndex), text: measuredValueLabel(`${this.valueLabel(entry, sample.value, displayUnit, normalized)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}`, time, marker.time) }];
       }));
-      const values = hover === undefined ? [] : own.flatMap(({ entry, displayUnit }) => { const sample = interpolatedSeriesSample(entry.series, entry.anchor + hover, this.connectGaps); return sample ? [`${this.valueLabel(entry, sample.value, displayUnit, normalized)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}`] : []; });
+      const values = hover === undefined ? [] : own.flatMap(({ entry, displayUnit }) => { const sample = interpolatedSeriesSample(entry.series, entry.anchor + hover, this.connectGaps, reach); return sample ? [`${this.valueLabel(entry, sample.value, displayUnit, normalized)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}`] : []; });
       return { name: definitions.get(signalId)?.name ?? signalId, color: this.color(signalId), emphasized: highlighted === signalId, markers: markerValues, value: values.length ? values.join('  ') : undefined,
         lines: own.map(({ entry, displayUnit }) => ({ runs: laneRuns(entry.series, (value) => this.value(entry, value, displayUnit, normalized), this.connectGaps, entry.anchor), dash: dashFor(entry.targetIndex), complete: hasEveryReceiveTime(entry.series) })) };
     });
-    const left = 72; const right = groups.length > 1 ? 72 : 24;
-    paintChartLanes(context, lanes, { left, width: Math.max(32, width - left - right), top }, { start: range.start, end: range.end === range.start ? range.start + 1 : range.end }, { cursor: hover, markers: markers.map((marker) => marker.time), selection: interactive ? this.selection : undefined });
+    paintChartLanes(context, lanes, { left, width: plotW, top }, { start: range.start, end: xMax }, { cursor: hover, markers: markers.map((marker) => marker.time), selection: interactive ? this.selection : undefined });
   }
 
   private paint(context: ChartContext, width: number, top: number, groups: readonly AxisGroup[], range: TimeRange, interactive: boolean): void {
@@ -658,13 +659,13 @@ export class GraphCard implements ComparisonCard {
         for (const sample of entry.series.samples) {
           const value = this.value(entry, sample.value, group.displayUnit, normalized); const usable = Number.isFinite(value) && (sample.quality === undefined || sample.quality === 'valid');
           if (!usable) { if (!this.connectGaps) path.end(); continue; }
-          const separated = !this.connectGaps && previous !== undefined && crossesSeriesGap(entry.series.gaps, previous, sample.timestamp);
+          const separated = !this.connectGaps && previous !== undefined && separatesSamples(entry.series, previous, sample.timestamp);
           path.point(x(sample.timestamp - entry.anchor), y(value), separated); previous = sample.timestamp;
         }
         path.stroke(); context.restore();
         if (hover !== undefined && hover >= xMin && hover <= xMax) {
-          const sample = interpolatedSeriesSample(entry.series, entry.anchor + hover, this.connectGaps);
-          if (sample) { const py = y(this.value(entry, sample.value, group.displayUnit, normalized)); if (Number.isFinite(py)) hoverValues.push({ y: Math.max(laneTop, Math.min(laneTop + laneHeight, py)), sampleY: py, sampleX: x(hover), text: `${this.valueLabel(entry, sample.value, group.displayUnit, normalized)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}`, color, lineDash: dashFor(entry.targetIndex), emphasized: highlighted === entry.signalId }); }
+          const sample = interpolatedSeriesSample(entry.series, entry.anchor + hover, this.connectGaps, SAMPLE_REACH * (xMax - xMin) / plotW);
+          if (sample) { const py = y(this.value(entry, sample.value, group.displayUnit, normalized)); if (Number.isFinite(py)) hoverValues.push({ y: Math.max(laneTop, Math.min(laneTop + laneHeight, py)), sampleY: py, sampleX: x(sample.timestamp - entry.anchor), text: `${this.valueLabel(entry, sample.value, group.displayUnit, normalized)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}`, color, lineDash: dashFor(entry.targetIndex), emphasized: highlighted === entry.signalId }); }
         }
         for (const marker of markers) {
           const sample = this.host.measured.sample(`marker:${this.id}:${marker.id}:${entry.target.id}`, entry.signalId); if (!sample) continue;

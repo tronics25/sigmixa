@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { InMemorySignalStore } from '../src/core/signal/signalStore';
 import type { SignalDefinition } from '../src/core/signal/signal';
-import { dropoutLimit, dropouts, estimateSendMode } from '../src/core/timing/sendingPattern';
+import { dropoutLimit, dropouts, estimateSendMode, receivedSingly } from '../src/core/timing/sendingPattern';
 
 const signal: SignalDefinition = { id: 'frame-a:value', name: 'Value', source: { type: 'manual-can', frameDefinitionId: 'frame-a' } };
 /** Deterministic noise in [-1, 1). */
@@ -35,9 +35,9 @@ test('the send mode is estimated from the receive times: periodic, periodic + ev
   assert.deepEqual([...dropouts(list([0, 0.1, 0.2, 0.5, 0.6]), 0.16).starts], [0.2]);
 });
 
-test('a line breaks where a cycle is missing, never between events, and not at events between cycle frames', () => {
+test('reception breaks off where a cycle is missing, never between events, and not at events between cycle frames', () => {
   assert.equal(gapsOf(periodic(0.01, 2000, 0, (index) => index === 1000)).length, 1, 'one lost frame of a periodic Signal');
-  assert.deepEqual(gapsOf(events(300, 600)), [], 'a Signal sent on events is one line, however long it waits');
+  assert.deepEqual(gapsOf(events(300, 600)), [], 'a Signal sent on events has no dropouts, however long it waits');
   const withEvents = sorted([...periodic(0.1, 600, 0.005, (index) => index >= 300 && index < 310), ...events(60, 60)].filter((time) => time < 30 || time > 31));
   const gaps = gapsOf(withEvents);
   assert.equal(gaps.length, 1, 'periodic + events: only the second without its cycle frames'); assert.ok(gaps[0].startTimestamp < 30 && gaps[0].endTimestamp > 31);
@@ -69,4 +69,20 @@ test('frames sent in bursts at irregular times are sent on events; a cycle with 
   // A frame every 100 ms and an extra one 20 ms after each.
   const extra = sorted([...periodic(0.1, 600), ...periodic(0.1, 600).map((time) => time + 0.02)]);
   assert.equal(estimateSendMode(list(extra))?.mode, 'mixed'); assert.equal(gapsOf(extra.filter((time) => time < 20 || time > 21)).length, 1);
+});
+
+test('a Signal sent on events, or received too few times to find a cycle, is received singly; the gaps stay as they are', () => {
+  const slice = (times: readonly number[], options?: ConstructorParameters<typeof InMemorySignalStore>[0]) => {
+    const store = new InMemorySignalStore(options); store.registerDefinitions([signal]);
+    store.appendSeries(signal, times.map((timestamp, index) => ({ timestamp, value: index % 7, quality: 'valid' as const })));
+    return store.seriesSlice([signal.id], undefined, 50_000_000)[0];
+  };
+  assert.deepEqual([receivedSingly('event'), receivedSingly(undefined), receivedSingly('periodic'), receivedSingly('mixed')], [true, true, false, false]);
+  const single = slice(events(300, 600)); assert.equal(single.single, true); assert.deepEqual(single.gaps, [], 'a trajectory reads the gaps: unchanged');
+  assert.equal(slice(events(100, 600, 3)).single, true, 'each event sent three times'); assert.equal(slice([0, 40, 68]).single, true, 'too few to tell');
+  assert.equal(slice(periodic(0.1, 600)).single, undefined);
+  assert.equal(slice(sorted([...periodic(0.1, 600, 0.005), ...events(60, 60)])).single, undefined, 'periodic + events');
+  // The frame knows better than the Signal's own times.
+  assert.equal(slice(periodic(0.1, 600), { frameBreaks: () => ({ limit: Infinity, single: true }) }).single, true);
+  assert.equal(slice(events(300, 600), { frameBreaks: () => ({ limit: Infinity, single: false }) }).single, undefined);
 });

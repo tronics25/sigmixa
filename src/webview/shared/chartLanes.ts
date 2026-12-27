@@ -1,5 +1,5 @@
 import type { SignalSample } from '../../core/signal/signal';
-import { crossesSeriesGap, SeriesPath } from './chartSeries';
+import { separatesSamples, SeriesPath } from './chartSeries';
 import { paintValueBoxes, type HoverLabelRect } from './chartHoverLabels';
 import { t } from './i18n';
 import type { ChartContext } from './svgCanvas';
@@ -68,12 +68,12 @@ export function laneIndexAt(offset: number, count: number): number | undefined {
 }
 
 /** A Signal's samples as lane runs. `toValue` gives the value as drawn; `offset` moves sample times onto the axis. */
-export function laneRuns(series: { readonly samples: readonly SignalSample[]; readonly gaps: Parameters<typeof crossesSeriesGap>[0] }, toValue: (value: number) => number, connectGaps: boolean, offset = 0): LanePoint[][] {
+export function laneRuns(series: { readonly samples: readonly SignalSample[] } & Parameters<typeof separatesSamples>[0], toValue: (value: number) => number, connectGaps: boolean, offset = 0): LanePoint[][] {
   const runs: LanePoint[][] = []; let run: LanePoint[] = []; let previous: number | undefined;
   for (const sample of series.samples) {
     const value = toValue(sample.value); const usable = Number.isFinite(value) && (sample.quality === undefined || sample.quality === 'valid');
     if (!usable) { if (!connectGaps && run.length) { runs.push(run); run = []; } continue; }
-    if (!connectGaps && previous !== undefined && crossesSeriesGap(series.gaps, previous, sample.timestamp) && run.length) { runs.push(run); run = []; }
+    if (!connectGaps && previous !== undefined && separatesSamples(series, previous, sample.timestamp) && run.length) { runs.push(run); run = []; }
     run.push({ time: sample.timestamp - offset, value }); previous = sample.timestamp;
   }
   if (run.length) runs.push(run);

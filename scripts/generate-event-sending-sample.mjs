@@ -4,7 +4,8 @@ import { extracted, persistFrame } from './sample-frames.mjs';
 import { graph, logView, pinned, TRACE_COLUMNS } from './sample-views.mjs';
 
 // sample/event-sending: a Frame sent on events, not in a cycle. Each value is sent three times 50 ms apart, then nothing
-// comes for up to 28 s, to show the receive points of a graph: a dot at both ends of a stretch without values.
+// comes for up to 28 s, to show the receive points of a graph: a dot at both ends of a stretch without values. The same
+// Signal is drawn with gaps connected and not connected (then no line: nothing was received between the values).
 const folder = path.resolve('sample/event-sending');
 const REPEATS = 3; const REPEAT_INTERVAL = 0.05;
 /** [time of the first of the three, Request Level] */
@@ -17,10 +18,12 @@ writeFileSync(path.join(folder, 'event-sending.asc'), [...header, ...lines, ''].
 console.log(`Generated ${path.join(folder, 'event-sending.asc')}: ${lines.length} Frames`);
 
 const request = { id: 'ff-event-410', canId: 0x410, extended: false, name: 'Level Request', frameLength: 1, origin: { type: 'manual' }, signals: [extracted('sig-request-level', 'Request Level', '', 0, 8, 1)], derivedSignals: [] };
+const connected = graph('view-request-level', 'Request Level', ['sig-request-level'], ['empty']);
+const separate = graph('view-request-level-values', 'Request Level, gaps not connected', ['sig-request-level'], ['empty']);
 const project = {
   schemaVersion: 4, frames: [persistFrame(request)], plugins: [], pluginBindings: [], externalCsvSources: [], lookupTables: [], calculations: [], clips: [],
   viewStates: {
-    'group-view': logView([graph('view-request-level', 'Request Level', ['sig-request-level'], ['empty'])],
+    'group-view': logView([connected, { ...separate, settings: { ...separate.settings, chartConnectGaps: false } }],
       { traceSettings: { pinnedIds: pinned(0x410), defaultMode: 'decoded', columns: TRACE_COLUMNS, sort: 'canId', descending: false } }),
   },
 };

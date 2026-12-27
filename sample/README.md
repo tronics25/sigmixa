@@ -96,6 +96,7 @@ A Frame sent on events: `410` sends each Request Level three times, 50 ms apart,
 
 - **Whole view.** The slope from 0 to 15 (40 s to 68 s) has a dot at both ends and none on it: nothing was received in between.
 - **Zoom in** on either end until the three values stand apart: each has its dot.
+- **Gaps not connected.** The second graph has **Connect gaps** turned off: only the received values are drawn, with no line between them. Hover near one to read it.
 
 ## Condition search — `city-drive/drive.asc`
 

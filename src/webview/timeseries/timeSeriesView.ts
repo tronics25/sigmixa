@@ -16,7 +16,7 @@ import { dragClipEdge } from '../../core/project/clipRangeEdit';
 import { drawClipSpans } from '../shared/clipSpans';
 import { t } from '../shared/i18n';
 import { convertDisplayUnit, preferredDisplayUnit, resolveDisplayUnit } from '../../core/units/displayUnit';
-import { crossesSeriesGap, displaySeriesRange, interpolatedSeriesSample, hasEveryReceiveTime, SeriesPath } from '../shared/chartSeries';
+import { displaySeriesRange, interpolatedSeriesSample, hasEveryReceiveTime, SAMPLE_REACH, separatesSamples, SeriesPath } from '../shared/chartSeries';
 import { MeasuredSamples, measuredValueLabel, type MeasuredSampleQuery } from '../shared/measuredSamples';
 import { chartWheelGesture, wheelPanRange, wheelZoomFactor } from '../shared/chartWheel';
 import { createLegendEntry, markUnmeasured } from '../shared/signalLegend';
@@ -563,8 +563,9 @@ export class TimeSeriesView {
     const view = this.viewRange; if (!view) return;
     const cursor = interactions ? this.cursorTimestamp : undefined;
     const markerTimes = [...this.markers.values()].flatMap((marker) => { const timestamp = this.measured.referenceTimestamp(`marker:${marker.id}`); return timestamp === undefined ? [] : [{ id: marker.id, timestamp }]; });
+    const { left, plotWidth } = this.axisGeometry(width); const reach = SAMPLE_REACH * (view.end - view.start) / plotWidth;
     const lanes: ChartLane[] = this.laneItems().map(({ item, displayUnit }) => {
-      const sample = cursor === undefined ? undefined : interpolatedSeriesSample(item, cursor, this.connectGaps);
+      const sample = cursor === undefined ? undefined : interpolatedSeriesSample(item, cursor, this.connectGaps, reach);
       // Each marker's value as the graph labels it: the measured sample nearest the marker.
       const markers = markerTimes.flatMap(({ id, timestamp }) => { const measured = this.measured.sample(`marker:${id}`, item.definition.id); if (!measured) return []; const value = seriesDisplayValue(item, measured.value, this.mode, displayUnit); return Number.isFinite(value) ? [{ time: timestamp, sampleTime: measured.timestamp, value, text: measuredValueLabel(`${displayValueLabel(item, measured.value, this.mode, displayUnit)}${measured.valueLabel ? ` (${measured.valueLabel})` : ''}`, measured.timestamp, timestamp) }] : []; });
       return { markers, name: item.definition.name, color: this.color(item.definition.id), emphasized: interactions && item.definition.id === this.highlightedSignalId,
@@ -574,7 +575,6 @@ export class TimeSeriesView {
     // The Trace line follows the graph's rule: from the first real sample on, while it is shown.
     const traceTime = this.timeline?.position; const firstMeasured = Math.min(...this.series.map((series) => series.samples.find((sample) => !sample.carried)?.timestamp ?? Infinity));
     const trace = traceTime !== undefined && this.timeline?.positionVisible !== false && !this.timeline?.beforeFirstFrame && traceTime >= firstMeasured ? { time: traceTime, color: css('--sm-trace-color', '#d18616') } : undefined;
-    const { left, plotWidth } = this.axisGeometry(width);
     paintChartLanes(context, lanes, { left, width: plotWidth, top }, view, { cursor, markers: markerTimes.map((marker) => marker.timestamp), trace, selection: this.selectedRange });
   }
 
@@ -595,7 +595,7 @@ export class TimeSeriesView {
     if (interactions) { this.clipMarkers = []; this.busEventMarks = []; }
     if (!this.series.length || !this.viewRange) return undefined; const { left, right, plotWidth: plotW, axisWidth } = this.axisGeometry(width); const plotH = Math.max(1, height - top - bottom); const x = (timestamp: number) => left + (timestamp - this.viewRange!.start) / (this.viewRange!.end - this.viewRange!.start || 1) * plotW;
     const graphs = timeSeriesGraphs(this.series, this.mode, this.groupLayout); const graphSignalIds = timeSeriesGraphSignalIds(graphs); const rangeGraphIndex = findGraphIndexBySignals(graphSignalIds, this.rangeSignalIds); const graphCount = Math.max(1, graphs.length); let precedingHeight = 0; context.font = '11px sans-serif'; context.lineWidth = 1;
-    const cursorTimestamp = this.cursorTimestamp;
+    const cursorTimestamp = this.cursorTimestamp; const reach = SAMPLE_REACH * (this.viewRange.end - this.viewRange.start) / plotW;
     const markers = [...this.markers.values()].flatMap((marker) => { const timestamp = this.measured.referenceTimestamp(`marker:${marker.id}`); return timestamp === undefined ? [] : [{ ...marker, timestamp }]; });
     for (let graphIndex = 0; graphIndex < graphCount; graphIndex++) {
       const legendHeight = legendHeights[graphIndex] ?? 0; const blockTop = top + precedingHeight; const graphTop = blockTop + legendHeight; const laneTop = graphTop + 30; const laneHeight = (interactions ? this.plotHeight : GRAPH_HEIGHT) - 58; const pair = graphs[graphIndex] ?? []; const hoverValues: CanvasHoverValue[] = []; const markerValues = new Map<string, CanvasHoverValue[]>(); if (!interactions) this.paintGraphLegend(context, pair, width, blockTop); precedingHeight += legendHeight + (interactions ? this.plotHeight : GRAPH_HEIGHT) + (gutters[graphIndex] ?? 0);
@@ -634,16 +634,16 @@ export class TimeSeriesView {
           for (const sample of item.samples) {
             const value = seriesDisplayValue(item, sample.value, this.mode, group.displayUnit); const usable = Number.isFinite(value) && (sample.quality === undefined || sample.quality === 'valid');
             if (!usable) { if (!this.connectGaps) path.end(); continue; }
-            const separated = !this.connectGaps && previousTimestamp !== undefined && crossesSeriesGap(item.gaps, previousTimestamp, sample.timestamp);
+            const separated = !this.connectGaps && previousTimestamp !== undefined && separatesSamples(item, previousTimestamp, sample.timestamp);
             path.point(x(sample.timestamp), y(value), separated); previousTimestamp = sample.timestamp;
           }
           path.stroke(); context.lineWidth = 1.5; this.drawEvents(context, item, x, y, group.displayUnit);
         }
         context.restore();
         if (interactions && cursorTimestamp !== undefined && this.hoverGraphIndex === graphIndex) for (const item of group.items) {
-          const sample = interpolatedSeriesSample(item, cursorTimestamp, this.connectGaps); if (!sample) continue;
+          const sample = interpolatedSeriesSample(item, cursorTimestamp, this.connectGaps, reach); if (!sample) continue;
           const value = seriesDisplayValue(item, sample.value, this.mode, group.displayUnit); const py = y(value);
-          if (Number.isFinite(py)) hoverValues.push({ y: Math.max(laneTop, Math.min(laneTop + laneHeight, py)), sampleY: py, sampleX: x(cursorTimestamp), text: `${displayValueLabel(item, sample.value, this.mode, group.displayUnit)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}`, color: this.color(item.definition.id), emphasized: interactions && item.definition.id === this.highlightedSignalId });
+          if (Number.isFinite(py)) hoverValues.push({ y: Math.max(laneTop, Math.min(laneTop + laneHeight, py)), sampleY: py, sampleX: x(sample.timestamp), text: `${displayValueLabel(item, sample.value, this.mode, group.displayUnit)}${sample.valueLabel ? ` (${sample.valueLabel})` : ''}`, color: this.color(item.definition.id), emphasized: interactions && item.definition.id === this.highlightedSignalId });
         }
         for (const marker of markers) {
           if (findGraphIndexBySignals(graphSignalIds, marker.signalIds) !== graphIndex) continue;

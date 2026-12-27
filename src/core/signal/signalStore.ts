@@ -9,7 +9,7 @@ import type { TimeReference } from '../time/timeFormat';
 import { compareTimes } from '../time/timeLiteral';
 import { watchedSteps } from '../storage/steps';
 import { Column, F64Column, I32Column, mergedOrder, stableOrder, U16Column, U32Column, U8Column } from '../storage/column';
-import { dropoutLimit, estimateSendMode } from '../timing/sendingPattern';
+import { dropoutLimit, estimateSendMode, receivedSingly } from '../timing/sendingPattern';
 import { canedgeValidityDefinition, trajectoryAnalysisSteps, type TrajectoryData, type TrajectoryDataRequest, type TrajectorySamples } from '../trajectory/trajectoryData';
 
 export interface SignalEventRow {
@@ -34,6 +34,8 @@ export interface SignalSeriesSlice {
   readonly globalMinimum?: number;
   readonly globalMaximum?: number;
   readonly gaps: readonly SignalGap[];
+  /** Each reception stands alone (see `SignalBreaks.single`). */
+  readonly single?: true;
 }
 
 export interface SignalGap {
@@ -67,8 +69,9 @@ export interface SignalStoreOptions {
  * When a Signal's reception broke off. `limit`: the longest interval between two of its samples that is still continuous
  * (Infinity: sent on events). `starts`/`ends`: intervals its frame was not received, ascending; a Signal interval that
  * holds one breaks too, so a multiplexed Signal, which skips the frames of other multiplexer values, breaks only there.
+ * `single`: each reception stands alone, with no line between any two when gaps are not connected (see `receivedSingly`).
  */
-export interface SignalBreaks { readonly limit: number; readonly starts?: Float64Array; readonly ends?: Float64Array }
+export interface SignalBreaks { readonly limit: number; readonly single?: boolean; readonly starts?: Float64Array; readonly ends?: Float64Array }
 
 /** No row: a sample that came without a frame (External CSV). */
 const NO_ROW = 0xffffffff;
@@ -105,8 +108,8 @@ interface Series {
   sorted: boolean; lastTimestamp: number;
   /** `rows` never decreases, so a row's samples are found by binary search; otherwise through `rowOrder`. */
   rowsAscending: boolean; rowOrder?: Uint32Array;
-  /** The longest interval of continuous reception, from the series' own times while it has this many samples. */
-  cadence?: { length: number; threshold: number };
+  /** The longest interval of continuous reception, and whether each stands alone, from the series' own times while it has this many samples. */
+  cadence?: { length: number; threshold: number; single: boolean };
   /** Per block of SUMMARY_BLOCK samples, made as the series grows (see `summaryOf`); dropped when samples are reordered. */
   summary?: BlockSummary;
 }
@@ -726,6 +729,7 @@ export class InMemorySignalStore {
         globalMinimum: Number.isFinite(target.minimum) ? target.minimum : undefined,
         globalMaximum: Number.isFinite(target.maximum) ? target.maximum : undefined,
         gaps: this.gaps(target, renderedFrom, renderedTo, item.rule, gapResolution(range, renderedTo > renderedFrom ? this.timeAt(target, renderedFrom) : undefined, renderedTo > renderedFrom ? this.timeAt(target, renderedTo - 1) : undefined, maxPoints)),
+        ...(item.rule.single ? { single: true as const } : {}),
       };
     });
   }
@@ -1221,10 +1225,10 @@ export class InMemorySignalStore {
   private ownLimit(target: Series): number {
     if (target.cadence?.length === target.values.n) return target.cadence.threshold;
     const estimate = estimateSendMode({ length: target.values.n, at: (index) => this.timeAt(target, index) });
-    const threshold = dropoutLimit(estimate?.mode, estimate?.cycle); target.cadence = { length: target.values.n, threshold }; return threshold;
+    const threshold = dropoutLimit(estimate?.mode, estimate?.cycle); target.cadence = { length: target.values.n, threshold, single: receivedSingly(estimate?.mode) }; return threshold;
   }
   /** Where `target`'s line breaks: by its frame's reception when it has a frame in the log, else by its own times. */
-  private breakRule(target: Series): SignalBreaks { return this.options.frameBreaks?.(target.definition) ?? { limit: this.ownLimit(target) }; }
+  private breakRule(target: Series): SignalBreaks { return this.options.frameBreaks?.(target.definition) ?? { limit: this.ownLimit(target), single: target.cadence!.single }; }
 
   /** The summary of every full block of `target`, brought up to date. */
   private summaryOf(target: Series): BlockSummary {

@@ -11,7 +11,8 @@ test('hover follows the rendered line while fixed and exported markers use origi
   Object.defineProperty(globalThis, 'document', { value: { documentElement: {} }, configurable: true });
   Object.defineProperty(globalThis, 'getComputedStyle', { value: () => ({ getPropertyValue: () => '' }), configurable: true });
   try {
-    const store = new InMemorySignalStore();
+    // Three samples are too few to find a cycle; the frame says they belong on one line, so hovering along it can be tested with gaps not connected.
+    const store = new InMemorySignalStore({ frameBreaks: () => ({ limit: Infinity }) });
     store.appendSeries({ id: 'speed', name: 'Speed', unit: 'km/h', source: { type: 'manual-can', frameDefinitionId: 'f' } }, [
       { timestamp: 1, value: 10 }, { timestamp: 1.5, value: 99 }, { timestamp: 2, value: 40 },
     ]);

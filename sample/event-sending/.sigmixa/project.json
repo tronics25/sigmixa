@@ -65,6 +65,32 @@
             ],
             "chartSignalGrouping": "frame"
           }
+        },
+        {
+          "id": "view-request-level-values",
+          "kind": "graph",
+          "name": "Request Level, gaps not connected",
+          "height": 240,
+          "settings": {
+            "chartSelectedIds": [
+              "sig-request-level"
+            ],
+            "chartColors": {
+              "sig-request-level": "#2563eb"
+            },
+            "chartMode": "raw",
+            "chartConnectGaps": false,
+            "chartAxisRange": {
+              "mode": "visible",
+              "includeZero": false
+            },
+            "chartGroupLayout": [
+              [
+                "empty"
+              ]
+            ],
+            "chartSignalGrouping": "frame"
+          }
         }
       ],
       "visualizeSelectedViewId": "view-request-level",

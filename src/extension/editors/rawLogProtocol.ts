@@ -198,6 +198,8 @@ export interface SignalSeriesDto {
   readonly globalMinimum?: number;
   readonly globalMaximum?: number;
   readonly gaps: readonly { readonly startTimestamp: number; readonly endTimestamp: number }[];
+  /** Sent on events, or received too few times to find a cycle: with gaps not connected, a graph draws no line between any two samples. */
+  readonly single?: true;
 }
 
 export interface MeasuredSignalDto { readonly signalId: string; readonly sample: SignalSample; }

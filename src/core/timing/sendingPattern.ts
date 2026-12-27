@@ -129,6 +129,13 @@ export function dropoutLimit(mode: SendMode | undefined, cycle: number | undefin
   return mode === 'event' || !(cycle !== undefined && cycle > 0) ? Infinity : cycle * GAP_FACTOR;
 }
 
+/**
+ * Whether each reception stands alone: for a frame sent on events, or received too few times to find a cycle. Nothing
+ * says when the next frame was due, so a pause is no dropout, but nothing was received in it either, so no two
+ * receptions belong on one line.
+ */
+export function receivedSingly(mode: SendMode | undefined): boolean { return mode === undefined || mode === 'event'; }
+
 /** The dropouts in `from..to`: each interval longer than `limit`, as its two receive times. */
 export function dropouts(times: TimeList, limit: number, from = 0, to = times.length): { readonly starts: Float64Array; readonly ends: Float64Array } {
   const starts: number[] = []; const ends: number[] = [];
