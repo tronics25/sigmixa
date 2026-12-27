@@ -6,6 +6,7 @@ import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { showActionMenu } from '../shared/contextMenu';
 import { field } from '../shared/definitionField';
 import { setGlyph } from '../shared/glyph';
+import { bindHoverPopup, hideHoverPopup, hoverText } from '../shared/hoverPopup';
 import { signalWarningIcon } from '../shared/signalLegend';
 import { t } from '../shared/i18n';
 import type { ViewContextAction } from '../shared/viewContextAction';
@@ -31,8 +32,8 @@ export function senderField(frame: () => ManualFrameDefinition | undefined, node
   function show(): void {
     const value = frame(); if (!value) return;
     text.textContent = frameSenders(value, nodes()).map(senderText).join(', ') || none;
-    const problem = deviation(value); warning.hidden = !problem; warning.title = problem; warning.setAttribute('aria-label', problem);
-    open.title = problem || text.textContent; open.setAttribute('aria-label', [`${caption}: ${text.textContent}`, problem].filter(Boolean).join('. ')); open.disabled = value.origin?.type === 'plugin';
+    const problem = deviation(value); warning.hidden = !problem; warning.setAttribute('aria-label', problem);
+    open.title = problem ? '' : text.textContent; open.setAttribute('aria-label', [`${caption}: ${text.textContent}`, problem].filter(Boolean).join('. ')); open.disabled = value.origin?.type === 'plugin';
   }
   /** What the CAN ID says where its source address is none of the nodes'. */
   function deviation(value: ManualFrameDefinition): string {
@@ -70,9 +71,12 @@ export function senderField(frame: () => ManualFrameDefinition | undefined, node
     } } };
   }
   function menu(): void {
+    hideHoverPopup();
     const box = open.getBoundingClientRect();
     showActionMenu([], caption, box.left, box.bottom + 2, open, { trigger: open, section: { title: caption, items, last } });
   }
+  warning.title = '';
+  bindHoverPopup(element, (popup) => { const value = frame(); return !!value && open.getAttribute('aria-expanded') !== 'true' && hoverText(popup, deviation(value)); }, { focus: 'keyboard' });
   open.addEventListener('keydown', (event) => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open.click(); } });
   return { element, show, markInvalid(invalid) { if (invalid) open.setAttribute('aria-invalid', 'true'); else open.removeAttribute('aria-invalid'); } };
 }

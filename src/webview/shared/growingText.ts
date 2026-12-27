@@ -1,3 +1,5 @@
+import { bindHoverPopup, hoverText } from './hoverPopup';
+
 /** Text boxes that are as high as their text: from one line up to this many, then they scroll. */
 export const GROWING_TEXT_LINES = 10;
 
@@ -40,15 +42,16 @@ function trackPointer(): void {
   for (const event of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(event, release, true); window.addEventListener('blur', release);
 }
 
-/** A textarea in a table cell: one line ending in "…", with the whole text as its tooltip, and as high as its text while it has the keyboard. */
+/** A textarea in a table cell: one line ending in "…", with the whole text in a popup where it is cut off, and as high as its text while it has the keyboard. */
 export function growingCell(input: HTMLTextAreaElement): HTMLElement {
   const cell = document.createElement('div'); cell.className = 'growing-cell';
   const line = document.createElement('span'); line.className = 'growing-line'; line.setAttribute('aria-hidden', 'true');
-  const show = () => { line.textContent = input.value; input.title = input.value; };
+  const show = () => { line.textContent = input.value; };
   for (const event of ['input', 'change', 'blur']) input.addEventListener(event, show);
   // Scrolled to its caret while it was edited: the one line starts with the text again.
   const close = () => { if (document.activeElement === input) return; input.classList.remove('is-open'); input.scrollTop = 0; };
   trackPointer(); input.addEventListener('focus', () => { input.classList.add('is-open'); });
   input.addEventListener('blur', () => { if (pressed) closing.add(close); else close(); });
+  bindHoverPopup(cell, (popup) => !input.classList.contains('is-open') && (line.scrollWidth > line.clientWidth || input.value.includes('\n')) && hoverText(popup, input.value));
   cell.append(growingText(input), line); show(); return cell;
 }

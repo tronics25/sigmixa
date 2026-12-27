@@ -23,6 +23,7 @@ import { appendOrStop, asOneStep, bindDefinitionHistory, freeName, joinsOneStep,
 import { EditHistory, TypingSteps } from '../../core/manual/editHistory';
 import { bindDefinitionRowMenu, connectRowClipboard, type DefinitionRowActions } from './definitionRowMenu';
 import { el, renderSignalLabels } from './valueLabelGrid';
+import { bindHoverPopup, hoverText } from '../shared/hoverPopup';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { diagnosticText } from '../../shared/diagnosticText';
 import { stepperButtons } from '../shared/numberStepper';
@@ -1075,14 +1076,14 @@ function signalNameInput(signal: ManualSignalDefinition): HTMLElement {
   }, 'name', signalColumns(), '.signal-header,.signal-row');
   const toggle = iconButton('symbol-enum', '', () => { expandedLabelsId = expandedLabelsId === signal.id ? undefined : signal.id; render(); });
   toggle.classList.add('value-label-toggle'); toggle.setAttribute('aria-expanded', String(expandedLabelsId === signal.id)); updateLabelToggle(toggle, signal);
+  bindHoverPopup(toggle, (popup) => hoverText(popup, toggle.getAttribute('aria-label') ?? ''), { focus: 'keyboard' });
   wrap.append(input, toggle); return wrap;
 }
 function updateLabelToggle(toggle: HTMLElement, signal: ManualSignalDefinition): void {
   const count = Object.keys(signal.valueLabels ?? {}).length;
   toggle.classList.toggle('has-labels', !!signal.labelSource || count > 0);
   const source = signal.labelSource ? ' · ' + signal.labelSource.table : '';
-  toggle.title = t(`Value labels: ${count}${source}`, `値ラベル: ${count}件${source}`);
-  toggle.setAttribute('aria-label', toggle.title);
+  toggle.title = ''; toggle.setAttribute('aria-label', t(`Value labels: ${count}${source}`, `値ラベル: ${count}件${source}`));
 }
 function signalCommentInput(signal: ManualSignalDefinition): HTMLElement {
   const input = el('textarea'); input.value = signal.comment ?? ''; input.setAttribute('aria-label', t(`Comment for ${signal.name}`, `${signal.name}のコメント`));

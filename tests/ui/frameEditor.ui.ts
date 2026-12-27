@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { host, Uri } from './vscodeHost';
 import { start } from './check';
 import type { Harness } from './harness';
@@ -60,7 +60,7 @@ test('comments: the Frame\'s in its card, a Signal\'s in the last column; nothin
     await labels(page, 'Gear').click(); await speed.focus();
     // Enter goes to the next row and replaces nothing; Esc puts back.
     await page.keyboard.press('Enter'); await until(() => comment(page, 'CoolantTemp').evaluate((item) => item === document.activeElement), 'the next comment'); assert.equal(await speed.inputValue(), tall); assert.equal((await row(page, 'EngineSpeed').boundingBox())!.height, own!.height);
-    assert.equal(await speed.getAttribute('title'), tall); assert.equal(await row(page, 'EngineSpeed').locator('.growing-line').evaluate((item) => item.scrollWidth > item.clientWidth && getComputedStyle(item).textOverflow === 'ellipsis'), true);
+    await hovers(page, row(page, 'EngineSpeed').locator('.growing-cell'), tall); assert.equal(await popup(page).count(), 0); assert.equal(await row(page, 'EngineSpeed').locator('.growing-line').evaluate((item) => item.scrollWidth > item.clientWidth && getComputedStyle(item).textOverflow === 'ellipsis'), true);
     await page.keyboard.type('gone'); await page.keyboard.press('Escape'); assert.equal(await comment(page, 'CoolantTemp').inputValue(), '');
     await page.keyboard.press('Shift+Enter'); await until(() => speed.evaluate((item) => item === document.activeElement), 'back'); await speed.fill('Speed');
     await harness.waitFor(() => signalOf(harness, 'EngineStatus', 'EngineSpeed').comment === 'Speed' && frameOf(harness, 'EngineStatus').comment === 'Status of the engine' && signalOf(harness, 'EngineStatus', 'CoolantTemp').comment === undefined, 'saved');
@@ -111,6 +111,15 @@ test('an independent Signal is only named among the Signals that use a value tab
   } finally { host.answer = undefined; await harness.close(); }
 });
 
+const popup = (page: Page) => page.locator('#hover-popup');
+/** Moves the real mouse there and reads what the page shows: a `title` alone would not do, a webview may never draw it. */
+async function hovers(page: Page, target: Locator, expected: string): Promise<void> {
+  await page.mouse.move(2, 2); await until(async () => await popup(page).count() === 0, 'no popup before'); const box = (await target.boundingBox())!; await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 3 });
+  await popup(page).waitFor({ state: 'visible', timeout: 3000 }); assert.equal(await popup(page).innerText(), expected);
+  const shown = (await popup(page).boundingBox())!; const view = page.viewportSize()!; assert.ok(shown.width > 20 && shown.height > 10 && shown.x >= 0 && shown.y >= 0 && shown.x + shown.width <= view.width && shown.y + shown.height <= view.height, 'inside the page');
+  await page.mouse.move(2, 2); await until(async () => await popup(page).count() === 0, 'gone');
+}
+
 /** ETC2 with 03 in its CAN ID, sent by Engine, which has 05. */
 const MISMATCH = (() => { const id = (0x18f00503 | 0x80000000) >>> 0; return ['BU_: Engine Trans', `BO_ ${id} ETC2: 8 Engine`, ' SG_ Gear : 0|8@1+ (1,0) [0|255] "" Trans', 'BA_DEF_ BU_  "NmStationAddress" HEX 0 255;', 'BA_DEF_ BO_  "VFrameFormat" ENUM  "StandardCAN","ExtendedCAN","reserved","J1939PG";', 'BA_ "NmStationAddress" BU_ Engine 5;', 'BA_ "NmStationAddress" BU_ Trans 6;', `BA_ "VFrameFormat" BO_ ${id} 3;`]; })();
 
@@ -119,12 +128,18 @@ test('a CAN ID that does not fit its node: the field warns, and choosing the nod
   try {
     await importNew(harness, MISMATCH); const page = await openFrame(harness, 'ETC2'); await page.setViewportSize({ width: 1400, height: 700 }); const field = page.locator('.menu-select'); const warning = field.locator('.signal-warning');
     const id = () => (frameOf(harness, 'ETC2').canId as unknown as number).toString(16).toUpperCase(); const text = () => field.locator('span').first().innerText(); const ticked = () => page.getByRole('menuitemcheckbox', { checked: true }).allInnerTexts().then((items) => items.map((item) => item.trim()));
-    assert.equal(id(), '18F00503'); assert.equal(await text(), 'Engine (03)'); assert.equal(await warning.isVisible(), true); assert.equal(await warning.getAttribute('title'), 'CAN ID の SA は 03 です。NODES の Engine の SA は 05 です。');
+    assert.equal(id(), '18F00503'); assert.equal(await text(), 'Engine (03)'); assert.equal(await warning.isVisible(), true); const reason = 'CAN ID の SA は 03 です。NODES の Engine の SA は 05 です。';
+    // Read from the page as shown, wherever the mouse is on the field, and with the keyboard; no native title beside it.
+    await hovers(page, warning, reason); await hovers(page, field.locator('span').first(), reason); await hovers(page, page.locator('.frame-sender-field>span'), reason); assert.equal(await field.getAttribute('title'), ''); assert.equal(await page.locator('.frame-sender-field [title]:not([title=""])').count(), 0);
+    await page.locator('.identity-pgn input, input').first().focus(); for (let step = 0; step < 6 && !await field.evaluate((item) => item === document.activeElement); step++) await page.keyboard.press('Tab');
+    await until(async () => await popup(page).count() === 1, 'the reason with the keyboard'); assert.equal(await popup(page).innerText(), reason); await page.keyboard.press('Escape'); assert.equal(await popup(page).count(), 0);
+    await hovers(page, page.locator('.value-label-toggle').first(), '値ラベル: 0件');
     const style = await page.addStyleTag({ content: `html{${THEMES.dark}}` }); mkdirSync(path.join(repository, 'work', 'frame-editor-ui'), { recursive: true });
     await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch.png'), clip: { x: 0, y: 0, width: 700, height: 230 } });
-    await field.click(); assert.deepEqual(await ticked(), ['Engine (03)']); await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch-menu.png') });
+    await field.hover(); await popup(page).waitFor(); await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch-hover.png'), clip: { x: 0, y: 0, width: 700, height: 230 } });
+    await field.click(); assert.equal(await popup(page).count(), 0); assert.deepEqual(await ticked(), ['Engine (03)']); await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', '9-mismatch-menu.png') });
     await page.getByRole('menuitemcheckbox', { name: 'Engine (05)', exact: true }).click(); await harness.waitFor(() => id() === '18F00505', 'the address of the node'); assert.deepEqual(await ticked(), ['Engine (05)']); await page.keyboard.press('Escape');
-    assert.equal(await text(), 'Engine (05)'); assert.equal(await warning.isVisible(), false); await style.evaluate((element) => element.remove());
+    assert.equal(await text(), 'Engine (05)'); assert.equal(await warning.isVisible(), false); await page.mouse.move(2, 2); await field.hover(); await harness.settle(400); assert.equal(await popup(page).count(), 0, 'nothing to explain'); await style.evaluate((element) => element.remove());
   } finally { host.answer = undefined; await harness.close(); }
 });
 
