@@ -1,11 +1,11 @@
 import { frameIdText } from '../frame/frameTags';
-import { j1939MatchKey } from '../frame/j1939';
+import { j1939Pgn, j1939Sources, matchesByPgn, nodeAddresses, sourcesOverlap } from '../frame/j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 import { frameKey, groupChain, resolveGroupProject } from './analysisGroups';
 import { networkOf, networksMeet, projectNetworks, type ProjectNetwork } from './networks';
 import type { SigMixaProject } from './schema';
 
-/** Two Frames of which a received frame could be either: the same CAN ID, or the same PGN and source, on one channel. */
+/** Two Frames of which a received frame could be either: the same CAN ID, or the same PGN from a source of both, on one channel. */
 export interface FrameConflict {
   readonly kind: 'canId' | 'pgn';
   /** The group whose logs both apply to, or undefined for the workspace. */
@@ -20,7 +20,7 @@ export interface FrameConflict {
  * the one above it.
  */
 export function frameConflicts(project: SigMixaProject): FrameConflict[] {
-  const found: FrameConflict[] = [];
+  const found: FrameConflict[] = []; const addresses = nodeAddresses(project.database?.nodes);
   const isPlugin = (frame: ManualFrameDefinition) => frame.origin?.type === 'plugin';
   for (const place of [undefined, ...(project.analysisGroups ?? []).map((group) => group.id)]) {
     const chain = groupChain(project, place); const resolved = resolveGroupProject(project, place); const networks = projectNetworks(resolved);
@@ -35,12 +35,12 @@ export function frameConflicts(project: SigMixaProject): FrameConflict[] {
         const sameLevel = ownSet.has(pair[0]) && ownSet.has(pair[1]);
         // The channels of a group can bring together two Frames that both come from above it.
         const meets = isPlugin(pair[0]) || isPlugin(pair[1]) || one.id === other.id ? sameLevel : networksMeet(one, other);
-        if (!meets || kind === 'pgn' && frameKey(pair[0]) === frameKey(pair[1])) continue;
+        if (!meets || kind === 'pgn' && (frameKey(pair[0]) === frameKey(pair[1]) || !sourcesOverlap(j1939Sources(pair[0], addresses), j1939Sources(pair[1], addresses)))) continue;
         found.push({ kind, place, frames: pair, networks: [one, other] });
       }
     };
     compare('canId', (frame) => Number.isInteger(frame.canId) ? frameKey(frame) : undefined);
-    compare('pgn', j1939MatchKey);
+    compare('pgn', (frame) => matchesByPgn(frame) && Number.isInteger(frame.canId) ? `${j1939Pgn(frame.canId)}` : undefined);
   }
   return found;
 }

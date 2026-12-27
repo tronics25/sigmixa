@@ -1825,9 +1825,10 @@ function workerSpec(all: FrameDefinitions, pluginHost: PluginHost | undefined, o
   const signals = definitions.flatMap((frame) => [...frame.signals, ...(frame.derivedSignals ?? [])].map((signal) => ({ signal, definition: signalDefinitionFor(frame, signal) })));
   const series = signals.map((item) => item.definition);
   const concrete = definitions.flatMap((definition, index) => j1939TemplateOf(definition) ? [index] : []);
+  const sources = definitions.flatMap((definition, index) => { const list = all.sources.get(definition); return list ? [[index, list] as const] : []; });
   const layers = all.layers(new Map(definitions.map((definition, index) => [definition, index])));
   return { owner: {}, accepts, version: all.version, definitions: all, pluginHost, series, names: signals.map((item) => item.signal.name), numbers: new WeakMap(),
-    spec: { definitions, signalIds: series.map((item) => item.id), pluginKeys: pluginHost?.boundCanKeys() ?? [], ...(concrete.length ? { concrete } : {}), ...(layers ? { layers } : {}) } };
+    spec: { definitions, signalIds: series.map((item) => item.id), pluginKeys: pluginHost?.boundCanKeys() ?? [], ...(concrete.length ? { concrete } : {}), ...(sources.length ? { sources } : {}), ...(layers ? { layers } : {}) } };
 }
 /** The state a decode writes to (see `RawLogDocument.decodeInto`). */
 interface DecodeTarget {

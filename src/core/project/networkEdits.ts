@@ -1,7 +1,7 @@
 import { parseAttributeValue } from '../dbc/attributeEditing';
 import { DBC_SOURCE_ENCODINGS } from '../dbc/database';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
-import { j1939MatchKey } from '../frame/j1939';
+import { j1939Pgn, matchesByPgn } from '../frame/j1939';
 import { frameKey, sharedSignalIds } from './analysisGroups';
 import { conflictKey, frameConflicts, newFrameConflicts, type FrameConflict } from './networkConflicts';
 import { compactNetwork, networkFrames, networkMisfit, networkNameKey, networkOf, projectNetworks, withFrameNetwork, withNetworks, type NetworkMisfit, type ProjectNetwork } from './networks';
@@ -55,7 +55,7 @@ export function moveFramesToNetwork(project: SigMixaProject, frameIds: ReadonlyS
  */
 function relatedFrames(project: SigMixaProject, chosen: readonly ManualFrameDefinition[]): SigMixaProject {
   const keysOf = (frame: ManualFrameDefinition): string[] => {
-    const pgn = j1939MatchKey(frame); const keys = [`c${frameKey(frame)}`, `i${frame.id}`]; if (pgn !== undefined) keys.push(`p${pgn}`);
+    const keys = [`c${frameKey(frame)}`, `i${frame.id}`]; if (matchesByPgn(frame)) keys.push(`p${j1939Pgn(frame.canId)}`);
     for (const signal of frame.signals) keys.push(`s${signal.id}`);
     for (const signal of frame.derivedSignals ?? []) keys.push(`s${signal.id}`);
     return keys;

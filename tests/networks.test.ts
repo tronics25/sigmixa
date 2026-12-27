@@ -14,7 +14,7 @@ import { emptyProject, parseProjectJson, serializeProject, type AnalysisGroup, t
 
 const frame = (id: string, canId: number, networkId?: string, more: Partial<ManualFrameDefinition> = {}): ManualFrameDefinition =>
   ({ id, name: id, canId, extended: canId > 0x7ff, frameLength: 8, signals: [], ...(networkId ? { networkId } : {}), ...more });
-const pgn = (id: string, canId: number, networkId?: string, source?: number) => frame(id, canId, networkId, { j1939: true, ...(source === undefined ? {} : { j1939Source: source }) });
+const pgn = (id: string, canId: number, networkId?: string) => frame(id, canId, networkId, { j1939: true });
 const network = (id: string, channels: number[] = [], attributes?: ProjectNetwork['attributes']): ProjectNetwork => ({ id, name: id.toUpperCase(), ...(channels.length ? { channels } : {}), ...(attributes ? { attributes } : {}) });
 const project = (networks: ProjectNetwork[], frames: ManualFrameDefinition[] = [], groups: Partial<AnalysisGroup>[] = []): SigMixaProject => ({ ...emptyProject(), networks, frames,
   ...(groups.length ? { analysisGroups: groups.map((group) => ({ id: 'G', name: 'G', folder: 'G', sourcePaths: [], frames: [], ...group }) as AnalysisGroup) } : {}) });
@@ -57,7 +57,7 @@ test('channels are written as "1, 3"; empty is every channel', () => {
 
 test('a received frame gets the network that names its channel first, then the one for every channel; within each: CAN ID, PGN with source, PGN', () => {
   const id = 0x0cf00400;
-  const frames = [pgn('a-any', 0x18f004fe, 'a'), pgn('a-src', 0x0cf00400, 'a', 0), frame('b-id', id, 'b'), frame('b-std', 0x100, 'b'), frame('a-std', 0x100, 'a'), frame('b-only', 0x200, 'b')];
+  const frames = [pgn('a-any', 0x18f004fe, 'a'), pgn('a-src', 0x0cf00400, 'a'), frame('b-id', id, 'b'), frame('b-std', 0x100, 'b'), frame('a-std', 0x100, 'a'), frame('b-only', 0x200, 'b')];
   const set = new FrameDefinitions(project([network('a', [1, 3]), network('b')], frames));
   const found = (canId: number, extended: boolean, channel: number) => set.lookup(canId, extended, channel)?.name;
   assert.equal(found(0x100, false, 1), 'a-std'); assert.equal(found(0x100, false, 3), 'a-std'); assert.equal(found(0x100, false, 2), 'b-std');

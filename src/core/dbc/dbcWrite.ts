@@ -1,5 +1,5 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
-import { j1939CanId, j1939Pgn, j1939Priority, matchesByPgn } from '../frame/j1939';
+import { matchesByPgn } from '../frame/j1939';
 import { parseValueLabelRaw, validateFrameDefinition, type DbcAttributes, type DbcAttributeValue, type ManualFrameDefinition, type ManualSignalDefinition } from '../manual/manualDefinition';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcDatabase } from './database';
 import { busTypeAllowsFd } from '../project/networks';
@@ -60,9 +60,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   for (const frame of frames) {
     const validation = validateFrameDefinition(frame);
     if (!validation.valid) { diagnostics.push(...validation.diagnostics); continue; }
-    // A source-specific J1939 Frame carries its source in the CAN ID; any source keeps the CAN ID as it is.
-    const canId = matchesByPgn(frame) && frame.j1939Source !== undefined ? j1939CanId(j1939Priority(frame.canId), j1939Pgn(frame.canId), frame.j1939Source, frame.canId) : frame.canId;
-    const dbcId = frame.extended ? canId + 0x80000000 : canId;
+    const dbcId = frame.extended ? frame.canId + 0x80000000 : frame.canId;
     const name = frameName(frame.name, `Frame_${frame.canId.toString(16).toUpperCase()}`);
     nameAttribute('BO_', `${dbcId}`, LONG_SYMBOL.frame, name);
     const signalName = namer(frame.signals.map((signal) => signal.name)); const signalNames = new Map<string, string>();
@@ -176,8 +174,6 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
       if (name !== undefined) attributeLine('BO_', `${dbcId}`, 'GenMsgSendType', name);
     }
     if (writeFormats) attributeLine('BO_', `${dbcId}`, 'VFrameFormat', dbcFrameFormat(frame));
-    if (matchesByPgn(frame) && frame.j1939Source !== undefined) attributeLine('BO_', `${dbcId}`, J1939_SOURCE, frame.j1939Source,
-      () => ({ name: J1939_SOURCE, objectType: 'BO_', valueType: 'INT', minimum: -1, maximum: 255, default: -1 }));
     if (frame.tags?.length) attributeLine('BO_', `${dbcId}`, FRAME_TAGS, frame.tags.join(','), () => ({ name: FRAME_TAGS, objectType: 'BO_', valueType: 'STRING', default: '' }));
     for (const signal of frame.signals) {
       const target = `${dbcId} ${signalNames.get(signal.id)}`;

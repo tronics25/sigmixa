@@ -31,6 +31,8 @@ export type FrameEditorToWebview =
   | { readonly type: 'tags'; readonly tags: readonly string[]; readonly knownTags: readonly string[] }
   /** The Frame's network as saved now, when it was changed elsewhere (undefined: the first one). */
   | { readonly type: 'network'; readonly networkId?: string }
+  /** The Frame's CAN ID as saved now, when it followed a node's new source address. */
+  | { readonly type: 'canId'; readonly from: number; readonly to: number }
   | { readonly type: 'focusSignal'; readonly id: string }
   | { readonly type: 'tableRenamed'; readonly from: string; readonly to: string }
   | { readonly type: 'tableDeleted'; readonly name: string; readonly values: Readonly<Record<string, string>> }

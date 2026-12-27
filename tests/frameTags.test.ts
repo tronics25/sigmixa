@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { frameIdText, frameKind, frameNodes, mergeTags, normalizeTags, parseTag, TAGS_PER_FRAME_LIMIT, TAG_LENGTH_LIMIT, usedTags, withTags } from '../src/core/frame/frameTags';
+import { frameSenders, parseSourceAddress, senderText, toggleSender, withoutSender, withSourceAddress } from '../src/core/frame/frameSenders';
 import { emptyProject, migrateProject, serializeProject } from '../src/core/project/schema';
 import { manualAnalysisDelta } from '../src/core/project/analysisDelta';
 import { exportDbc, importDbc } from '../src/core/dbc/dbc';
@@ -19,10 +20,10 @@ test('a Frame kind and ID come from its own ID settings alone', () => {
 test('sending nodes: the source of a PGN first, each node once', () => {
   const nodes = new Map([[0, 'Engine']]); const of = (address: number) => nodes.get(address);
   assert.deepEqual(frameNodes(frame({ transmitter: 'A', extraTransmitters: ['B', 'A'] }), of), ['A', 'B']);
-  assert.deepEqual(frameNodes(pgn({ j1939Source: 0, transmitter: 'Engine' }), of), ['Engine']);
-  assert.deepEqual(frameNodes(pgn({ j1939Source: 0 })), ['SA 00']);
-  assert.deepEqual(frameNodes(pgn({ j1939Source: 0x21, transmitter: 'Engine' }), of), ['SA 21', 'Engine']);
-  assert.deepEqual(frameNodes(frame({ j1939Source: 0 }), of), [], 'a source counts only for a PGN');
+  assert.deepEqual(frameNodes(pgn({ canId: 0x18f00400, transmitter: 'Engine' }), of), ['Engine']);
+  assert.deepEqual(frameNodes(pgn({ canId: 0x18f00400 })), ['SA 00']);
+  assert.deepEqual(frameNodes(pgn({ canId: 0x18f00421, transmitter: 'Gateway' }), of), ['Gateway']);
+  assert.deepEqual(frameNodes(frame({ canId: 0x18f00400, extended: true }), of), [], 'a source counts only for a PGN');
 });
 
 test('tags: trimmed, on one line, each once, without commas and within the limits', () => {
@@ -83,4 +84,24 @@ test('replacing a Frame by the one of a DBC keeps its tags, then adds those of t
   // A DBC with more than a Frame can have, written elsewhere.
   const text = exportDbc([frame({ tags: ['t'] })], {}).text.replace(/(BA_ "SigMixaTags" BO_ \d+ )".*";/, `$1"${names('t', 22).join(',')}";`); const read = importDbc(text);
   assert.deepEqual(read.frames[0].tags, names('t', 20)); assert.match(read.diagnostics.find((item) => item.code === 'DBC_FRAME_TAGS_LIMIT')?.message ?? '', /: t20, t21\.$/);
+});
+
+test('the sending node field: nodes with their source addresses, an address alone, and what choosing them does to the CAN ID', () => {
+  const nodes = [{ name: 'Engine', attributes: { NmStationAddress: 0 } }, { name: 'Trans', attributes: { NmStationAddress: 3 } }, { name: 'Gateway' }];
+  const text = (item: ManualFrameDefinition) => frameSenders(item, nodes).map(senderText).join(', ');
+  const make = (source: number, ...names: string[]) => pgn({ canId: 0x0cf00400 | source, transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined });
+  assert.deepEqual([make(0, 'Engine'), make(0xfe, 'Engine', 'Trans'), make(0xfe), make(0xfe, 'Gateway'), make(0x21, 'Gateway'), make(0x21), make(0), make(0, 'Engine', 'Gateway')].map(text),
+    ['Engine (00)', 'Engine (00), Trans (03)', '', 'Gateway', 'Gateway (21)', 'SA 21', 'Engine (00)', 'Engine (00), Gateway']);
+  assert.equal(text(frame({ transmitter: 'Engine' })), 'Engine', 'only the name on a CAN ID Frame');
+  const after = (item: ManualFrameDefinition, patch: Partial<ManualFrameDefinition>) => { const next = { ...item, ...patch }; return [text(next), (next.canId & 0xff).toString(16)]; };
+  const toggled = (item: ManualFrameDefinition, name: string) => after(item, toggleSender(item, nodes, name)); const typed = (item: ManualFrameDefinition, address: number) => after(item, withSourceAddress(item, nodes, address));
+  assert.deepEqual(toggled(make(0xfe), 'Trans'), ['Trans (03)', '3']); assert.deepEqual(toggled(make(0, 'Engine'), 'Trans'), ['Engine (00), Trans (03)', '0']);
+  assert.deepEqual(toggled(make(0, 'Engine', 'Trans'), 'Engine'), ['Trans (03)', '3']); assert.deepEqual(toggled(make(0, 'Engine'), 'Engine'), ['', 'fe']);
+  assert.deepEqual(toggled(make(0), 'Engine'), ['', 'fe'], 'shown by the address of the CAN ID, taken out'); assert.deepEqual(toggled(make(0), 'Gateway'), ['Engine (00), Gateway', '0']);
+  assert.deepEqual(toggled(make(0x21), 'Gateway'), ['Gateway (21)', '21']); assert.deepEqual(toggled(make(0, 'Engine', 'Gateway'), 'Engine'), ['Gateway', 'fe'], 'the address went with its node');
+  assert.deepEqual(typed(make(0, 'Engine'), 0x21), ['SA 21', '21'], 'in place of the node that had another'); assert.deepEqual(typed(make(0xfe, 'Gateway'), 0x21), ['Gateway (21)', '21']);
+  assert.deepEqual(typed(make(0xfe), 3), ['Trans (03)', '3']); assert.deepEqual(typed(make(0x21), 0), ['Engine (00)', '0']); assert.deepEqual(typed(make(0, 'Engine'), 0xfe), ['', 'fe']);
+  assert.deepEqual(after(make(0, 'Engine', 'Trans'), withoutSender(make(0, 'Engine', 'Trans'))), ['', 'fe']);
+  const standard = frame({ canId: 0x2a0, transmitter: 'Engine' }); assert.equal({ ...standard, ...withoutSender(standard) }.canId, 0x2a0, 'the CAN ID of another Frame stays');
+  assert.deepEqual(['21', '0x0', ' fe ', '100', 'g', ''].map(parseSourceAddress), [0x21, 0, 0xfe, undefined, undefined, undefined]);
 });

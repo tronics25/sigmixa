@@ -395,7 +395,6 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
     ...optional('networkId', typeof frame.networkId === 'string' && frame.networkId ? frame.networkId : undefined),
     ...optional('canFd', frame.canFd === true ? true : undefined),
     ...optional('j1939', frame.j1939 === true ? true : undefined),
-    ...optional('j1939Source', Number.isInteger(frame.j1939Source) && (frame.j1939Source as number) >= 0 && (frame.j1939Source as number) <= 0xff ? frame.j1939Source as number : undefined),
     ...optional('signalGroups', Array.isArray(frame.signalGroups) ? frame.signalGroups.flatMap((item): ManualSignalGroup[] => {
       const group = record(item); const signalIds = stringList(group.signalIds);
       return typeof group.name === 'string' && signalIds ? [{ name: group.name, repetitions: finite(group.repetitions) ?? 1, signalIds }] : [];

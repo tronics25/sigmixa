@@ -2,7 +2,7 @@ import type { CanFrame } from '../../core/frame/canFrame';
 import { createManualDecodeContext, decodeManualDerived, decodeManualFrame, decodeManualSignals, derivedBeforeFilter } from '../../core/manual/manualDecoder';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import type { DefinitionLayer } from '../../core/frame/definitionSet';
-import { indexJ1939, matchJ1939, type J1939Index } from '../../core/frame/j1939';
+import { indexJ1939, matchesOwnId, matchJ1939, type J1939Index } from '../../core/frame/j1939';
 import { unpackFrame, type PackedFrames, type PackedSignals } from './packedFrames';
 
 /**
@@ -15,6 +15,8 @@ export interface DecodeSpec {
   readonly pluginKeys: readonly string[];
   /** Definitions made for one CAN ID from a J1939 definition (by their place in `definitions`): not matched by PGN. */
   readonly concrete?: readonly number[];
+  /** The source addresses of J1939 definitions (by their place in `definitions`) that do not match any source. */
+  readonly sources?: readonly (readonly [place: number, sources: readonly number[]])[];
   /** Which definitions apply on which channels, when networks name channels; absent: all of them on every channel. */
   readonly layers?: readonly DefinitionLayer[];
 }
@@ -46,9 +48,10 @@ export class ChunkDecoder {
   constructor(spec: DecodeSpec) {
     for (const definition of spec.definitions) this.alone.set(definition, decodesAlone(definition));
     const concrete = new Set(spec.concrete ?? []);
+    const sources = new Map((spec.sources ?? []).map(([place, list]) => [spec.definitions[place], list]));
     const layer = (places: readonly number[]): Layer => ({
-      definitions: new Map(places.map((place) => { const definition = spec.definitions[place]; return [key(definition.canId, definition.extended), definition]; })),
-      pgns: indexJ1939(places.filter((place) => !concrete.has(place)).map((place) => spec.definitions[place])),
+      definitions: new Map(places.flatMap((place) => { const definition = spec.definitions[place]; return concrete.has(place) || matchesOwnId(definition, sources.get(definition)) ? [[key(definition.canId, definition.extended), definition] as const] : []; })),
+      pgns: indexJ1939(places.filter((place) => !concrete.has(place)).map((place) => spec.definitions[place]), (definition) => sources.get(definition)),
     });
     const common = spec.layers?.find((item) => !item.channels);
     this.rest = layer(common ? common.definitions : spec.definitions.map((_, index) => index));

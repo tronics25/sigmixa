@@ -1,5 +1,6 @@
 import { overrideTemplate, resolveGroupProject, sharedSignalIds, updateGroup } from '../../core/project/analysisGroups';
 import type { SigMixaProject } from '../../core/project/schema';
+import type { changedCanIds } from '../../core/project/nodeSources';
 import { frameConflicts, newFrameConflicts } from '../../core/project/networkConflicts';
 import { busTypeAllowsFd, busTypeOf, isFdFrame, networkMisfit, networkOf, networkOnChannel, projectNetworks, withFrameNetwork, withNetworks } from '../../core/project/networks';
 import { conflictText } from './networkText';
@@ -113,6 +114,14 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   /** A deleted value table's Signals keep its labels as their own, in open editors too. */
   tableDeleted(name: string, values: Readonly<Record<string, string>>): void {
     for (const panel of this.panels.values()) void this.send(panel,{type:'tableDeleted',name,values});
+  }
+
+  /** CAN IDs that followed their nodes' source addresses: an open page takes over the one of its Frame, unless its ID was edited since. */
+  canIdsChanged(changes: ReturnType<typeof changedCanIds>): void {
+    for (const [panel, item] of this.shown) {
+      const change = changes.find((entry) => entry.frameId === item.frameId && entry.groupId === item.groupId);
+      if (change && !this.awaitingReady.has(panel)) void this.send(panel, { type: 'canId', from: change.from, to: change.to });
+    }
   }
 
   changeIdentity(edit: DefinitionIdentityEdit, mutate: (project: SigMixaProject) => SigMixaProject): Promise<void> {

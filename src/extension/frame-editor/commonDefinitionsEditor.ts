@@ -5,6 +5,7 @@ import type { FrameDefinitionEditor } from './frameDefinitionEditor';
 import { usesJ1939 } from '../../core/frame/j1939';
 import { isFdFrame, networkOf, projectNetworks, projectUsesJ1939, withGroupChannels } from '../../core/project/networks';
 import { applyDefinitionIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
+import { changedCanIds } from '../../core/project/nodeSources';
 import { EditHistory } from '../../core/manual/editHistory';
 import { answerClipboard } from './definitionClipboard';
 import type { SigMixaProject } from '../../core/project/schema';
@@ -164,6 +165,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
           if (message.type !== 'saveCommonRows') return applyCommonEdit(project, message);
           return applyCommonRows(project, edits, id => this.store.placeLabel(id) ?? id);
         });
+        this.frames.canIdsChanged(changedCanIds(base!, this.store.current));
         const tables = message.type === 'saveCommonRows' ? message.edits.flatMap(edit =>
           edit.type === 'saveTable' && edit.originalName && edit.originalName !== edit.name ? [[edit.originalName, edit.name] as const] : []) : [];
         for (const edit of unlinked) this.frames.tableDeleted(edit.name, edit.before);
@@ -269,6 +271,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       if (rename?.replacement !== undefined) {
         await this.frames.changeIdentity(redo ? rename : { target: { ...rename.target, name: rename.replacement }, replacement: rename.target.name }, swap);
       } else await this.store.update(swap);
+      this.frames.canIdsChanged(changedCanIds(from.project, target.project));
       for (const [before, after] of step.tables ?? []) this.frames.tableRenamed(redo ? before : after, redo ? after : before);
       this.history.replaceCurrent({ ...target, project: this.store.current });
       await respond(true, true);

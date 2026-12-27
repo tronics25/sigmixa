@@ -104,10 +104,8 @@ export interface ManualFrameDefinition {
   readonly canFd?: boolean;
   /** The network it belongs to; absent: the workspace's first one. */
   readonly networkId?: string;
-  /** Match a 29-bit identifier by J1939 parameter group in addition to exact CAN ID. */
+  /** Match a 29-bit identifier by J1939 parameter group, from the sources its nodes or its CAN ID give (`j1939Sources`). */
   readonly j1939?: boolean;
-  /** J1939: the source address (0–255) a frame must come from to match; absent: any source. */
-  readonly j1939Source?: number;
   /** DBC: SIG_GROUP_, by Signal ID so that renamed Signals stay in their group. */
   readonly signalGroups?: readonly ManualSignalGroup[];
   /** The user's own tags, for sorting Frames in lists (DBC: the attribute SigMixaTags). */
@@ -315,7 +313,6 @@ export function validateFrameDefinition(frame: ManualFrameDefinition): Validatio
   if (!frame.name.trim()) add('FRAME_NAME_REQUIRED', 'Frame name is required.');
   if (!Number.isInteger(frame.canId) || frame.canId < 0 || frame.canId > maxCanId) add('FRAME_CAN_ID_RANGE', `CAN ID must fit the ${frame.extended ? '29' : '11'}-bit range.`);
   if (usesJ1939(frame) && !frame.extended) add('FRAME_J1939_ID', 'J1939 PGN matching requires a 29-bit CAN ID.');
-  if (frame.j1939Source !== undefined && (!Number.isInteger(frame.j1939Source) || frame.j1939Source < 0 || frame.j1939Source > 0xff)) add('FRAME_J1939_SOURCE', 'Source address must be between 00 and FF.');
   if (usesJ1939(frame) && frame.canFd && frame.frameLength <= 8) add('FRAME_J1939_FORMAT', 'DBC cannot preserve J1939PG and short CAN FD as one Frame format.');
   if (!Number.isInteger(frame.frameLength) || !VALID_FRAME_LENGTHS.has(frame.frameLength)) add('FRAME_LENGTH_RANGE', 'Frame length must be a valid Classic CAN or CAN FD payload length.');
 

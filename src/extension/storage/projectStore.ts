@@ -6,6 +6,7 @@ import { clipViewKey, composeWorkspace, addedLogsOf, isAddedOnlyLogFileName, GRO
 import { findClip, type ClipRef, type LogMove } from '../../core/project/clipIdentity';
 import { projectNetworks } from '../../core/project/networks';
 import { decodeProjection } from '../../core/manual/manualDefinition';
+import { sourceSignature } from '../../core/project/analysisDelta';
 import { scanWorkspace } from './workspaceScan';
 import { t, errorText } from '../i18n';
 import { issuedLocation, SOURCE_SCHEME, sourceUri, type SourceLocation } from './sourceUri';
@@ -427,8 +428,8 @@ export class ProjectStore implements vscode.Disposable {
     const networks = projectNetworks(project).map(({ id, name, channels }) => ({ id, name, channels }));
     const nextFrameSignature = JSON.stringify([project.frames, groupDefinitions, networks]);
     if (nextFrameSignature !== this.frameSignature) { this.frameSignature = nextFrameSignature; this.frameRevisionValue++; }
-    // Comments, attributes and nodes of Frames (and the DBC database) do not change decoding: editing them does not analyze again.
-    const nextAnalysisSignature = JSON.stringify([project.frames.map(decodeProjection), groupDefinitions?.map((group) => ({ ...group, frames: group.frames.map(decodeProjection) })), project.plugins, project.pluginBindings, project.externalCsvSources, project.lookupTables, project.calculations, networks.map(({ id, channels }) => [id, channels])]);
+    // Comments, attributes and nodes of Frames (and the DBC database) do not change decoding, but for the source addresses of a PGN: editing them does not analyze again.
+    const nextAnalysisSignature = JSON.stringify([project.frames.map(decodeProjection), groupDefinitions?.map((group) => ({ ...group, frames: group.frames.map(decodeProjection) })), project.plugins, project.pluginBindings, project.externalCsvSources, project.lookupTables, project.calculations, networks.map(({ id, channels }) => [id, channels]), sourceSignature(project)]);
     if (nextAnalysisSignature !== this.analysisSignature) { this.analysisSignature = nextAnalysisSignature; this.analysisRevisionValue++; }
     this.project = project;
     this.revisionValue++;

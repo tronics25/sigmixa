@@ -72,8 +72,9 @@ export function showActionMenu(actions: readonly (ViewContextAction | null)[], l
   function headed(menu: HTMLElement, title: string): HTMLElement {
     const separator = document.createElement('div'); separator.setAttribute('role', 'separator');
     const heading = document.createElement('div'); heading.className = 'context-menu-heading'; heading.textContent = title; heading.setAttribute('aria-hidden', 'true');
-    const host = document.createElement('div'); host.setAttribute('role', 'group'); host.setAttribute('aria-label', title);
-    menu.append(separator, heading, host); return host;
+    // Entries that are all there is need no heading: the menu itself has the name.
+    const only = !menu.childElementCount; const host = document.createElement('div'); host.setAttribute('role', 'group'); host.setAttribute('aria-label', title);
+    menu.append(...(only ? [] : [separator, heading]), host); return host;
   }
   function addSection({ title }: ActionMenuSection): void {
     const { menu, buttons } = levels[0]; const host = headed(menu, title);

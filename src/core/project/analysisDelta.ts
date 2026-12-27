@@ -1,7 +1,7 @@
 import type { SigMixaProject } from './schema';
 import { decodeProjection, type ManualFrameDefinition } from '../manual/manualDefinition';
 import { projectNetworks } from './networks';
-import { usesJ1939 } from '../frame/j1939';
+import { j1939Sources, nodeAddresses, usesJ1939 } from '../frame/j1939';
 
 export interface ManualAnalysisDelta {
   readonly frameIds: ReadonlySet<string>;
@@ -17,11 +17,12 @@ export function manualAnalysisDelta(previous: SigMixaProject, next: SigMixaProje
     || JSON.stringify(previous.pluginBindings) !== JSON.stringify(next.pluginBindings)
     || JSON.stringify(previous.externalCsvSources) !== JSON.stringify(next.externalCsvSources)
     || pluginRoutingSignature(previous) !== pluginRoutingSignature(next)
-    || channelSignature(previous) !== channelSignature(next)) return undefined;
+    || channelSignature(previous) !== channelSignature(next)
+    || sourceSignature(previous) !== sourceSignature(next)) return undefined;
   const before = new Map(previous.frames.map((frame) => [frame.id, frame]));
   const after = new Map(next.frames.map((frame) => [frame.id, frame]));
   const frameIds = new Set<string>();
-  // Attribute assignments, nodes and Signal groups affect metadata. The decode projection keeps J1939 matching.
+  // Attribute assignments, nodes (but for their source addresses, above) and Signal groups affect metadata. The decode projection keeps J1939 matching.
   const decoded = (frame: ManualFrameDefinition | undefined) => JSON.stringify(frame && decodeProjection(frame));
   for (const id of new Set([...before.keys(), ...after.keys()])) if (decoded(before.get(id)) !== decoded(after.get(id))) frameIds.add(id);
   // Exact matches can displace a wildcard, so a change in a J1939 definition set can affect extra IDs in the log.
@@ -40,6 +41,12 @@ export function manualAnalysisDelta(previous: SigMixaProject, next: SigMixaProje
 /** Which network's Frames apply on which channel; nothing while no network names one. */
 function channelSignature(project: SigMixaProject): string {
   const networks = projectNetworks(project); return networks.some((network) => network.channels?.length) ? JSON.stringify(networks.map(({ id, channels }) => [id, channels ?? []])) : '';
+}
+
+/** Which sources the Frames matched by PGN are taken from: their nodes' addresses may change without the Frames. */
+export function sourceSignature(project: Pick<SigMixaProject, 'frames' | 'analysisGroups' | 'database'>): string {
+  const addresses = nodeAddresses(project.database?.nodes);
+  return JSON.stringify([project.frames, ...(project.analysisGroups ?? []).map((group) => group.frames)].map((frames) => frames.flatMap((frame) => usesJ1939(frame) ? [[frame.id, j1939Sources(frame, addresses)]] : [])));
 }
 
 function pluginRoutingSignature(project: SigMixaProject): string {

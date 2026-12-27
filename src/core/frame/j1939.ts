@@ -31,28 +31,62 @@ export function usesJ1939(frame: ManualFrameDefinition): boolean {
 /** A Frame matched by J1939 parameter group (a 29-bit J1939 definition). */
 export function matchesByPgn(frame: ManualFrameDefinition): boolean { return frame.extended && usesJ1939(frame); }
 
+/** The node attribute J1939 DBCs keep a node's source address in (Vector's J1939 template). */
+export const NODE_SOURCE_ADDRESS = 'NmStationAddress';
+type NodeList = readonly { readonly name: string; readonly attributes?: Readonly<Record<string, string | number>> }[] | undefined;
+/** The source address of each node that has one (the null address FE is none). */
+export function nodeAddresses(nodes: NodeList): ReadonlyMap<string, number> {
+  const result = new Map<string, number>();
+  for (const node of nodes ?? []) {
+    const value = node.attributes?.[NODE_SOURCE_ADDRESS]; const address = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN;
+    if (Number.isInteger(address) && address >= 0 && address <= 0xff && address !== J1939_ANY_SOURCE_ADDRESS && !result.has(node.name)) result.set(node.name, address);
+  }
+  return result;
+}
+/** The nodes that have a source address, by address (the first node of an address). */
+export function nodesBySourceAddress(nodes: NodeList): ReadonlyMap<number, string> {
+  const result = new Map<number, string>();
+  for (const [name, address] of nodeAddresses(nodes)) if (!result.has(address)) result.set(address, name);
+  return result;
+}
+
+/** The nodes that send a Frame, the first one first. */
+export function transmittersOf(frame: Pick<ManualFrameDefinition, 'transmitter' | 'extraTransmitters'>): string[] {
+  return [...new Set([frame.transmitter, ...(frame.extraTransmitters ?? [])].filter((name): name is string => !!name))];
+}
 /**
- * What two J1939 definitions must not share: the PGN with the same source, or with any source. A Frame that is not
- * matched by PGN has none.
+ * The source addresses a Frame matched by PGN must come from: those its sending nodes have now, else the one in its CAN ID.
+ * Undefined: any source (neither gives one, or the Frame is not matched by PGN). `addresses`: `nodeAddresses` of the project.
  */
-export function j1939MatchKey(frame: ManualFrameDefinition): string | undefined {
-  return matchesByPgn(frame) && Number.isInteger(frame.canId) ? `${j1939Pgn(frame.canId)}:${frame.j1939Source ?? '*'}` : undefined;
+export function j1939Sources(frame: ManualFrameDefinition, addresses: ReadonlyMap<string, number>): readonly number[] | undefined {
+  if (!matchesByPgn(frame)) return undefined;
+  const own = [...new Set(transmittersOf(frame).flatMap((name) => addresses.get(name) ?? []))];
+  if (own.length) return own;
+  const source = j1939SourceAddress(frame.canId);
+  return source === J1939_ANY_SOURCE_ADDRESS ? undefined : [source];
+}
+/** Whether two Frames of one PGN would claim the same received frame: both any source, or a source of both. A source comes before any source. */
+export function sourcesOverlap(left: readonly number[] | undefined, right: readonly number[] | undefined): boolean {
+  return left && right ? left.some((source) => right.includes(source)) : left === right;
 }
 
 /** Per PGN: the definition for any source and those for one source each; null where two claim the same place. */
 export interface J1939Entry { any?: ManualFrameDefinition | null; readonly sources: Map<number, ManualFrameDefinition | null> }
 export type J1939Index = ReadonlyMap<number, J1939Entry>;
 
-/** The J1939 definitions by PGN. Definitions made for one CAN ID from another (`concreteDefinition`) are left out. */
-export function indexJ1939(definitions: Iterable<ManualFrameDefinition>): J1939Index {
+/**
+ * The J1939 definitions by PGN and source, worked out once, so a received frame costs two lookups. Definitions made for one
+ * CAN ID from another (`concreteDefinition`) are left out.
+ */
+export function indexJ1939(definitions: Iterable<ManualFrameDefinition>, sourcesOf: (frame: ManualFrameDefinition) => readonly number[] | undefined): J1939Index {
   const index = new Map<number, J1939Entry>();
   for (const frame of definitions) {
     if (!matchesByPgn(frame) || templates.has(frame)) continue;
     const pgn = j1939Pgn(frame.canId);
     let entry = index.get(pgn); if (!entry) { entry = { sources: new Map() }; index.set(pgn, entry); }
-    const source = frame.j1939Source;
-    if (source === undefined) entry.any = entry.any === undefined ? frame : null;
-    else entry.sources.set(source, entry.sources.has(source) ? null : frame);
+    const sources = sourcesOf(frame);
+    if (!sources) entry.any = entry.any === undefined ? frame : null;
+    else for (const source of sources) entry.sources.set(source, entry.sources.has(source) ? null : frame);
   }
   return index;
 }
@@ -63,6 +97,10 @@ export function matchJ1939(index: J1939Index, canId: number): ManualFrameDefinit
   const specific = entry.sources.get(j1939SourceAddress(canId));
   if (specific !== undefined) return specific ?? undefined;
   return entry.any ?? undefined;
+}
+/** Whether a definition applies to its own CAN ID: not when its nodes send it from other sources. */
+export function matchesOwnId(frame: ManualFrameDefinition, sources: readonly number[] | undefined): boolean {
+  return !sources || sources.includes(j1939SourceAddress(frame.canId));
 }
 
 /** A concrete definition → the J1939 definition it was made from. */
@@ -95,46 +133,46 @@ export function concreteDefinition(template: ManualFrameDefinition, canId: numbe
   return definition;
 }
 
-const pgnIndexes = new WeakMap<ReadonlyMap<string, ManualFrameDefinition>, J1939Index>();
-/**
- * The definition of a received frame: its exact CAN ID, else (a 29-bit one) the J1939 definition of its PGN, made
- * concrete for this CAN ID and added to `definitions`, so later frames find it at once. A standard frame never matches
- * by PGN.
- */
-export function lookupFrameDefinition(definitions: Map<string, ManualFrameDefinition>,
-  canId: number, extended: boolean): ManualFrameDefinition | undefined {
-  const key = `${extended ? 'e' : 's'}:${canId}`;
-  const exact = definitions.get(key);
-  if (exact || !extended) return exact;
-  let pgn = pgnIndexes.get(definitions);
-  if (!pgn) { pgn = indexJ1939(definitions.values()); pgnIndexes.set(definitions, pgn); }
-  if (!pgn.size) return undefined;
-  const template = matchJ1939(pgn, canId); if (!template) return undefined;
-  const definition = concreteDefinition(template, canId);
-  definitions.set(key, definition);
-  return definition;
-}
+const canKey = (canId: number, extended: boolean) => `${extended ? 'e' : 's'}:${canId}`;
+/** Definitions of which a received frame gets one. Of two with one CAN ID the later counts, unless both are of one PGN from different sources. */
+export class FrameIndex {
+  /** By CAN ID; what the PGN gives for one is added when it is first met. */
+  private readonly exact = new Map<string, ManualFrameDefinition>();
+  private readonly pgns: J1939Index;
+  private readonly frames: ManualFrameDefinition[];
 
-/** The definition a 29-bit frame matches by PGN, without making it concrete (for a quick check). */
-export function pgnMatch(definitions: ReadonlyMap<string, ManualFrameDefinition>, canId: number): ManualFrameDefinition | undefined {
-  let pgn = pgnIndexes.get(definitions);
-  if (!pgn) { pgn = indexJ1939(definitions.values()); pgnIndexes.set(definitions, pgn); }
-  return pgn.size ? matchJ1939(pgn, canId) : undefined;
+  constructor(definitions: Iterable<ManualFrameDefinition>, sourcesOf: (frame: ManualFrameDefinition) => readonly number[] | undefined) {
+    const kept = new Map<string, ManualFrameDefinition[]>();
+    for (const frame of definitions) {
+      const key = canKey(frame.canId, frame.extended); const others = kept.get(key);
+      kept.set(key, others && matchesByPgn(frame) ? [...others.filter((other) => matchesByPgn(other) && !sourcesOverlap(sourcesOf(other), sourcesOf(frame))), frame] : [frame]);
+    }
+    this.frames = [...kept.values()].flat();
+    for (const frame of this.frames) if (matchesOwnId(frame, sourcesOf(frame))) this.exact.set(canKey(frame.canId, frame.extended), frame);
+    this.pgns = indexJ1939(this.frames, sourcesOf);
+  }
+
+  /** The definitions, then those made for one CAN ID so far. */
+  values(): ManualFrameDefinition[] { return [...new Set([...this.frames, ...this.exact.values()])]; }
+  /** The definition with exactly this CAN ID. */
+  own(canId: number, extended: boolean): ManualFrameDefinition | undefined { return this.exact.get(canKey(canId, extended)); }
+  /** Whether a 29-bit frame matches by PGN. */
+  matchesPgn(canId: number): boolean { return this.pgns.size > 0 && matchJ1939(this.pgns, canId) !== undefined; }
+
+  /**
+   * The definition of a received frame: its exact CAN ID, else (a 29-bit one) the J1939 definition of its PGN, made concrete
+   * for this CAN ID and kept, so later frames find it at once. A standard frame never matches by PGN.
+   */
+  lookup(canId: number, extended: boolean): ManualFrameDefinition | undefined {
+    const key = canKey(canId, extended); const exact = this.exact.get(key);
+    if (exact || !extended || !this.pgns.size) return exact;
+    const template = matchJ1939(this.pgns, canId); if (!template) return undefined;
+    const definition = concreteDefinition(template, canId); this.exact.set(key, definition);
+    return definition;
+  }
 }
 
 /** Two hexadecimal digits of a source address. */
 export function sourceAddressText(address: number): string { return address.toString(16).toUpperCase().padStart(2, '0'); }
 /** A PGN as written in the editor: hexadecimal, at least four digits ("F004"). */
 export function pgnText(pgn: number): string { return pgn.toString(16).toUpperCase().padStart(4, '0'); }
-
-/** The node attribute J1939 DBCs keep a node's source address in (Vector's J1939 template). */
-export const NODE_SOURCE_ADDRESS = 'NmStationAddress';
-/** The nodes that have a source address, by address (the first node of an address). */
-export function nodesBySourceAddress(nodes: readonly { readonly name: string; readonly attributes?: Readonly<Record<string, string | number>> }[] | undefined): ReadonlyMap<number, string> {
-  const result = new Map<number, string>();
-  for (const node of nodes ?? []) {
-    const value = node.attributes?.[NODE_SOURCE_ADDRESS]; const address = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN;
-    if (Number.isInteger(address) && address >= 0 && address <= 0xff && !result.has(address)) result.set(address, node.name);
-  }
-  return result;
-}

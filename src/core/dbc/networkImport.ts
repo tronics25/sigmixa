@@ -60,11 +60,12 @@ export function planDbcImport(project: SigMixaProject, imported: ImportedDbc, ta
   const network = target === existing ? filledNetwork(project, existing, imported) : target;
   const base = withNetworks(project, existing ? before.map((item) => item === existing ? network : item) : [...before, network]);
   const networks = projectNetworks(base);
+  const { shared } = splitDatabase(imported.database); const merged = mergeDbcDatabase(base.database, shared ?? {}, mode, sourceId);
   const placed = imported.frames.map((frame) => withFrameNetwork(frame, networks, network.id));
 
   const isImported = new Set(placed); const root = new Set(base.frames);
   const met = new Map<ManualFrameDefinition, Set<ManualFrameDefinition>>(); const blocked = new Set<ManualFrameDefinition>();
-  for (const { frames } of newFrameConflicts(base, { ...base, frames: [...base.frames, ...placed] })) {
+  for (const { frames } of newFrameConflicts(base, { ...base, database: merged.database satisfies SharedDatabase | undefined, frames: [...base.frames, ...placed] })) {
     const own = frames.find((frame) => isImported.has(frame)); const other = frames.find((frame) => !isImported.has(frame)); if (!own || !other) continue;
     met.set(own, (met.get(own) ?? new Set()).add(other));
     // A Plugin's Frame, and one of a group, stay as they are.
@@ -87,9 +88,7 @@ export function planDbcImport(project: SigMixaProject, imported: ImportedDbc, ta
     const { instead } = chosen[index]; if (!instead) { frames.push(frame); return; }
     const next = replaceDbcFrame(instead, frame, sourceId); diagnostics.push(...next.diagnostics); frames[place.get(instead)!] = next.frame;
   });
-  const { shared } = splitDatabase(imported.database);
   const conflicts = (items: readonly Diagnostic[]) => items.filter((item) => !NETWORK_DEFINITION.test(item.id));
-  const merged = mergeDbcDatabase(base.database, shared ?? {}, mode, sourceId);
   const { database: _previous, ...rest } = base;
   return {
     project: { ...rest, frames: frames.filter((frame) => frame !== undefined), ...(merged.database ? { database: merged.database satisfies SharedDatabase } : {}) },

@@ -6,8 +6,10 @@ import { sameDefault, applyAttributeDefinition, DEFINITION_PROBLEM_TEXT } from '
 import { applyCommonMetadata, insertAt } from '../../core/dbc/commonMetadata';
 import { parseValueLabelRaw, supportsLabelRaw } from '../../core/manual/manualDefinition';
 import { applyNetworks } from '../../core/project/networkEdits';
+import { newFrameConflicts } from '../../core/project/networkConflicts';
 import { projectNetworks } from '../../core/project/networks';
-import { networkErrorText } from './networkText';
+import { followNodeAddresses } from '../../core/project/nodeSources';
+import { conflictText, networkErrorText } from './networkText';
 import { t } from '../i18n';
 import type { LabelMessage, CommonRowEdit } from './labelProtocol';
 
@@ -30,6 +32,11 @@ export function applyCommonRows(project: SigMixaProject, edits: readonly CommonR
     const value = previous !== current && edit.value.default === previous ? { ...edit.value, default: current } : edit.value;
     next = applyCommonEdit(next, { ...edit, value, before });
   }
+  if (!edits.some(edit => edit.type === 'saveNode')) return next;
+  // A Frame matched by PGN is taken from the sources its nodes have: two of one PGN must not get the same.
+  next = followNodeAddresses(project, next);
+  const [conflict] = newFrameConflicts(project, next);
+  if (conflict) throw new Error(conflictText(conflict, placeLabel));
   return next;
 }
 

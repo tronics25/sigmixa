@@ -5,7 +5,7 @@ import { busTypeAllowsFd, busTypeOf, isFdFrame, networkMisfit, protocolAllowsPgn
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
-import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, nodesBySourceAddress, pgnText, sourceAddressText, usesJ1939 } from '../../core/frame/j1939';
+import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, j1939Sources, nodeAddresses, pgnText, usesJ1939 } from '../../core/frame/j1939';
 import { frameIdText, frameKind, mergeTags, withTags, type FrameKind } from '../../core/frame/frameTags';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
@@ -16,6 +16,7 @@ import { bitTile, BIT_TILE_STYLES } from './bitTile';
 import { field, headerFields, panelGroup } from '../shared/definitionField';
 import type { FrameNetwork, PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
 import { signalGroupFields } from './signalGroups';
+import { senderField } from './senderField';
 import { FRAME_TOP_STYLES, frameTagField, layoutFrameTop } from './frameTagField';
 import { attributeFields, chipField, commentField, keepChipEntries, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
 import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
@@ -134,6 +135,8 @@ function takeTags(theirs: readonly string[]): void {
 /** The title, the ID kind switch and the tags, above the card. */
 let frameTop: HTMLElement | undefined;
 const tagField = frameTagField(() => knownTags, (tags) => updateFrame({ tags: tags.length ? tags : undefined }), () => { if (frameTop?.isConnected) layoutFrameTop(frameTop); });
+/** The nodes that send the Frame, on its card: the same element through every redraw, as its menu stays open. */
+const sendingNode = senderField(() => frame, () => propertyCatalog.nodes, (patch) => { updateFrame(patch); refreshValidation(); });
 let renderedProperties = '';
 let restoringCell = false;
 let lastCellKey: string | undefined;
@@ -145,7 +148,7 @@ function propertySnapshot(): string {
   const direct = frame.signals.find(item => item.id === inspectedSignalId);
   if (direct) return JSON.stringify([direct, frame.multiplexing, frame.signals.map(item => [item.id, item.name])]);
   const derived = frame.derivedSignals?.find(item => item.id === inspectedSignalId);
-  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.j1939Source, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
+  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
 }
 function inspectSignal(id?: string, reveal = false): void {
   if (!frame) return;
@@ -206,8 +209,7 @@ function inspectSignal(id?: string, reveal = false): void {
     const change = (patch: Partial<ManualFrameDefinition>, live = false) => { updateFrame(patch); if (live) renderedProperties = propertySnapshot(); else { inspectSignal(); render(); } };
     const senders = [...new Set([...(frame.transmitter ? [frame.transmitter] : []), ...(frame.extraTransmitters ?? [])])];
     propertiesBody.append(
-      panelGroup(overview, chipField(t('Sending nodes', '送信ノード'), senders, () => nodes, names => change({ transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined })),
-        commentField(frame.comment, comment => change({ comment }, true))),
+      panelGroup(overview, commentField(frame.comment, comment => change({ comment }, true))),
       panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
         attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute), editDefinition }),
       relationAttributeFields(propertyCatalog, 'BU_BO_REL_', frame.nodeAttributes, senders, relationSelection,
@@ -317,7 +319,7 @@ body{font-size:var(--vscode-font-size,13px)}
 .frame-kind-switch .frame-kind-icon.is-unused{color:var(--vscode-descriptionForeground)}
 .frame-card{--sm-control-height:28px;--sm-font-body:var(--sm-font-legacy-14);--sm-font-caption:var(--sm-font-small);padding:var(--sm-space-lg);border:1px solid color-mix(in srgb,var(--frame-kind) var(--kind-line),var(--vscode-editor-background));border-radius:var(--sm-radius-card);background:color-mix(in srgb,var(--frame-kind) var(--kind-fill),var(--vscode-editor-background))}
 .frame-card .check-field{height:var(--sm-control-height);min-width:0;font-size:var(--sm-font-body)}.frame-card .check-field input{width:14px;height:14px}.frame-card>.frame-multiplexing-field{margin-left:auto}.frame-card>.field>span:first-child{line-height:var(--sm-space-xl)}
-.frame-card :is(input,select)[aria-invalid=true]{box-shadow:0 0 0 1px var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground))}
+.frame-card :is(input,select,.menu-select)[aria-invalid=true]{box-shadow:0 0 0 1px var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground))}
 .frame-kind-name{margin-left:var(--sm-space-xs);color:var(--frame-kind);font-weight:var(--sm-weight-semibold)}
 .definition-page-title>.frame-kind-icon{margin-right:var(--sm-space-xs);vertical-align:-2px}
 .signal-header,.signal-row,.derived-header,.derived-row{width:100%;min-width:var(--definition-min-width)}
@@ -337,6 +339,9 @@ body{font-size:var(--vscode-font-size,13px)}
 .bit-summary-label{display:inline-flex;align-items:center;gap:var(--sm-space-xs);flex-shrink:0;white-space:nowrap}
 .bit-summary-label .codicon{font-size:var(--sm-font-heading)}
 .bit-details[open] .bit-summary-label .codicon{transform:rotate(90deg)}
+/* A button that opens a menu and looks like the selects beside it. */
+.menu-select{box-sizing:border-box;display:flex;align-items:center;gap:var(--sm-space-xs);min-width:120px;max-width:280px;height:var(--sm-control-height);padding:0 var(--sm-space-xs) 0 var(--sm-space-md);font-size:var(--sm-font-body);text-align:left;background:var(--vscode-input-background)}.menu-select:hover{background:var(--vscode-input-background)}
+.menu-select>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu-select>.codicon{flex:none;font-size:var(--sm-font-heading)}
 ${FRAME_TABLE_STYLES}
 #app{display:flex;min-width:0;min-height:100vh;padding:0}#content{flex:1 1 0;min-width:0}
 #signal-details{position:sticky;top:0;align-self:flex-start;height:100vh} .property-fields{padding:0 var(--sm-space-md)}
@@ -708,17 +713,15 @@ function render(): void {
   requestAnimationFrame(() => { renderPending = false; tagField.keep(() => renderNow(viewport)); });
 }
 
-/** The source being typed in the Source field ("Enter SA…"), until it is a valid address or given up. */
-let enteringSource: { text: string } | undefined;
 /** Set by `init` for a Frame just registered: the next render focuses and selects its ID. */
 let focusIdentity = false;
 /** CAN ID or J1939 PGN: chosen before the rest, which follows from it. The button of the kind the Frame has is in its colour. */
-function idKindSwitch(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement {
+function idKindSwitch(pluginOwned: boolean): HTMLElement {
   const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned; kind.dataset.controlKey = 'frame:kind';
   const pgn = !!frame && usesJ1939(frame);
   for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgn; kind.appendChild(option);
     if (value === 'pgn' && !pgn && ownNetwork() && !protocolAllowsPgn(protocolOf(ownNetwork()!))) { option.disabled = true; option.title = t(`Not available: the protocol is ${protocolOf(ownNetwork()!)}`, `プロトコルが ${protocolOf(ownNetwork()!)} のため選べません`); } }
-  kind.addEventListener('change', () => { switchIdKind(kind.value === 'pgn', nodes); serverDiagnostics = []; render(); });
+  kind.addEventListener('change', () => { switchIdKind(kind.value === 'pgn'); serverDiagnostics = []; render(); });
   const host = document.createElement('div'); host.append(kind); enhanceChoiceSelect(kind);
   host.querySelectorAll('button').forEach((button) => button.prepend(frameKindIcon(button.dataset.choiceValue === 'pgn' ? 'pgn' : 'standard')));
   return host;
@@ -737,9 +740,9 @@ function networkField(pluginOwned: boolean): HTMLElement | undefined {
   select.addEventListener('change', () => { updateFrame({ networkId: select.value === networks[0].id ? undefined : select.value }); serverDiagnostics = []; render(); });
   host.append(caption, select); return host;
 }
-/** The fields that say which frames a Frame matches: a CAN ID, or a PGN and its source. */
-function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement[] {
-  if (!frame) return [];
+/** The field that says which frames a Frame matches: a CAN ID, or a PGN. */
+function identityField(pluginOwned: boolean): HTMLElement | undefined {
+  if (!frame) return undefined;
   const current = frame;
   const pgnKind = usesJ1939(current);
   const invalid = (codes: readonly string[]) => validationDiagnostics().some((item) => codes.includes(item.code));
@@ -752,7 +755,7 @@ function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>
     // Standard or Extended beside the caption: what the ID as written makes of the Frame.
     const name = document.createElement('span'); name.className = 'frame-kind-name'; name.id = 'frame-kind-name'; canId.querySelector('span')!.append(name);
     input.setAttribute('aria-label', 'CAN ID'); input.setAttribute('aria-describedby', name.id);
-    return [canId];
+    return canId;
   }
   // A J1939 Frame: the PGN, and where it comes from. The priority stays in the CAN ID as it is.
   const valid = Number.isInteger(current.canId) && current.extended;
@@ -761,84 +764,43 @@ function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>
     const parsed = /^[0-9a-f]{1,5}$/i.test(text) ? Number.parseInt(text, 16) : Number.NaN;
     if (!(parsed >= 0 && parsed <= 0x3ffff)) { updateFrame({ canId: Number.NaN }); return; }
     const base = frame!.canId; const known = Number.isInteger(base) && frame!.extended;
-    updateFrame({ extended: true, canId: j1939CanId(known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY, parsed, frame!.j1939Source ?? (known ? j1939SourceAddress(base) : J1939_ANY_SOURCE_ADDRESS), known ? base : undefined) });
+    updateFrame({ extended: true, canId: j1939CanId(known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY, parsed, known ? j1939SourceAddress(base) : nodeSource(), known ? base : undefined) });
   }, { width: '72px', disabled: pluginOwned });
   const pgnInput = pgn.querySelector('input')!; pgnInput.dataset.identityInput = '';
   if (!valid || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'])) pgnInput.setAttribute('aria-invalid', 'true');
-  return [pgn, sourceField(pluginOwned, nodes)];
-}
-/** Source: any source, a node that has a source address, or an address typed in place. */
-function sourceField(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement {
-  const caption = t('Source', '送信元');
-  if (enteringSource) {
-    const input = document.createElement('input'); input.value = enteringSource.text; input.placeholder = '00–FF'; input.style.width = '72px';
-    input.setAttribute('aria-label', caption); input.dataset.sourceInput = '';
-    const parse = (text: string) => { const value = text.trim().replace(/^0x/i, ''); return /^[0-9a-f]{1,2}$/i.test(value) ? Number.parseInt(value, 16) : undefined; };
-    const mark = () => { const ok = parse(input.value) !== undefined || !input.value.trim(); if (ok) input.removeAttribute('aria-invalid'); else input.setAttribute('aria-invalid', 'true'); };
-    if (enteringSource.text) mark();
-    input.addEventListener('input', () => { enteringSource = { text: input.value }; input.removeAttribute('aria-invalid'); });
-    input.addEventListener('change', () => {
-      const address = parse(input.value);
-      if (address === undefined) { mark(); return; }
-      enteringSource = undefined; setSource(address, nodes); serverDiagnostics = []; render();
-    });
-    input.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); enteringSource = undefined; render(); } });
-    input.addEventListener('blur', () => { if (!input.value.trim() && enteringSource) { enteringSource = undefined; render(); } });
-    requestAnimationFrame(() => { if (input.isConnected && document.activeElement !== input) input.focus(); });
-    return field(caption, input);
-  }
-  const source = frame?.j1939Source;
-  const select = document.createElement('select'); select.setAttribute('aria-label', caption); select.dataset.sourceSelect = ''; select.disabled = pluginOwned;
-  const add = (value: string, text: string, selected = false) => { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = selected; select.appendChild(option); };
-  add('any', t('Any', '指定なし'), source === undefined);
-  for (const [address, name] of [...nodes].sort((a, b) => a[0] - b[0])) add(`sa:${address}`, `${name} (${sourceAddressText(address)})`, source === address);
-  if (source !== undefined && !nodes.has(source)) add(`sa:${source}`, `SA ${sourceAddressText(source)}`, true);
-  add('enter', t('Enter SA…', 'SA を入力…'));
-  if (validationDiagnostics().some((item) => item.code === 'FRAME_J1939_SOURCE' || item.code === 'FRAME_PGN_DUPLICATE')) select.setAttribute('aria-invalid', 'true');
-  select.addEventListener('change', () => {
-    if (select.value === 'enter') { enteringSource = { text: '' }; render(); return; }
-    setSource(select.value === 'any' ? undefined : Number(select.value.slice(3)), nodes); serverDiagnostics = []; render();
-  });
-  return field(caption, select);
-}
-/** Sets the source a J1939 Frame matches (undefined: any), in its CAN ID too; a node's address makes it the sending node. */
-function setSource(address: number | undefined, nodes: ReadonlyMap<number, string>): void {
-  if (!frame) return;
-  const base = Number.isInteger(frame.canId) && frame.extended ? frame.canId : j1939CanId(J1939_DEFAULT_PRIORITY, 0xf000, J1939_ANY_SOURCE_ADDRESS);
-  const canId = ((base & ~0xff) | (address ?? J1939_ANY_SOURCE_ADDRESS)) >>> 0;
-  const node = address === undefined ? undefined : nodes.get(address);
-  updateFrame({ canId, extended: true, j1939Source: address, ...(node ? { transmitter: node } : {}) });
+  return pgn;
 }
 /**
  * CAN ID → J1939 PGN takes the PGN and source from the CAN ID (FE: any source); J1939 PGN → CAN ID keeps the whole
  * CAN ID. Either way the Frame format follows the kind.
  */
-function switchIdKind(pgn: boolean, nodes: ReadonlyMap<number, string>): void {
+function switchIdKind(pgn: boolean): void {
   if (!frame) return;
-  enteringSource = undefined;
   const attributes = usesJ1939(frame) || pgn ? withAttribute(frame.attributes, 'VFrameFormat', undefined) : frame.attributes;
-  if (!pgn) { updateFrame({ j1939: undefined, j1939Source: undefined, attributes }); return; }
+  if (!pgn) { updateFrame({ j1939: undefined, attributes }); return; }
   const id = Number.isInteger(frame.canId) ? frame.canId : 0;
-  const canId = frame.extended && Number.isInteger(frame.canId) ? id : j1939CanId(J1939_DEFAULT_PRIORITY, j1939Pgn(id), J1939_ANY_SOURCE_ADDRESS);
-  const address = j1939SourceAddress(canId); const source = address === J1939_ANY_SOURCE_ADDRESS ? undefined : address;
-  const node = source === undefined ? undefined : nodes.get(source);
+  const canId = frame.extended && Number.isInteger(frame.canId) ? id : j1939CanId(J1939_DEFAULT_PRIORITY, j1939Pgn(id), nodeSource());
   // A parameter group is up to 8 bytes only on Classical CAN.
-  updateFrame({ ...(frame.frameLength <= 8 ? { canFd: undefined } : {}), canId, extended: true, j1939: true, j1939Source: source, attributes, ...(node ? { transmitter: node } : {}) });
+  updateFrame({ ...(frame.frameLength <= 8 ? { canFd: undefined } : {}), canId, extended: true, j1939: true, attributes });
+}
+/** The source address a new PGN gets in its CAN ID: its sending node's, else FE (any source). */
+function nodeSource(): number {
+  return (frame && j1939Sources({ ...frame, extended: true, j1939: true, canId: J1939_ANY_SOURCE_ADDRESS }, nodeAddresses(propertyCatalog.nodes))?.[0]) ?? J1939_ANY_SOURCE_ADDRESS;
 }
 
 function renderFrameHeader(): void {
   if (!frame) return;
   const openList = (level: string) => () => vscode.postMessage({ type: 'openList', level });
   // Every step above the Frame links to a Frame definitions page: the workspace's, a group's, or the list this Frame is in.
-  const nodes = nodesBySourceAddress(propertyCatalog.nodes);
   const label = `${frameIdText(frame)} ${frame.name}`;
   const title = definitionPageTitle([...crumbs.map((crumb) => ({ label: crumb.label, open: crumb.level === undefined ? undefined : openList(crumb.level) })), { label: t('Frame Definitions', 'フレーム定義'), open: openList(listLevel) }, { label }]);
   const fields = headerFields(); fields.classList.add('frame-card');
   const titleIcon = document.createElement('span'); title.lastChild!.before(titleIcon);
   const pluginOwned = frame.origin?.type === 'plugin';
-  const identity = identityFields(pluginOwned, nodes);
-  fields.append(...identity, inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%' }));
-  fields.children[identity.length].classList.add('frame-name-field');
+  const nameField = inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%' });
+  nameField.classList.add('frame-name-field');
+  fields.append(identityField(pluginOwned)!, sendingNode.element, nameField); sendingNode.show();
+  sendingNode.markInvalid(validationDiagnostics().some((item) => item.code === 'FRAME_PGN_DUPLICATE'));
   const lengthField = document.createElement('label'); lengthField.className = 'field'; lengthField.innerHTML = `<span>${t('Frame length', 'フレーム長')}</span>`;
   const length = document.createElement('select');
   lengthField.classList.add('frame-length-field');
@@ -868,7 +830,7 @@ function renderFrameHeader(): void {
   for (const [value, label] of [['', t('Automatic (estimated from each log)', '自動（ログから推定）')], ['periodic', t('Periodic', '周期')], ['event', t('On events', 'イベント')], ['mixed', t('Periodic + events', '周期＋イベント')]] as const) { const option = document.createElement('option'); option.value = value; option.textContent = label; option.selected = (frame.sendMode ?? '') === value; sendMode.appendChild(option); }
   sendMode.addEventListener('change', () => updateFrame({ sendMode: sendMode.value === 'periodic' || sendMode.value === 'event' || sendMode.value === 'mixed' ? sendMode.value : undefined }));
   sendModeField.appendChild(sendMode); fields.append(sendModeField, multiplexingField);
-  const kindSwitch = idKindSwitch(pluginOwned, nodes);
+  const kindSwitch = idKindSwitch(pluginOwned);
   const showKind = (kind: FrameKind) => {
     setFrameKindIcon(titleIcon, kind, t); kindSwitch.className = `frame-kind-switch is-${kind}`;
     fields.classList.remove('is-standard', 'is-extended', 'is-pgn'); fields.classList.add(`is-${kind}`);
@@ -1648,7 +1610,7 @@ function refreshValidation(): void {
   // An ID another Frame already has, as the save reports it: its field turns red too.
   const codes = new Set(diagnostics.map((item) => item.code));
   if (['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'].some((code) => codes.has(code))) content.querySelector('[data-identity-input]')?.setAttribute('aria-invalid', 'true');
-  if (codes.has('FRAME_PGN_DUPLICATE')) content.querySelector('select[data-source-select]')?.setAttribute('aria-invalid', 'true');
+  sendingNode.markInvalid(codes.has('FRAME_PGN_DUPLICATE'));
 }
 
 function sortSignalsForPageEntry(): void {
@@ -1702,7 +1664,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     identityRevision = message.identityRevision ?? 0;
     activationPreviewText = '';
     definitionVersion++;
-    crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; enteringSource = undefined; focusIdentity = message.focusIdentity === true;
+    crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; focusIdentity = message.focusIdentity === true;
     expandedDependencyId = undefined;
     inspectedSignalId = undefined; relationSelection.node = undefined; renderedProperties = ''; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? []; networks = message.networks ?? []; baseNetwork = message.frame.networkId;
     const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; savedTags = baseTags = frame.tags ?? []; knownTags = message.knownTags ?? []; resetHistory();
@@ -1740,6 +1702,9 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     renderedProperties = ''; inspectSignal(inspectedSignalId);
   } else if (message.type === 'tags') {
     knownTags = message.knownTags; takeTags(message.tags);
+  } else if (message.type === 'canId' && frame) {
+    const follow = (item: ManualFrameDefinition): ManualFrameDefinition => item.canId === message.from ? { ...item, canId: message.to } : item;
+    frame = follow(frame); history.map(follow); render();
   } else if (message.type === 'network') {
     takeNetwork(message.networkId);
   } else if (message.type === 'valueTables') {
