@@ -4,6 +4,7 @@
 
 - Graphs now mark both ends of a stretch without values with a dot, also when a frame sends each value a few times in a row. ([#2](https://github.com/tronics25/sigmixa/issues/2))
 - With **Connect gaps** turned off, a Signal of a frame sent on events is now drawn as its received values only, with no line between them. ([#2](https://github.com/tronics25/sigmixa/issues/2))
+- A frame received only a few times at irregular intervals is no longer taken for a periodic one: graphs, **Frame timing** and the Trace now estimate it as sent on events.
 
 ## 2.7.0 - 2026-12-13
 

@@ -86,3 +86,17 @@ test('a Signal sent on events, or received too few times to find a cycle, is rec
   assert.equal(slice(periodic(0.1, 600), { frameBreaks: () => ({ limit: Infinity, single: true }) }).single, true);
   assert.equal(slice(events(300, 600), { frameBreaks: () => ({ limit: Infinity, single: false }) }).single, undefined);
 });
+
+test('a few frames at irregular times are sent on events, not on a cycle they come near by chance; a few regular ones still are periodic', () => {
+  let seed = 7; const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  const irregular = (count: number) => { let time = 0; return Array.from({ length: count }, () => time += -Math.log(random()) * 8); };
+  for (const count of [5, 8, 13, 20, 30, 40]) {
+    const taken = Array.from({ length: 400 }, () => estimateSendMode(list(irregular(count)))?.mode).filter((mode) => mode !== 'event').length;
+    assert.ok(taken <= 400 * 0.08, `${count} frames: ${taken} of 400 taken for a cycle`);
+  }
+  // The 6A8 responses of the basic sample.
+  assert.equal(estimateSendMode(list([2.026, 2.129, 2.224, 2.332, 10.043, 15.03, 20.027, 20.525, 30.049, 35.036, 40.031, 44.023, 52.034, 56.028]))?.mode, 'event');
+  for (const count of [5, 8, 13, 20, 40]) assert.equal(estimateSendMode(list(periodic(0.1, count, 0.004)))?.mode, 'periodic', `${count} frames`);
+  assert.equal(estimateSendMode(list(periodic(0.1, 20, 0.004, (index) => index >= 9 && index <= 12)))?.mode, 'periodic', 'with a dropout');
+  assert.equal(estimateSendMode(list(sorted([...periodic(0.1, 30, 0.002), 0.43, 1.27, 1.31, 2.55])))?.mode, 'mixed');
+});

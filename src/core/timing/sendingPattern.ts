@@ -11,6 +11,8 @@
  *   inside each burst and pause after every burst, so they are sent on events. Candidates are the interval lengths that recur at
  *   a steady length; the shortest that holds is the cycle (an event sent several times in quick succession recurs too,
  *   but does not hold over time).
+ * - Few frames at irregular times often come near the times of some cycle by chance. So with fewer than `FEW_FRAMES`, the
+ *   frames must also keep closer to the cycle than chance would have them (see `keepsTime`); else it is sent on events.
  * - With a cycle, frames between two cycle frames are sent on events: more than `EVENT_SHARE` of them makes the mode
  *   periodic + events. Without a cycle the frame is sent on events.
  * Reception broke off where no frame came for `GAP_FACTOR` cycles. A frame sent on events has no such limit.
@@ -43,6 +45,10 @@ const COVER_SHARE = 0.5;
 /** Or longer pauses (dropouts) may follow at most this share of the cycle frames (one is always allowed). */
 const PAUSE_SHARE = 0.01;
 const EVENT_SHARE = 0.02;
+/** From this many frames on, frames at irregular times no longer pass for a cycle; with fewer, `CHANCE` decides. */
+const FEW_FRAMES = 64;
+/** How likely, at most, frames at irregular times may be to keep to a cycle as closely as the frames read. */
+const CHANCE = 0.003;
 const RUN_LENGTH = 2048;
 const SPREAD = 1.3;
 const STEADY = 2.5;
@@ -85,10 +91,12 @@ function candidates(times: TimeList, parts: readonly [number, number][]): number
 /**
  * Walks `from..to` on a cycle: each step looks for a frame near the expected time. Counts the cycles found and missed
  * (and those missed in runs of at most `SHORT_MISS`), and the frames in between (sent on events). `onEvent` gets the index of each frame in between.
+ * Of the frames that came on time (`onTime`), `offBy` sums the squares of how far each was off, in cycles, and `lasted` the time their cycles took.
  */
-export function walkCycle(times: TimeList, cycle: number, from = 0, to = times.length, onEvent?: (index: number) => void): { found: number; missed: number; shortMissed: number; pauses: number; events: number } {
-  let found = 0; let missed = 0; let shortMissed = 0; let pauses = 0; let events = 0; if (to - from < 2 || !(cycle > 0)) return { found, missed, shortMissed, pauses, events };
-  const tolerance = cycle * TOLERANCE; let anchor = times.at(from); let index = from + 1;
+export function walkCycle(times: TimeList, cycle: number, from = 0, to = times.length, onEvent?: (index: number) => void): { found: number; missed: number; shortMissed: number; pauses: number; events: number; onTime: number; offBy: number; lasted: number } {
+  let found = 0; let missed = 0; let shortMissed = 0; let pauses = 0; let events = 0; let onTime = 0; let offBy = 0; let lasted = 0;
+  if (to - from < 2 || !(cycle > 0)) return { found, missed, shortMissed, pauses, events, onTime, offBy, lasted };
+  const tolerance = cycle * TOLERANCE; let anchor = times.at(from); let last = anchor; let index = from + 1;
   while (index < to) {
     const expected = anchor + cycle;
     // Frames before the expected time (less the tolerance) are in between: sent on events.
@@ -101,13 +109,31 @@ export function walkCycle(times: TimeList, cycle: number, from = 0, to = times.l
       for (let between = index; between < best; between++) { events++; onEvent?.(between); }
       // The walk keeps to the cycle's own times, drawn a little towards each frame: the jitter of single frames does not
       // move it, a clock that runs slightly fast or slow does.
+      onTime++; offBy += ((times.at(best) - expected) / cycle) ** 2; lasted += times.at(best) - last; last = times.at(best);
       found++; anchor = expected + (times.at(best) - expected) * FOLLOW; index = best + 1;
     } else {
       // No frame this cycle: count every missed cycle up to the next frame, then follow on from it.
-      const cycles = Math.max(1, Math.round((time - anchor) / cycle) - 1); missed += cycles; if (cycles <= SHORT_MISS) shortMissed += cycles; else pauses++; found++; anchor = time; index++;
+      const cycles = Math.max(1, Math.round((time - anchor) / cycle) - 1); missed += cycles; if (cycles <= SHORT_MISS) shortMissed += cycles; else pauses++; found++; anchor = time; last = time; index++;
     }
   }
-  return { found, missed, shortMissed, pauses, events };
+  return { found, missed, shortMissed, pauses, events, onTime, offBy, lasted };
+}
+
+/**
+ * Whether frames keep to `cycle` more closely than frames at irregular times would by chance. Those would lie anywhere
+ * within the tolerance, so `onTime` of them are off by `offBy` or less in all with the share that a ball of that radius has
+ * of the cube of every possible outcome. The cycle is first measured from the frames themselves, as a candidate can be
+ * slightly off.
+ */
+function keepsTime(times: TimeList, cycle: number): boolean {
+  let measured = cycle;
+  for (let pass = 0; pass < 3; pass++) {
+    const { onTime, offBy, lasted } = walkCycle(times, measured); if (!onTime) return false;
+    let before = 1; let volume = 2; for (let dimension = 2; dimension <= onTime; dimension++) [before, volume] = [volume, before * 2 * Math.PI / dimension];
+    if (volume * (Math.sqrt(offBy) / (2 * TOLERANCE)) ** onTime <= CHANCE) return true;
+    measured = lasted / onTime;
+  }
+  return false;
 }
 
 /** The send mode estimated from the receive times; undefined with too few frames to tell. */
@@ -119,6 +145,7 @@ export function estimateSendMode(times: TimeList): SendModeEstimate | undefined 
     for (const [from, to] of parts) { const walk = walkCycle(times, cycle, from, to); found += walk.found; shortMissed += walk.shortMissed; pauses += walk.pauses; events += walk.events; frames += to - from; span += times.at(to - 1) - times.at(from); }
     if (found < Math.min(RECURRING_MIN, frames / 2) || found < frames * CYCLE_SHARE || shortMissed > (found + shortMissed) * MISS_SHARE) continue;
     if (found * cycle < span * COVER_SHARE && pauses > Math.max(1, found * PAUSE_SHARE)) continue;
+    if (times.length < FEW_FRAMES && !keepsTime(times, cycle)) continue;
     return { mode: events > frames * EVENT_SHARE ? 'mixed' : 'periodic', cycle };
   }
   return { mode: 'event' };
