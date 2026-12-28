@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import { expandHeatshrink, expandMfcFile, expandMfcToTemp, HeatshrinkDecoder, isMfcFileName, isMfeFileName, readMfcHeader, removeExpandedMfcFiles, type MfcExpandCheck } from '../src/parsers/mdf/mfc';
 import { parseMdfFile } from '../src/parsers/mdf/parseMdf';
 import { isLogFileName } from '../src/core/project/folderLevels';
-import { RawLogDocument } from '../src/extension/editors/rawLogDocument';
+import { mfcExpandMessage, RawLogDocument } from '../src/extension/editors/rawLogDocument';
 import { PluginRegistry } from '../src/core/plugin/pluginHost';
 import { emptyProject } from '../src/core/project/schema';
 import { BitWriter, encodeHeatshrink, mfcFile } from './support/heatshrinkEncode';
@@ -195,6 +195,17 @@ test('MFC guard: a real CANedge-sized expansion is never asked about', async () 
     const result = await expandMfcFile(FIXTURE, path.join(root, 'out.mf4'), { confirm: async (check) => { asked.push(check); return true; }, freeSpace: plenty });
     assert.equal(result.cancelled, false); assert.deepEqual(asked, []);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('MFC guard: the questions name the file, the limit and the sizes in GB', () => {
+  const GB = 1024 ** 3; const base = { bytesRead: 0, totalBytes: 0 };
+  const env = vscode.env as any; const language = env.language;
+  try {
+    env.language = 'ja';
+    assert.equal(mfcExpandMessage('sample.MFC', { ...base, reason: 'ratio', bytesWritten: 2.1 * GB }), 'sample.MFC は元のサイズの 50 倍（2.1 GB）を超えて展開されています。CANedge のログとしては大きすぎます。展開を続けますか？');
+    assert.equal(mfcExpandMessage('sample.MFC', { ...base, reason: 'disk', bytesWritten: 3.2 * GB, freeBytes: 0.9 * GB }), '空き容量が残り 0.9 GB です。sample.MFC の展開を続けますか？（展開済み 3.2 GB）');
+    assert.match(mfcExpandMessage('sample.MFC', { ...base, reason: 'disk', bytesWritten: 0, freeBytes: 50 << 20 }), /残り 50\.0 MB です/, 'not shown as 0.0 GB');
+  } finally { env.language = language; }
 });
 
 // Real CANedge logs, when they are there (external-samples/ is not in the repository): each expands and reads in full.

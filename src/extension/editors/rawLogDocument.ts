@@ -1756,14 +1756,18 @@ function findResult(matches: FindMatches, rowCount: number, complete: boolean, f
 
 /** Asks whether to go on expanding a .MFC log that has grown too large or is filling the disk (the load waits meanwhile). */
 async function confirmMfcExpand(name: string, check: MfcExpandCheck): Promise<boolean> {
-  const message = check.reason === 'ratio'
-    ? t(`${name} has expanded to more than ${MFC_RATIO_LIMIT} times its size (${byteSize(check.bytesWritten)}), far more than a CANedge log does. Continue expanding?`, `${name} は元のサイズの ${MFC_RATIO_LIMIT} 倍（${byteSize(check.bytesWritten)}）を超えて展開されています。CANedge のログとしては大きすぎます。展開を続けますか？`)
-    : t(`Only ${byteSize(check.freeBytes ?? 0)} of disk space is left. Continue expanding ${name}? (${byteSize(check.bytesWritten)} expanded)`, `空き容量が残り ${byteSize(check.freeBytes ?? 0)} です。${name} の展開を続けますか？（展開済み ${byteSize(check.bytesWritten)}）`);
   const go = t('Continue', '続ける');
-  return await vscode.window.showWarningMessage(message, go, t('Cancel', '中止')) === go;
+  return await vscode.window.showWarningMessage(mfcExpandMessage(name, check), go, t('Cancel', '中止')) === go;
 }
 
-/** Bytes as GB with one decimal, or MB under 1 GB. */
+/** The question asked before a .MFC log is expanded further. */
+export function mfcExpandMessage(name: string, check: MfcExpandCheck): string {
+  return check.reason === 'ratio'
+    ? t(`${name} has expanded to more than ${MFC_RATIO_LIMIT} times its size (${byteSize(check.bytesWritten)}), far more than a CANedge log does. Continue expanding?`, `${name} は元のサイズの ${MFC_RATIO_LIMIT} 倍（${byteSize(check.bytesWritten)}）を超えて展開されています。CANedge のログとしては大きすぎます。展開を続けますか？`)
+    : t(`Only ${byteSize(check.freeBytes ?? 0)} of disk space is left. Continue expanding ${name}? (${byteSize(check.bytesWritten)} expanded)`, `空き容量が残り ${byteSize(check.freeBytes ?? 0)} です。${name} の展開を続けますか？（展開済み ${byteSize(check.bytesWritten)}）`);
+}
+
+/** Bytes as GB with one decimal ("0.9 GB"), or MB under 0.1 GB. */
 function byteSize(bytes: number): string {
-  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return bytes >= 0.1 * 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 }
