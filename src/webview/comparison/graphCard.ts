@@ -9,7 +9,7 @@ import type { ComparisonSeriesDto, ComparisonTargetStateDto } from '../../extens
 import type { SignalGroupDto } from '../../extension/editors/rawLogProtocol';
 import { layoutTimestampMarker, timestampGutterRows, paintTimestampConnector, paintValueBoxes, type HoverLabelRect, type ValueBox } from '../shared/chartHoverLabels';
 import { crossesSeriesGap, displaySeriesRange, interpolatedSeriesSample, hasEveryReceiveTime, SeriesPath } from '../shared/chartSeries';
-import { chartWheelGesture, wheelZoomFactor } from '../shared/chartWheel';
+import { axisWheelFactor, chartWheelGesture, wheelZoomFactor } from '../shared/chartWheel';
 import { AxisRangeControl, axisRangeControlHtml } from '../shared/axisRangeControl';
 import { graphDisplayPolicy, partitionActualGraphs } from '../shared/graphDisplayPolicy';
 import { t } from '../shared/i18n';
@@ -27,7 +27,7 @@ import type { SheetImage } from '../shared/imageSheet';
 import { withBrandMark } from '../shared/brandMark';
 import { buttonContextAction, type ViewContextAction } from '../shared/viewContextAction';
 import { createLaneToggle, laneIndexAt, laneRuns, lanesHeight, paintChartLanes, placeLaneToggle, type ChartLane } from '../shared/chartLanes';
-import { chartDragDirection, createValueZoomButton, paintValueEdgeLabel, paintValueSpan, placeValueZoomButton, usableValueSelection, valueEdgeLabel, valueSelection, type ValuePlot, type ValueRange, type ValueSpanButton } from '../shared/chartValueZoom';
+import { chartDragDirection, createValueZoomButton, paintValueEdgeLabel, paintValueSpan, placeValueZoomButton, usableValueSelection, valueAxisAt, valueEdgeLabel, valueSelection, zoomedValueRange, type ValuePlot, type ValueRange, type ValueSpanButton, type ValueZoomRanges } from '../shared/chartValueZoom';
 
 export const DASH_PATTERNS: readonly number[][] = [[], [8, 4], [2, 3], [10, 3, 2, 3]];
 export const dashFor = (index: number): number[] => DASH_PATTERNS[index % DASH_PATTERNS.length];
@@ -136,8 +136,10 @@ export class GraphCard implements ComparisonCard {
   /** The values a vertical selection covers on each axis; shown while this graph holds the comparison's vertical selection. */
   private valueSelected?: { key: string; ranges: readonly ValueRange[] };
   /** Each axis's values while this graph is zoomed vertically, until reset; `key` names the axes they are values of. */
-  private valueZoom?: { key: string; ranges: readonly ValueRange[] };
+  private valueZoom?: { key: string; ranges: ValueZoomRanges };
   private valueAxes: ValueRange[] = [];
+  /** The same without the vertical zoom. */
+  private automaticAxes: ValueRange[] = [];
   /** The same with the unit of each axis, for the fields of the Y axis setting. */
   private shownAxes: { unit: string; range: ValueRange }[] = [];
   private axisControl!: AxisRangeControl;
@@ -363,6 +365,12 @@ export class GraphCard implements ComparisonCard {
     // The wheel moves the graphs by what was turned, at once: no waiting for the gesture to end, no fixed steps.
     this.canvas.addEventListener('wheel', (event) => {
       if (!this.fullRange || !this.viewRange) return;
+      const axis = this.axisAt(event); const factor = axis === undefined ? undefined : axisWheelFactor(event, this.canvas.clientWidth);
+      if (factor !== undefined) {
+        event.preventDefault(); if (factor === 1 || this.press) return;
+        if (axis === 'time') this.zoom(factor, this.clampedTime(event.clientX)); else this.zoomValueAxis(axis!, factor, event.clientY - this.canvas.getBoundingClientRect().top);
+        return;
+      }
       const gesture = chartWheelGesture(event, this.canvas.clientWidth); if (gesture.kind === 'scroll' || !gesture.delta) return;
       event.preventDefault();
       if (gesture.kind === 'zoom') { this.zoom(wheelZoomFactor(gesture.delta), this.pointerTime(event.clientX, event.clientY)); return; }
@@ -426,6 +434,13 @@ export class GraphCard implements ComparisonCard {
     return this.viewRange.start + (x - this.plotLeft) / this.plotWidth * (this.viewRange.end - this.viewRange.start);
   }
 
+  /** The axis under the pointer: a value axis by its place, or the time axis under the plot. */
+  private axisAt(event: MouseEvent): number | 'time' | undefined {
+    const plot = this.valuePlot; if (!plot || !this.isConfigured) return undefined; const rect = this.canvas.getBoundingClientRect(); const x = event.clientX - rect.left; const y = event.clientY - rect.top;
+    if (x >= plot.left && x <= plot.left + plot.width && y > plot.top + plot.height && y <= plot.top + plot.height + BOTTOM) return 'time';
+    return valueAxisAt(x, y, plot, this.valueAxes.length, x < plot.left ? plot.left : rect.width - plot.left - plot.width);
+  }
+
   private clampedTime(clientX: number): number {
     const range = this.viewRange!; const x = Math.max(this.plotLeft, Math.min(this.plotLeft + this.plotWidth, clientX - this.canvas.getBoundingClientRect().left));
     return range.start + (x - this.plotLeft) / this.plotWidth * (range.end - range.start);
@@ -446,6 +461,14 @@ export class GraphCard implements ComparisonCard {
   private zoomToSelectedValues(): void {
     const selection = this.shownValueSelection; if (!selection) return;
     this.valueZoom = { key: selection.key, ranges: selection.ranges }; this.valueSelected = undefined; this.host.setValueSelectionOwner(undefined); this.host.valueZoomChanged(); this.draw();
+  }
+  /** Zooms one value axis around the value at height `y`; the other axis and the time axis stay as they are. */
+  private zoomValueAxis(index: number, factor: number, y: number): void {
+    // From the zoom itself, not from what was last drawn: several wheel events may come before the next drawing.
+    const zoomed = this.valueZoomed ? this.valueZoom!.ranges : [];
+    const ranges = this.automaticAxes.map((automatic, axis) => axis === index ? zoomedValueRange(zoomed[axis] ?? automatic, automatic, factor, y, this.valuePlot!) : zoomed[axis]);
+    this.valueZoom = ranges.some(Boolean) ? { key: this.valueKey, ranges } : undefined; this.valueSelected = undefined;
+    if (this.host.valueSelectionOwner() === this.id) this.host.setValueSelectionOwner(undefined); this.host.valueZoomChanged(); this.scheduleDraw();
   }
   /** Back to the automatic value range (the Y axis setting); the time axis stays as it is. */
   resetValueZoom(): void { if (!this.valueZoom) return; this.dropValueZoom(); this.draw(); }
@@ -642,9 +665,10 @@ export class GraphCard implements ComparisonCard {
     const valueKey = groups.map((group) => `${group.key}:${group.displayUnit ?? ''}`).join('|'); const valueZoom = this.valueZoom?.key === valueKey ? this.valueZoom : undefined;
     if (interactive) this.valueKey = valueKey;
     const valueSelected = interactive ? this.shownValueSelection : undefined; const valueDrag = interactive ? this.valueDrag : undefined;
-    const plot: ValuePlot = { left, width: plotW, top: laneTop, height: laneHeight }; const axes: ValueRange[] = []; const selectionColor = css('--vscode-focusBorder', '#007acc');
+    const plot: ValuePlot = { left, width: plotW, top: laneTop, height: laneHeight }; const axes: ValueRange[] = []; const automaticAxes: ValueRange[] = []; const selectionColor = css('--vscode-focusBorder', '#007acc');
     groups.forEach((group, axisIndex) => {
-      const raw = valueZoom?.ranges[axisIndex] ?? this.groupRange(group, range, normalized); let yMin = raw.minimum; let yMax = raw.maximum; if (yMin === yMax) { const pad = Math.abs(yMin) * .05 || 1; yMin -= pad; yMax += pad; }
+      const automatic = this.groupRange(group, range, normalized); if (automatic.minimum === automatic.maximum) { const pad = Math.abs(automatic.minimum) * .05 || 1; automatic.minimum -= pad; automatic.maximum += pad; }
+      automaticAxes.push(automatic); const { minimum: yMin, maximum: yMax } = valueZoom?.ranges[axisIndex] ?? automatic;
       const y = (value: number) => laneTop + (1 - (value - yMin) / (yMax - yMin)) * laneHeight; const rightAxis = axisIndex === 1; axes.push({ minimum: yMin, maximum: yMax });
       context.save(); context.font = '600 11px sans-serif'; context.textAlign = rightAxis ? 'right' : 'left'; context.fillStyle = css('--vscode-foreground', '#ddd');
       context.fillText(group.label, rightAxis ? left + plotW : left, laneTop - 8); context.restore();
@@ -681,7 +705,7 @@ export class GraphCard implements ComparisonCard {
     });
     context.setLineDash([]);
     if (interactive) {
-      this.valueAxes = axes; this.valuePlot = plot; this.shownAxes = groups.map((group, index) => ({ unit: group.displayUnit ?? '', range: axes[index] }));
+      this.valueAxes = axes; this.automaticAxes = automaticAxes; this.valuePlot = plot; this.shownAxes = groups.map((group, index) => ({ unit: group.displayUnit ?? '', range: axes[index] }));
       // A vertical selection: a band over this graph and the span marker ⊤↕⊥ with the zoom button. Zoomed: the marker over the whole height, with reset.
       const axis = axes[0]; const yOf = (value: number) => axis ? laneTop + (1 - (value - axis.minimum) / (axis.maximum - axis.minimum)) * laneHeight : laneTop;
       if (valueDrag) paintValueSpan(context, plot, valueDrag.from, valueDrag.to, selectionColor, true);

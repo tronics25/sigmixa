@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The Y axis of a time-series graph can be set by hand. Choose Manual beside Visible values (was Visible interval) and Whole log (was All data), and type the minimum and maximum for each unit; an empty end stays automatic. Comparisons, exported images and HTML reports use the same range.
+- Turn the wheel over an axis of a graph to zoom that axis, without a key: a Y axis around the value under the pointer, leaving the other Y axis as it is, or the time axis of every graph. Zoomed out again, or with **Reset**, a Y axis returns to its range. Over the plot the wheel scrolls the page as before.
 
 ## 2.7.0 - 2026-12-13
 

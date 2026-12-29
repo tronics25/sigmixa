@@ -28,6 +28,29 @@ export function valueSelection(ranges: readonly ValueRange[], y0: number, y1: nu
   return ranges.map((range) => ({ minimum: valueAtY(range, bottom, plot), maximum: valueAtY(range, top, plot) }));
 }
 
+/** Each axis's values while a graph is zoomed vertically; an axis left out is not zoomed and follows the Y axis setting. */
+export type ValueZoomRanges = readonly (ValueRange | undefined)[];
+
+/** The axis whose tick labels are at `x`: the first on the left of the plot, the second on its right, further ones outside them. */
+export function valueAxisAt(x: number, y: number, plot: ValuePlot, axisCount: number, axisWidth: number): number | undefined {
+  if (y < plot.top || y > plot.top + plot.height || (x >= plot.left && x <= plot.left + plot.width)) return undefined;
+  const right = x > plot.left; const column = Math.floor((right ? x - plot.left - plot.width : plot.left - x) / Math.max(1, axisWidth));
+  const index = column * 2 + (right ? 1 : 0); return index < axisCount ? index : undefined;
+}
+
+/**
+ * One axis zoomed by `factor` around the value at height `y`, as the time axis is around the pointer's time. `automatic` is
+ * what the axis spans unzoomed: zoomed out to it, the axis is no longer zoomed (undefined).
+ */
+export function zoomedValueRange(shown: ValueRange, automatic: ValueRange, factor: number, y: number, plot: Pick<ValuePlot, 'top' | 'height'>): ValueRange | undefined {
+  const span = shown.maximum - shown.minimum; const full = automatic.maximum - automatic.minimum;
+  const next = Math.max(Math.min(span, full * .005), span * factor); if (next >= full) return undefined;
+  // Another span of time may have moved the automatic range away from a zoomed axis: zooming does not make it jump back.
+  const lowest = Math.min(automatic.minimum, shown.minimum); const highest = Math.max(automatic.maximum, shown.maximum);
+  const pivot = valueAtY(shown, y, plot); const minimum = Math.max(lowest, Math.min(highest - next, pivot - (pivot - shown.minimum) * next / span));
+  return { minimum, maximum: minimum + next };
+}
+
 /** True when a selection covers values at all: a zoom to it would show something. */
 export function usableValueSelection(ranges: readonly ValueRange[] | undefined): ranges is readonly ValueRange[] {
   return !!ranges?.length && ranges.every((range) => Number.isFinite(range.minimum) && Number.isFinite(range.maximum) && range.maximum > range.minimum);
