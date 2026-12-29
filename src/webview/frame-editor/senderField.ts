@@ -21,7 +21,7 @@ export interface SenderField {
  * The nodes that send the Frame, of a PGN with their source addresses: a field that looks like the selects beside it and
  * opens a menu with ticks. It is the same element for as long as the page is open, so the menu can return to it.
  */
-export function senderField(frame: () => ManualFrameDefinition | undefined, nodes: () => readonly DbcNode[] | undefined, update: (patch: SenderPatch) => void): SenderField {
+export function senderField(frame: () => ManualFrameDefinition | undefined, nodes: () => readonly DbcNode[] | undefined, update: (patch: SenderPatch) => void, fixed: () => boolean = () => false): SenderField {
   const caption = t('Sending node', '送信ノード'); const none = t('Not specified', '指定なし');
   const open = button('', () => { if (open.getAttribute('aria-expanded') === 'true') return; menu(); }); open.className = 'menu-select'; open.dataset.controlKey = 'frame:senders'; open.setAttribute('aria-haspopup', 'menu'); open.setAttribute('aria-expanded', 'false');
   const text = el('span'); const arrow = el('span'); setGlyph(arrow, 'chevron-down'); arrow.setAttribute('aria-hidden', 'true'); open.append(text, arrow);
@@ -30,7 +30,7 @@ export function senderField(frame: () => ManualFrameDefinition | undefined, node
   function show(): void {
     const value = frame(); if (!value) return;
     text.textContent = frameSenders(value, nodes()).map(senderText).join(', ') || none;
-    open.title = text.textContent; open.setAttribute('aria-label', `${caption}: ${text.textContent}`); open.disabled = value.origin?.type === 'plugin';
+    open.title = text.textContent; open.setAttribute('aria-label', `${caption}: ${text.textContent}`); open.disabled = value.origin?.type === 'plugin' || fixed();
   }
   function change(patch: SenderPatch): void { update(patch); show(); }
   /** What the menu has shown ticked since it was opened: taken out by mistake, it can be ticked again. */

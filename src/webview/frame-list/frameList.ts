@@ -281,7 +281,7 @@ function networkGroup(ids: readonly string[], choices: readonly NetworkChoice[])
   return { title: t('Network', 'ネットワーク'), items: choices.map((choice): ViewContextAction => {
     const all = choice.having === choice.total;
     const why = all ? [] : [choice.pgn ? t(`${choice.pgn} PGN not allowed`, `PGN ${choice.pgn} 件は不可`) : '', choice.fd ? t(`${choice.fd} CAN FD not allowed`, `CAN FD ${choice.fd} 件は不可`) : '',
-      choice.conflicts ? t(`${choice.conflicts} duplicate`, `重複 ${choice.conflicts} 件は不可`) : '', choice.overridden ? t(`${choice.overridden} overridden in a group`, `グループで上書き中 ${choice.overridden} 件は不可`) : ''].filter(Boolean);
+      choice.conflicts ? t(`${choice.conflicts} duplicate`, `重複 ${choice.conflicts} 件は不可`) : ''].filter(Boolean);
     return { label: why.length ? t(`${choice.name} (${why.join(', ')})`, `${choice.name}（${why.join('、')}）`) : choice.name, icon: 'blank', checked: all ? true : choice.having ? 'mixed' : false, enabled: !why.length,
       run: () => { if (!all) post({ type: 'network', ids, networkId: choice.id }); } };
   }) };

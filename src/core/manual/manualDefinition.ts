@@ -96,6 +96,8 @@ export interface ManualFrameDefinition {
   readonly extraTransmitters?: readonly string[];
   /** The source addresses a PGN is matched by, where its nodes and its CAN ID do not say them (`j1939Sources`); one of them is in the CAN ID (DBC: the attribute SigMixaJ1939Sources). */
   readonly sourceAddresses?: readonly FrameSource[];
+  /** Never stored: the source addresses a group's own Frame has instead, in the definitions as that group's logs use them. */
+  readonly overriddenSources?: readonly number[];
   /** DBC: CM_ BO_. */
   readonly comment?: string;
   /** DBC: BA_ … BO_, without the attributes kept as fields (GenMsgCycleTime, VFrameFormat …). */
@@ -119,6 +121,18 @@ export interface ManualFrameDefinition {
 /** A source address of a Frame, and the node that sends from it. */
 export interface FrameSource { readonly address: number; readonly node?: string }
 export interface ManualSignalGroup { readonly name: string; readonly repetitions: number; readonly signalIds: readonly string[] }
+
+/** The Frame with other Signal IDs, everywhere in it that names them. */
+export function mapSignalIds(frame: ManualFrameDefinition, id: (signalId: string) => string): ManualFrameDefinition {
+  return {
+    ...frame,
+    signals: frame.signals.map((signal) => ({ ...signal, id: id(signal.id),
+      ...(signal.multiplexing?.type === 'conditional' && signal.multiplexing.selectorId ? { multiplexing: { ...signal.multiplexing, selectorId: id(signal.multiplexing.selectorId) } } : {}) })),
+    ...(frame.derivedSignals ? { derivedSignals: frame.derivedSignals.map((signal) => ({ ...signal, id: id(signal.id) })) } : {}),
+    ...(frame.signalGroups ? { signalGroups: frame.signalGroups.map((group) => ({ ...group, signalIds: group.signalIds.map(id) })) } : {}),
+    ...(frame.e2e ? { e2e: { ...frame.e2e, counterSignalId: id(frame.e2e.counterSignalId), ...(frame.e2e.crcSignalId ? { crcSignalId: id(frame.e2e.crcSignalId) } : {}) } } : {}),
+  };
+}
 
 /**
  * The part of a Frame definition that decoding depends on: without comments, attributes, nodes, tags and Signal groups, so

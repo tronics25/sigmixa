@@ -33,7 +33,9 @@ import { bindColumnHover, bindDefinitionHeading, widthToFit } from '../shared/ta
 import { DESIGN_TOKENS } from '../shared/designTokens';
 import { iconButton as styleIconButton } from '../shared/iconButton';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
+import { identityText, withIdentityOf } from '../../core/frame/frameIdentity';
 import {
+  mapSignalIds,
   createManualSignal,
   createManualDerivedSignal,
   formatMultiplexerActivation,
@@ -104,6 +106,13 @@ let knownTags: readonly string[] = [];
 let networks: readonly FrameNetwork[] = [];
 /** The Frame's network as last saved: one chosen here and not saved yet stays when it is changed elsewhere. */
 let baseNetwork: string | undefined;
+/** The Frame above that this one overrides: what it is matched by and its name are fixed, and the fields say so. */
+let overrides: string | undefined;
+let loaded = 0;
+function fixedByOverride(host: HTMLElement, applies: () => boolean = () => true): HTMLElement {
+  bindHoverPopup(host, (popup) => overrides !== undefined && applies() && hoverText(popup, t(`Overrides “${overrides}” above`, `上位フレーム ${overrides} を上書き中`)));
+  return host;
+}
 function takeNetwork(theirs: string | undefined): void {
   const base = baseNetwork; baseNetwork = theirs; if (!frame || frame.networkId !== base || theirs === base) return;
   const move = (item: ManualFrameDefinition): ManualFrameDefinition => item.networkId === base ? { ...item, networkId: theirs } : item;
@@ -124,7 +133,8 @@ function takeTags(theirs: readonly string[]): void {
 let frameTop: HTMLElement | undefined;
 const tagField = frameTagField(() => knownTags, (tags) => updateFrame({ tags: tags.length ? tags : undefined }), () => { if (frameTop?.isConnected) layoutFrameTop(frameTop); });
 /** The nodes that send the Frame, on its card: the same element through every redraw, as its menu stays open. */
-const sendingNode = senderField(() => frame, () => propertyCatalog.nodes, (patch) => { updateFrame(patch); refreshValidation(); });
+const sendingNode = senderField(() => frame, () => propertyCatalog.nodes, (patch) => { updateFrame(patch); refreshValidation(); }, () => overrides !== undefined && !!frame && usesJ1939(frame));
+fixedByOverride(sendingNode.element, () => !!frame && usesJ1939(frame));
 function setValueTables(tables: readonly DbcValueTable[] = []): void {
   if (JSON.stringify(tables) === JSON.stringify(valueTables)) return;
   valueTables = tables;
@@ -583,7 +593,7 @@ function render(): void {
 let focusIdentity = false;
 /** CAN ID or J1939 PGN: chosen before the rest, which follows from it. The button of the kind the Frame has is in its colour. */
 function idKindSwitch(pluginOwned: boolean): HTMLElement {
-  const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned; kind.dataset.controlKey = 'frame:kind';
+  const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned || overrides !== undefined; kind.dataset.controlKey = 'frame:kind';
   const pgn = !!frame && usesJ1939(frame);
   for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgn; kind.appendChild(option);
     if (value === 'pgn' && !pgn && ownNetwork() && !protocolAllowsPgn(protocolOf(ownNetwork()!))) { option.disabled = true; option.title = t(`Not available: the protocol is ${protocolOf(ownNetwork()!)}`, `プロトコルが ${protocolOf(ownNetwork()!)} のため選べません`); } }
@@ -597,7 +607,7 @@ function networkField(pluginOwned: boolean): HTMLElement | undefined {
   if (!frame || networks.length < 2 || pluginOwned) return undefined;
   const host = document.createElement('label'); host.className = 'frame-network';
   const caption = document.createElement('span'); caption.textContent = t('Network', 'ネットワーク');
-  const select = document.createElement('select'); select.dataset.controlKey = 'frame:network'; const own = ownNetwork();
+  const select = document.createElement('select'); select.dataset.controlKey = 'frame:network'; select.disabled = overrides !== undefined; const own = ownNetwork();
   for (const network of networks) {
     const misfit = network === own ? undefined : networkMisfit(frame, network);
     const option = new Option(!misfit ? network.name : misfit === 'pgn' ? t(`${network.name} (no PGN)`, `${network.name}（PGN 不可）`) : t(`${network.name} (no CAN FD)`, `${network.name}（CAN FD 不可）`), network.id);
@@ -615,7 +625,7 @@ function identityField(pluginOwned: boolean): HTMLElement | undefined {
   if (!pgnKind) {
     const canId = inputField('CAN ID', formatCanId(current.canId, current.extended), (value) => {
       const parsed = parseCanId(value); updateFrame(parsed ?? { canId: Number.NaN, extended: false });
-    }, { width: '108px', disabled: pluginOwned });
+    }, { width: '108px', disabled: pluginOwned || overrides !== undefined });
     const input = canId.querySelector('input')!; input.dataset.identityInput = '';
     if (!Number.isInteger(current.canId) || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE'])) input.setAttribute('aria-invalid', 'true');
     // Standard or Extended beside the caption: what the ID as written makes of the Frame.
@@ -631,7 +641,7 @@ function identityField(pluginOwned: boolean): HTMLElement | undefined {
     if (!(parsed >= 0 && parsed <= 0x3ffff)) { updateFrame({ canId: Number.NaN }); return; }
     const base = frame!.canId; const known = Number.isInteger(base) && frame!.extended;
     updateFrame({ extended: true, canId: j1939CanId(known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY, parsed, known ? j1939SourceAddress(base) : nodeSource(), known ? base : undefined) });
-  }, { width: '72px', disabled: pluginOwned });
+  }, { width: '72px', disabled: pluginOwned || overrides !== undefined });
   const pgnInput = pgn.querySelector('input')!; pgnInput.dataset.identityInput = '';
   if (!valid || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'])) pgnInput.setAttribute('aria-invalid', 'true');
   return pgn;
@@ -673,9 +683,9 @@ function renderFrameHeader(): void {
   const fields = headerFields(); fields.classList.add('frame-card');
   const titleIcon = document.createElement('span'); title.lastChild!.before(titleIcon);
   const pluginOwned = frame.origin?.type === 'plugin';
-  const nameField = inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%' });
-  nameField.classList.add('frame-name-field');
-  fields.append(identityField(pluginOwned)!, sendingNode.element, nameField); sendingNode.show();
+  const nameField = inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%', disabled: overrides !== undefined });
+  nameField.classList.add('frame-name-field'); fixedByOverride(nameField);
+  fields.append(fixedByOverride(identityField(pluginOwned)!), sendingNode.element, nameField); sendingNode.show();
   sendingNode.markInvalid(validationDiagnostics().some((item) => item.code === 'FRAME_PGN_DUPLICATE'));
   const lengthField = document.createElement('label'); lengthField.className = 'field'; lengthField.innerHTML = `<span>${t('Frame length', 'フレーム長')}</span>`;
   const length = document.createElement('select');
@@ -706,7 +716,7 @@ function renderFrameHeader(): void {
   for (const [value, label] of [['', t('Automatic (estimated from each log)', '自動（ログから推定）')], ['periodic', t('Periodic', '周期')], ['event', t('On events', 'イベント')], ['mixed', t('Periodic + events', '周期＋イベント')]] as const) { const option = document.createElement('option'); option.value = value; option.textContent = label; option.selected = (frame.sendMode ?? '') === value; sendMode.appendChild(option); }
   sendMode.addEventListener('change', () => updateFrame({ sendMode: sendMode.value === 'periodic' || sendMode.value === 'event' || sendMode.value === 'mixed' ? sendMode.value : undefined }));
   sendModeField.appendChild(sendMode); fields.append(sendModeField, multiplexingField, frameCommentField(frame));
-  const kindSwitch = idKindSwitch(pluginOwned);
+  const kindSwitch = fixedByOverride(idKindSwitch(pluginOwned));
   const showKind = (kind: FrameKind) => {
     setFrameKindIcon(titleIcon, kind, t); kindSwitch.className = `frame-kind-switch is-${kind}`;
     fields.classList.remove('is-standard', 'is-extended', 'is-pgn'); fields.classList.add(`is-${kind}`);
@@ -718,7 +728,7 @@ function renderFrameHeader(): void {
   // The kind follows a CAN ID while it is typed; the Frame itself changes when it is entered.
   if (!usesJ1939(frame)) fields.querySelector<HTMLInputElement>('[data-identity-input]')?.addEventListener('input', (event) => { const parsed = parseCanId((event.target as HTMLInputElement).value); if (frame && parsed) showKind(frameKind({ ...frame, ...parsed })); });
   // Laid out once in the page, and again when its width or the tags change.
-  frameTop = document.createElement('div'); frameTop.className = 'frame-top'; const kindRow = document.createElement('div'); kindRow.className = 'frame-kind-row'; kindRow.append(kindSwitch, ...[networkField(pluginOwned) ?? []].flat());
+  frameTop = document.createElement('div'); frameTop.className = 'frame-top'; const kindRow = document.createElement('div'); kindRow.className = 'frame-kind-row'; kindRow.append(kindSwitch, ...[networkField(pluginOwned) ?? []].flat().map((host) => fixedByOverride(host)));
   frameTop.append(title, kindRow, tagField.element); content.append(frameTop, fields); tagField.show(frame.tags ?? []);
 
   const bitHeading = document.createElement('div'); bitHeading.className = 'bit-heading';
@@ -1436,7 +1446,7 @@ function saveFrame(): void {
     return;
   }
   const revision = editRevision;
-  vscode.postMessage({ type: 'save', revision, identityRevision, frame: structuredClone(frame), baseTags });
+  vscode.postMessage({ type: 'save', revision, loaded, identityRevision, frame: structuredClone(frame), baseTags });
   baseTags = frame.tags ?? [];
 }
 
@@ -1474,6 +1484,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
   const message = event.data;
   if (message.type === 'init') {
     identityRevision = message.identityRevision ?? 0;
+    loaded = message.loaded; overrides = message.override;
     activationPreviewText = '';
     definitionVersion++;
     crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; focusIdentity = message.focusIdentity === true;
@@ -1483,6 +1494,14 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
     widths = initialWidths(message.widths ?? saved.widths);
     fitTextColumnsOnEntry();
     editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; render();
+  } else if (message.type === 'override') {
+    overrides = message.name; if (frame) render();
+  } else if (message.type === 'identityRefused' && frame) {
+    const refused = identityText(message.refused); const back = (item: ManualFrameDefinition): ManualFrameDefinition => identityText(item) === refused ? withIdentityOf(item, message.frame) : item;
+    loaded = message.loaded; baseTags = savedTags; frame = back(frame); history.map(back); changed(false); render();
+  } else if (message.type === 'signalIds' && frame) {
+    const own = (item: ManualFrameDefinition): ManualFrameDefinition => mapSignalIds(item, (id) => message.ids[id] ?? id);
+    frame = own(frame); history.map(own); render();
   } else if (message.type === 'focusSignal') {
     focusSignalRow(message.id);
   } else if (message.type === 'identityChanged' && frame) {
@@ -1523,6 +1542,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
   }
   else if (message.type === 'saveResult') { if (!message.saved) baseTags = savedTags; if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
+      if (frame && (identityText(frame) !== identityText(message.frame) || overrides !== undefined && frame.name !== message.frame.name)) render();
       frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame); tagField.show(frame.tags ?? []); sendingNode.show();
     } refreshValidation(); }
 });

@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { CURRENT_PROJECT_SCHEMA_VERSION, emptyProject, migrateProject, parseProjectJson, serializeProject, clipRange, type AnalysisGroup, type ClipDefinition, type SigMixaProject } from '../../core/project/schema';
 import { clipViewKey, composeWorkspace, addedLogsOf, isAddedOnlyLogFileName, GROUP_VIEW_KEY, LEVEL_DIRECTORY, LEVEL_FILE, locationLevel, logViewKey, parseLogViewKey, splitWorkspace, type LevelFile, type WorkspaceLog } from '../../core/project/folderLevels';
 import { findClip, type ClipRef, type LogMove } from '../../core/project/clipIdentity';
+import { separateSharedSignals } from '../../core/project/analysisGroups';
 import { projectNetworks } from '../../core/project/networks';
 import { decodeProjection } from '../../core/manual/manualDefinition';
 import { sourceSignature } from '../../core/project/analysisDelta';
@@ -100,7 +101,7 @@ export class ProjectStore implements vscode.Disposable {
     const logs = [...scan.logs, ...added];
     this.levelFolders = scan.levels; this.workspaceLogs = logs;
     this.readingDisk = true;
-    try { this.setCurrent(composeWorkspace(levels, logs)); } finally { this.readingDisk = false; }
+    try { this.setCurrent(separateSharedSignals(composeWorkspace(levels, logs))); } finally { this.readingDisk = false; }
     return this.project;
   }
 
@@ -110,7 +111,8 @@ export class ProjectStore implements vscode.Disposable {
       // A level file changed on disk since it was read (another window, a sync, a script) is read again first, so the
       // change is applied on top of it instead of overwriting it.
       const root = this.root(); if (root && await this.changedOnDisk()) await this.read(root);
-      result = migrateProject(mutator(this.project));
+      // Two Frames that apply in one group never write into one Signal, whatever was changed.
+      result = separateSharedSignals(migrateProject(mutator(this.project)));
       await this.write(result);
       this.setCurrent(result);
     });

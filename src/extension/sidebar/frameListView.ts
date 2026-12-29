@@ -73,15 +73,15 @@ export class FrameListView implements vscode.WebviewViewProvider {
     const networks = projectNetworks(project); const targets = new Set(ids);
     const frames = project.frames.filter((frame) => targets.has(frame.id) && frame.origin?.type !== 'plugin');
     if (networks.length < 2 || !frames.length) return [];
-    return networkMoves(project, targets).map(({ id, misfits, conflicts, overridden }) => ({ id, name: networks.find((network) => network.id === id)!.name,
-      having: frames.filter((frame) => networkOf(networks, frame).id === id).length, total: frames.length, ...misfits, conflicts, overridden }));
+    return networkMoves(project, targets).map(({ id, misfits, conflicts }) => ({ id, name: networks.find((network) => network.id === id)!.name,
+      having: frames.filter((frame) => networkOf(networks, frame).id === id).length, total: frames.length, ...misfits, conflicts }));
   }
   /** All of the Frames, or none when the definitions changed since the menu was opened so that one no longer can. */
   private async moveTo(ids: readonly string[], networkId: string): Promise<void> {
     try {
       await this.store.update((project) => {
         const choice = this.networkChoices(project, ids).find((item) => item.id === networkId);
-        if (!choice || choice.pgn || choice.fd || choice.conflicts || choice.overridden) throw new Error(t('Definitions changed. Review them and try again.', '定義が変更されました。内容を確認してやり直してください。'));
+        if (!choice || choice.pgn || choice.fd || choice.conflicts) throw new Error(t('Definitions changed. Review them and try again.', '定義が変更されました。内容を確認してやり直してください。'));
         return moveFramesToNetwork(project, new Set(ids), networkId);
       });
     } catch (error) { void vscode.window.showErrorMessage(t(`The network could not be changed: ${errorText(error)}`, `ネットワークを変更できませんでした: ${errorText(error)}`)); }

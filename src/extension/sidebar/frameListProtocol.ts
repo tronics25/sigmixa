@@ -15,7 +15,7 @@ export interface FrameListRow extends FrameTags {
 export interface NetworkChoice {
   readonly id: string; readonly name: string; readonly having: number; readonly total: number;
   /** Frames that do not fit it (by PGN, by CAN FD), meet one it has, or share their Signals with a group's definition. */
-  readonly pgn: number; readonly fd: number; readonly conflicts: number; readonly overridden: number;
+  readonly pgn: number; readonly fd: number; readonly conflicts: number;
 }
 
 export type FrameListToExtension =

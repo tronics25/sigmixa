@@ -2,7 +2,7 @@ import { parseAttributeValue } from '../dbc/attributeEditing';
 import { DBC_SOURCE_ENCODINGS } from '../dbc/database';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 import { j1939Pgn, matchesByPgn } from '../frame/j1939';
-import { frameKey, sharedSignalIds } from './analysisGroups';
+import { frameKey } from './analysisGroups';
 import { conflictKey, frameConflicts, newFrameConflicts, type FrameConflict } from './networkConflicts';
 import { compactNetwork, networkFrames, networkMisfit, networkNameKey, networkOf, projectNetworks, withFrameNetwork, withNetworks, type NetworkMisfit, type ProjectNetwork } from './networks';
 import type { SigMixaProject } from './schema';
@@ -41,23 +41,19 @@ export function applyNetworks(project: SigMixaProject, before: readonly ProjectN
   return conflict ? { error: 'conflict', conflict } : { project: result };
 }
 
-export interface NetworkMove { readonly id: string; readonly misfits: Readonly<Record<NetworkMisfit, number>>; readonly conflicts: number;
-  /** Frames a group overrides (or that share their Signals with another level's): the two would both apply. */
-  readonly overridden: number }
+export interface NetworkMove { readonly id: string; readonly misfits: Readonly<Record<NetworkMisfit, number>>; readonly conflicts: number }
 /** The Frames of one level moved to a network together. */
 export function moveFramesToNetwork(project: SigMixaProject, frameIds: ReadonlySet<string>, networkId: string): SigMixaProject {
   const networks = projectNetworks(project); const move = (frame: ManualFrameDefinition) => frameIds.has(frame.id) && frame.origin?.type !== 'plugin' ? withFrameNetwork(frame, networks, networkId) : frame;
   return { ...project, frames: project.frames.map(move) };
 }
 /**
- * The project with only the Frames, of every level, that moving these can matter to: those with a CAN ID, PGN, Signal ID
+ * The project with only the Frames, of every level, that moving these can matter to: those with a CAN ID, PGN
  * or ID of one of them, and those with one of theirs in turn. No other Frame can meet, hide or uncover one of these.
  */
 function relatedFrames(project: SigMixaProject, chosen: readonly ManualFrameDefinition[]): SigMixaProject {
   const keysOf = (frame: ManualFrameDefinition): string[] => {
     const keys = [`c${frameKey(frame)}`, `i${frame.id}`]; if (matchesByPgn(frame)) keys.push(`p${j1939Pgn(frame.canId)}`);
-    for (const signal of frame.signals) keys.push(`s${signal.id}`);
-    for (const signal of frame.derivedSignals ?? []) keys.push(`s${signal.id}`);
     return keys;
   };
   const having = new Map<string, ManualFrameDefinition[]>();
@@ -73,15 +69,14 @@ function relatedFrames(project: SigMixaProject, chosen: readonly ManualFrameDefi
 /** For each network, how many of the Frames cannot be moved there: they do not fit it, or meet a Frame it already has. */
 export function networkMoves(project: SigMixaProject, frameIds: ReadonlySet<string>): NetworkMove[] {
   const chosen = project.frames.filter((frame) => frameIds.has(frame.id) && frame.origin?.type !== 'plugin'); const networks = projectNetworks(project);
-  const related = relatedFrames(project, chosen); const sharedKey = (item: ReturnType<typeof sharedSignalIds>[number]) => `${item.place ?? ''}|${item.signalId}`;
-  const knownConflicts = new Set(frameConflicts(related).map(conflictKey)); const knownShared = new Set(sharedSignalIds(related).map(sharedKey));
+  const related = relatedFrames(project, chosen);
+  const knownConflicts = new Set(frameConflicts(related).map(conflictKey));
   return networks.map((network) => {
     const misfits = { pgn: 0, fd: 0 }; for (const frame of chosen) { const misfit = networkMisfit(frame, network); if (misfit) misfits[misfit]++; }
     // Nothing moves.
-    if (chosen.every((frame) => networkOf(networks, frame) === network)) return { id: network.id, misfits, conflicts: 0, overridden: 0 };
-    const moved = moveFramesToNetwork(related, frameIds, network.id); const met = new Set<string>(); const shared = new Set<string>();
+    if (chosen.every((frame) => networkOf(networks, frame) === network)) return { id: network.id, misfits, conflicts: 0 };
+    const moved = moveFramesToNetwork(related, frameIds, network.id); const met = new Set<string>();
     for (const conflict of frameConflicts(moved)) if (!knownConflicts.has(conflictKey(conflict))) met.add(conflict.frames.find((frame) => frameIds.has(frame.id))?.id ?? conflict.frames[0].id);
-    for (const item of sharedSignalIds(moved)) if (!knownShared.has(sharedKey(item))) for (const frame of item.frames) if (frameIds.has(frame.id)) shared.add(frame.id);
-    return { id: network.id, misfits, conflicts: met.size, overridden: shared.size };
+    return { id: network.id, misfits, conflicts: met.size };
   });
 }
