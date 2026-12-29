@@ -1,5 +1,5 @@
 import type { ChartAxisRangeSetting, SignalSeriesDto } from '../../extension/editors/rawLogProtocol';
-import { manualAxisSpan } from '../../core/signal/axisRange';
+import { axisSpan } from '../../core/signal/axisRange';
 import { convertDisplayUnit } from '../../core/units/displayUnit';
 import type { SignalSample } from '../../core/signal/signal';
 import type { ChartContext } from './svgCanvas';
@@ -64,11 +64,8 @@ export function hasEveryReceiveTime(series: { readonly samples: readonly unknown
 }
 
 export function displaySeriesRange(series: readonly SignalSeriesDto[], setting?: ChartAxisRangeSetting, visibleRange?: { readonly start: number; readonly end: number }, displayUnit?: string): { minimum: number; maximum: number } {
-  let range = visibleDisplayRange(series, visibleRange, displayUnit);
-  if (setting?.mode === 'global') range = globalDisplayRange(series, visibleRange, displayUnit);
-  else if (setting?.mode === 'manual') return manualAxisSpan(range, setting.units?.[displayUnit ?? '']);
-  if (setting?.includeZero) range = { minimum: Math.min(0, range.minimum), maximum: Math.max(0, range.maximum) };
-  return range;
+  const values = setting?.mode === 'global' ? globalDisplayRange(series, visibleRange, displayUnit) : visibleDisplayRange(series, visibleRange, displayUnit);
+  return axisSpan(values, setting, displayUnit ?? '');
 }
 
 export function crossesSeriesGap(gaps: SignalSeriesDto['gaps'] | undefined, startTimestamp: number, endTimestamp: number): boolean {

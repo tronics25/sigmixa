@@ -1,6 +1,6 @@
 import type { OsmMapRequest } from '../../core/map/osmTiles';
 import { chartTicks } from '../shared/chartAxes';
-import { manualAxisSpan } from '../../core/signal/axisRange';
+import { axisSpan } from '../../core/signal/axisRange';
 import type { ComparisonAxisRange, ComparisonGraphDefinition } from '../../core/project/comparison';
 import type { SignalDefinition } from '../../core/signal/signal';
 import { normalizeValue } from '../../core/timeline/timeline';
@@ -542,9 +542,7 @@ export class GraphCard implements ComparisonCard {
       const value = this.value(entry, sample.value, group.displayUnit, false); if (!Number.isFinite(value)) continue; minimum = Math.min(minimum, value); maximum = Math.max(maximum, value);
     }
     if (!Number.isFinite(minimum)) return displaySeriesRange(group.entries.map((entry) => entry.series), axis, undefined, group.displayUnit);
-    if (axis.mode === 'manual') return manualAxisSpan({ minimum, maximum }, axis.units?.[group.displayUnit ?? '']);
-    if (axis.includeZero) { minimum = Math.min(0, minimum); maximum = Math.max(0, maximum); }
-    return { minimum, maximum };
+    return axisSpan({ minimum, maximum }, axis, group.displayUnit ?? '');
   }
 
   /** Marker sample queries for this graph; the page merges every graph's into the shared store. */
@@ -644,7 +642,7 @@ export class GraphCard implements ComparisonCard {
     const valueSelected = interactive ? this.shownValueSelection : undefined; const valueDrag = interactive ? this.valueDrag : undefined;
     const plot: ValuePlot = { left, width: plotW, top: laneTop, height: laneHeight }; const axes: ValueRange[] = []; const selectionColor = css('--vscode-focusBorder', '#007acc');
     groups.forEach((group, axisIndex) => {
-      const raw = valueZoom?.ranges[axisIndex] ?? this.groupRange(group, range, normalized); let yMin = raw.minimum; let yMax = raw.maximum; if (yMin === yMax) { const pad = Math.abs(yMin) * .05 || 1; yMin -= pad; yMax += pad; }
+      const raw = valueZoom?.ranges[axisIndex] ?? this.groupRange(group, range, normalized); const yMin = raw.minimum; const yMax = raw.maximum;
       const y = (value: number) => laneTop + (1 - (value - yMin) / (yMax - yMin)) * laneHeight; const rightAxis = axisIndex === 1; axes.push({ minimum: yMin, maximum: yMax });
       context.save(); context.font = '600 11px sans-serif'; context.textAlign = rightAxis ? 'right' : 'left'; context.fillStyle = css('--vscode-foreground', '#ddd');
       context.fillText(group.label, rightAxis ? left + plotW : left, laneTop - 8); context.restore();

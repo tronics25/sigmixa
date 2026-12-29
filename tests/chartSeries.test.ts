@@ -12,18 +12,18 @@ function series(unit: string, values: readonly number[], globalMinimum: number, 
 
 test('chart Y-axis range supports visible, whole-file, manual, zero and unit conversion', () => {
   const item = series('mm', [1000, 2500], -500, 10_000);
-  assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }), { minimum: 1, maximum: 2.5 });
-  assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }, undefined, 'mm'), { minimum: 1000, maximum: 2500 });
-  assert.deepEqual(displaySeriesRange([item], { mode: 'global' }), { minimum: -0.5, maximum: 10 });
+  assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }), { minimum: .925, maximum: 2.575 });
+  assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }, undefined, 'mm'), { minimum: 925, maximum: 2575 });
+  assert.deepEqual(displaySeriesRange([item], { mode: 'global' }), { minimum: -1.025, maximum: 10.525 });
   assert.deepEqual(displaySeriesRange([item], { mode: 'manual', units: { m: { minimum: 1.25, maximum: 4.5 }, mm: { minimum: 7 } } }, undefined, 'm'), { minimum: 1.25, maximum: 4.5 });
-  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', includeZero: true, units: { m: { maximum: 4.5 } } }, undefined, 'm'), { minimum: 1, maximum: 4.5 }, 'an empty end is automatic, without 0');
-  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', includeZero: true, units: {} }, undefined, 'm'), { minimum: 1, maximum: 2.5 });
+  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', includeZero: true, units: { m: { maximum: 4.5 } } }, undefined, 'm'), { minimum: .925, maximum: 4.5 }, 'an empty end is automatic, without 0');
+  assert.deepEqual(displaySeriesRange([item], { mode: 'manual', includeZero: true, units: {} }, undefined, 'm'), { minimum: .925, maximum: 2.575 });
 });
 
 test('visible Y-axis range ignores boundary context samples outside the viewport', () => {
   const item = series('V', [100, 10, 20, 200], 10, 200);
-  assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }, { start: 1, end: 2 }), { minimum: 10, maximum: 20 });
-  assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }, { start: 4, end: 5 }), { minimum: 10, maximum: 200 });
+  assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }, { start: 1, end: 2 }), { minimum: 9.5, maximum: 20.5 });
+  assert.deepEqual(displaySeriesRange([item], { mode: 'visible' }, { start: 4, end: 5 }), { minimum: .5, maximum: 209.5 });
 });
 
 test('chart gap lookup finds only segments that cross a reported discontinuity', () => {

@@ -40,6 +40,8 @@ test('Visualize: manual takes over the picture, checks the fields, and is what a
     await choose(options, 'Manual');
     assert.deepEqual(await options.locator('.axis-manual-unit').allTextContents(), ['km/h', 'rpm'], 'one row per unit');
     const [low, high] = [Number(await number(options, 'Min (rpm)').inputValue()), Number(await number(options, 'Max (rpm)').inputValue())];
+    // The speeds go from 0 to 90 km/h, and the automatic range leaves 5% above and below them.
+    assert.deepEqual([await number(options, 'Min (km/h)').inputValue(), await number(options, 'Max (km/h)').inputValue()], ['-4.5', '94.5']);
     assert.ok(high > low, 'filled with the range shown'); assert.ok(await options.locator('.axis-include-zero').isDisabled());
     await shot(page, 'manual-filled');
 

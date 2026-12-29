@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The Y axis of a time-series graph can be set by hand. Choose Manual beside Visible values (was Visible interval) and Whole log (was All data), and type the minimum and maximum for each unit; an empty end stays automatic. Comparisons, exported images and HTML reports use the same range.
+- An automatic Y axis range leaves 5% above the highest and below the lowest value, so a line no longer runs along the frame of the graph. A minimum or maximum set by hand is used exactly.
 
 ## 2.7.0 - 2026-12-13
 
