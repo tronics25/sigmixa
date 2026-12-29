@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Overriding a Frame in an Analysis Group: entering the ID of a Frame above in the group's Frame editor (the same CAN ID on the same network, or the same PGN and source addresses) asks "Override the Frame “EEC1” above?" before anything is saved. Override starts from a copy of the Frame above, or keeps the Signals already defined; Cancel puts the earlier ID back. While it overrides, its ID, sending addresses and name are fixed and its Signals are edited freely. Later changes above do not reach it.
+- A group's PGN Frame overrides by PGN and source address, whatever the priority. Where only some source addresses are the same, those use the group's Frame and the others the Frame above. The group's page shows it, such as "Overrides EEC1 (SA 00)".
+- When the Frame above gets another ID or is deleted, the group's Frame stays as an independent one; this no longer stops the change from being saved. If both then apply in the group, the group's Signals get IDs of their own, so their values are never mixed.
+- The group's Frame definitions page can duplicate a Frame, with the next free ID, and delete Frames. Deleting an override brings back the Frame above.
+
 - FRAME DEFINITIONS shows each Frame as its ID and name ("F004  EEC1", "2A0  …"). The icon before it tells its kind by shape and color, from the Frame's own ID settings: Standard, Extended or PGN. Tags of your own and the sending nodes stand at the right edge, on the same line where they fit and else on a line below that Frame.
 - The Frame editor starts with a CAN ID / J1939 PGN switch of its own. The other Frame settings are together in a card below it, slightly larger and in the color of the kind: Standard, Extended or PGN. The color, the icons and the word beside CAN ID follow the ID while you type it. Multiplexing is now at the right end.
 - Search Frames by name or ID above the list. "…" opens filters by kind, sending node and tag: any of the chosen ones within a group, and all groups together. Closed, the chosen filters stay with a ✕ and the count, such as "2 of 6". Adding a Frame clears the search and the filters and shows it.

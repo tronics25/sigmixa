@@ -25,7 +25,7 @@ An analysis group bundles Frame definitions and view settings for one thing you 
 - **A group is a folder that contains a `.sigmixa` folder.** The workspace itself is the top level: its definitions apply to every log.
 - **Create a group:** use **Add Analysis Group** (a new folder), or **Make Folder an Analysis Group** on an existing folder in the pane or in the Explorer.
 - **Which logs a group holds:** a log belongs to the nearest group above it on disk.
-- **Definitions build up level by level.** A group's own Frame definitions override the ones above it that have the same CAN ID. Everything else comes from the levels above.
+- **Definitions build up level by level.** A group's own Frame definitions override the ones above it that have the same CAN ID, or the same PGN and source address. Everything else comes from the levels above.
 - **Open CAN Log** on a group or folder opens logs from anywhere, even outside the workspace. For a log that is not in that place yet, you choose how it gets there: **Add as a link**, **Move** or **Copy** (see below); then it opens there. **Open CAN Log** in the pane's title bar does the same for the workspace itself; a log already in the workspace just opens.
 - **Use a log in more than one analysis.** A log added as a link stays where it is and also appears in the group, like a shortcut. Opened from the group, it uses that group's definitions and views; opened from its own place, it uses that place's. **Remove from This Group** takes it off the group's list without touching the file.
 - **Every path inside `.sigmixa` is relative to its folder.** To share or back up a group, copy its folder.
@@ -49,6 +49,8 @@ The icon of each Frame in the list shows its kind: an outlined hexagon for Stand
 To define Frames for one analysis only, open **Group Frame Definitions** on a group. **+ Add Frame** on a CAN ID that a level above already defines starts from that definition.
 
 The group's list shows how each Frame relates to the level above: new, or overriding. **↑ Promote** moves selected definitions one level up. If a CAN ID conflicts there, you choose for each one whether to override it or keep the definition above.
+
+To override a Frame, enter its CAN ID, or its PGN and source addresses, in a Frame of the group and confirm the question. The group's Frame starts as a copy of the one above; Signals it already has are kept. Its ID, source addresses and name are then fixed, its Signals are yours to change, and later changes above do not reach it. To stop overriding, delete the group's Frame. For another ID, select it on the group's page and use **Duplicate**.
 
 The Frame editor saves valid definitions automatically. If it lists a problem, correct it to save the pending edits. The Signal tables can be filled in with the keyboard alone, as in a spreadsheet: ↑/↓ and Enter/Shift+Enter move within a column (Enter in the last row adds a row), Tab/Shift+Tab move along a row and on to the next one, Esc puts back the value a cell had, and ←/→ change the choice in a cell with choices. Hover, focus or select a Signal to highlight its bits, MSB and LSB in the layout. Double-click a column boundary to fit its contents. Cells copied in a spreadsheet can be pasted: they fill the table from the focused cell, across the columns as shown and down the rows, adding rows after the last one. A value a cell cannot take is left as it was and reported under the table. Ctrl+D (⌘D) copies the cell above.
 
