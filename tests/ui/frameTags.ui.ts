@@ -146,7 +146,8 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
 
     // High contrast: no tint, the outline and the shapes remain.
     await page.setViewportSize(size); await page.evaluate(() => { document.body.classList.add('vscode-high-contrast'); document.documentElement.style.cssText = '--vscode-foreground:#ffffff;--vscode-editor-background:#000000;--vscode-contrastBorder:#6fc3df;--vscode-contrastActiveBorder:#f38518'; });
-    assert.deepEqual(await card.evaluate((item) => { const style = getComputedStyle(item); const probe = document.createElement('i'); probe.style.color = 'color-mix(in srgb,#000 100%,#000)'; item.append(probe); const black = getComputedStyle(probe).color; probe.remove(); return [style.backgroundColor === black, style.borderTopColor === black]; }), [true, false]);
+    // The card is looked up and read in one step: the new width draws the page again, which replaces it.
+    assert.deepEqual(await page.evaluate(() => { const item = document.querySelector('.frame-card')!; const style = getComputedStyle(item); const probe = document.createElement('i'); probe.style.color = 'color-mix(in srgb,#000 100%,#000)'; item.append(probe); const black = getComputedStyle(probe).color; probe.remove(); return [style.backgroundColor === black, style.borderTopColor === black]; }), [true, false]);
     await page.screenshot({ path: path.join(shots, 'header-high-contrast.png') }); await page.evaluate(() => { document.body.classList.remove('vscode-high-contrast'); document.documentElement.style.cssText = ''; });
 
     // A Plugin's Frame: the same look, its ID and kind as they are.
