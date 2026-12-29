@@ -1,9 +1,11 @@
+import { normalizeTags } from '../frame/frameTags';
 import { SEND_MODES } from '../timing/sendingPattern';
-import type { ManualDerivedSignalDefinition, ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
+import type { FrameSource, ManualDerivedSignalDefinition, ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
 import { formatCanId, parseCanId } from '../frame/canId';
 import { E2E_PROFILES, type E2EConfig, type E2EDataIdMode } from '../e2e/e2e';
 import type { DbcAttributes, DbcAttributeValue, ManualSignalGroup } from '../manual/manualDefinition';
 import { DBC_ATTRIBUTE_OBJECT_TYPES, DBC_ATTRIBUTE_VALUE_TYPES, DBC_SOURCE_ENCODINGS, compactDbcDatabase, type DbcAttributeDefinition, type DbcDatabase, type DbcEnvironmentVariable, type DbcNode, type DbcValueTable } from '../dbc/database';
+import { compactNetwork, DEFAULT_NETWORK, freeNetworkName, MAX_CHANNEL, splitDatabase, storedNetworks, type NetworkChannels, type ProjectNetwork, type SharedDatabase } from './networks';
 
 export const CURRENT_PROJECT_SCHEMA_VERSION = 4 as const;
 
@@ -21,6 +23,10 @@ export interface AnalysisGroup {
   readonly frames: readonly ManualFrameDefinition[];
   /** What the DBC imported into this level holds besides its Frames. */
   readonly database?: DbcDatabase;
+  /** The channels this group's logs have the workspace's networks on; a network not listed is as in the level above. */
+  readonly networkChannels?: NetworkChannels;
+  /** Networks a level's own file holds (it was a workspace of its own): kept, not used while it is a group. */
+  readonly networks?: readonly ProjectNetwork[];
 }
 
 export type FrameDefinitionStub = ManualFrameDefinition;
@@ -118,8 +124,12 @@ export interface SigMixaProjectV1 {
   readonly lookupTables: readonly LookupTableDefinition[];
   readonly calculations: readonly CalculationDefinition[];
   readonly viewStates: Readonly<Record<string, unknown>>;
-  /** What the DBC imported into the workspace level holds besides its Frames. Absent when there is none. */
-  readonly database?: DbcDatabase;
+  /** The CAN networks, when there is more than one left as it starts (`projectNetworks`). */
+  readonly networks?: readonly ProjectNetwork[];
+  /** Set only in the file of a group's level: see `AnalysisGroup.networkChannels`. */
+  readonly networkChannels?: NetworkChannels;
+  /** What the DBCs imported into the workspace level hold besides their Frames and networks. Absent when there is none. */
+  readonly database?: SharedDatabase;
 }
 
 export type SigMixaProject = SigMixaProjectV1;
@@ -190,7 +200,7 @@ export function migrateProject(value: unknown, issues?: string[]): SigMixaProjec
     analysisGroups: Array.isArray(candidate.analysisGroups) ? skipInvalid(candidate.analysisGroups, (value) => {
       const group = record(value);
       if (typeof group.id !== 'string' || !group.id || typeof group.name !== 'string') throw new Error('Invalid analysis group.');
-      return { id: group.id, name: group.name, ...(typeof group.folder === 'string' ? { folder: group.folder } : {}), ...(typeof group.parentId === 'string' ? { parentId: group.parentId } : {}), ...(Array.isArray(group.addedLogs) ? { addedLogs: group.addedLogs.map(String) } : {}), sourcePaths: Array.isArray(group.sourcePaths) ? group.sourcePaths.map(String) : [], frames: Array.isArray(group.frames) ? group.frames.map(coerceFrame) : [], viewState: group.viewState, definitionDependencies: group.definitionDependencies ? dependencySettings(group.definitionDependencies) : undefined, ...databaseField(group.database) };
+      return { id: group.id, name: group.name, ...(typeof group.folder === 'string' ? { folder: group.folder } : {}), ...(typeof group.parentId === 'string' ? { parentId: group.parentId } : {}), ...(Array.isArray(group.addedLogs) ? { addedLogs: group.addedLogs.map(String) } : {}), sourcePaths: Array.isArray(group.sourcePaths) ? group.sourcePaths.map(String) : [], frames: Array.isArray(group.frames) ? group.frames.map(coerceFrame) : [], viewState: group.viewState, definitionDependencies: group.definitionDependencies ? dependencySettings(group.definitionDependencies) : undefined, ...databaseField(group.database), ...optional('networks', coerceNetworks(group.networks)), ...channelsField(group.networkChannels) };
     }, issues) : [],
     logPaths: Array.isArray(candidate.logPaths) ? [...new Set(candidate.logPaths.map(String))] : [],
     ...(Array.isArray(candidate.addedLogs) ? { addedLogs: [...new Set(candidate.addedLogs.map(String).filter(Boolean))] } : {}),
@@ -201,7 +211,8 @@ export function migrateProject(value: unknown, issues?: string[]): SigMixaProjec
     lookupTables: Array.isArray(candidate.lookupTables) ? candidate.lookupTables.map(coerceLookupTable) : [],
     calculations: Array.isArray(candidate.calculations) ? candidate.calculations.map(coerceCalculation) : [],
     viewStates: candidate.viewStates && typeof candidate.viewStates === 'object' ? candidate.viewStates as Readonly<Record<string, unknown>> : {},
-    ...databaseField(candidate.database),
+    ...networksField(candidate.networks, candidate.database),
+    ...channelsField(candidate.networkChannels),
   });
 }
 
@@ -377,12 +388,14 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
     ...(frame.e2e !== undefined ? { e2e: coerceE2E(frame.e2e) } : {}),
     ...optional('transmitter', typeof frame.transmitter === 'string' && frame.transmitter ? frame.transmitter : undefined),
     ...optional('extraTransmitters', stringList(frame.extraTransmitters)),
+    ...optional('sourceAddresses', frameSources(frame.sourceAddresses)),
+    ...optional('tags', normalizeTags(frame.tags)),
     ...optional('comment', typeof frame.comment === 'string' ? frame.comment : undefined),
     ...optional('attributes', attributes(frame.attributes)),
     ...optional('nodeAttributes', nodeAttributes(frame.nodeAttributes)),
+    ...optional('networkId', typeof frame.networkId === 'string' && frame.networkId ? frame.networkId : undefined),
     ...optional('canFd', frame.canFd === true ? true : undefined),
     ...optional('j1939', frame.j1939 === true ? true : undefined),
-    ...optional('j1939Source', Number.isInteger(frame.j1939Source) && (frame.j1939Source as number) >= 0 && (frame.j1939Source as number) <= 0xff ? frame.j1939Source as number : undefined),
     ...optional('signalGroups', Array.isArray(frame.signalGroups) ? frame.signalGroups.flatMap((item): ManualSignalGroup[] => {
       const group = record(item); const signalIds = stringList(group.signalIds);
       return typeof group.name === 'string' && signalIds ? [{ name: group.name, repetitions: finite(group.repetitions) ?? 1, signalIds }] : [];
@@ -395,6 +408,12 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
 /** `{ [key]: value }`, or nothing when the value is missing or empty, so data without DBC fields is stored as before. */
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
   return value === undefined || (Array.isArray(value) && !value.length) ? {} : { [key]: value } as { [P in K]?: V };
+}
+function frameSources(value: unknown): FrameSource[] | undefined {
+  return Array.isArray(value) ? value.flatMap((item): FrameSource[] => {
+    const { address, node } = record(item);
+    return typeof address === 'number' && Number.isInteger(address) && address >= 0 && address <= 0xff ? [{ address, ...(typeof node === 'string' && node ? { node } : {}) }] : [];
+  }) : undefined;
 }
 function finite(value: unknown): number | undefined { return typeof value === 'number' && Number.isFinite(value) ? value : undefined; }
 function stringList(value: unknown): string[] | undefined { return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined; }
@@ -414,6 +433,36 @@ function labels(value: unknown): Readonly<Record<string, string>> | undefined {
   return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
 }
 function databaseField(value: unknown): { database?: DbcDatabase } { const database = coerceDbcDatabase(value); return database ? { database } : {}; }
+
+/**
+ * The networks and what they share. Earlier versions had one network, with its values in the database: they become the
+ * first network's.
+ */
+function networksField(value: unknown, databaseValue: unknown): Pick<SigMixaProject, 'networks' | 'database'> {
+  const { values, shared } = splitDatabase(coerceDbcDatabase(databaseValue) ?? {});
+  const [first, ...others] = coerceNetworks(value) ?? [DEFAULT_NETWORK];
+  const networks = storedNetworks([{ ...values, ...first }, ...others]);
+  return { ...(networks ? { networks } : {}), ...(shared ? { database: shared } : {}) };
+}
+function coerceNetworks(value: unknown): ProjectNetwork[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const result: ProjectNetwork[] = [];
+  for (const item of value) {
+    const network = record(item); if (typeof network.id !== 'string' || !network.id || result.some((other) => other.id === network.id)) continue;
+    const { values } = splitDatabase(coerceDbcDatabase(network) ?? {}); const channels = channelList(network.channels);
+    result.push(compactNetwork({ id: network.id, name: freeNetworkName(result, typeof network.name === 'string' && network.name.trim() ? network.name : `Network ${result.length + 1}`), ...(channels ? { channels } : {}), ...values }));
+  }
+  return result.length ? result : undefined;
+}
+function channelList(value: unknown): readonly number[] | undefined {
+  const channels = Array.isArray(value) ? [...new Set(value.filter((item): item is number => Number.isInteger(item) && item >= 0 && item <= MAX_CHANNEL))].sort((a, b) => a - b) : [];
+  return channels.length ? channels : undefined;
+}
+function channelsField(value: unknown): { networkChannels?: NetworkChannels } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const entries = Object.entries(value).flatMap(([id, item]) => { const channels = channelList(item); return channels ? [[id, channels] as const] : []; });
+  return entries.length ? { networkChannels: Object.fromEntries(entries) } : {};
+}
 
 export function coerceDbcDatabase(value: unknown): DbcDatabase | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;

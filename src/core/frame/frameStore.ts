@@ -485,14 +485,27 @@ export class ChunkedFrameStore implements FrameStore {
     return { get length() { return index.length; }, at: (at: number) => index.at(at)! };
   }
 
+  /** Per CAN ID: its frames by channel. Made for the CAN IDs asked about, and followed as frames are added. */
+  private readonly canRefRoutes = new Map<string, { read: number; readonly channels: Map<number, OrdinalIndex> }>();
+  private canRefRoute(key: string): ReadonlyMap<number, OrdinalIndex> | undefined {
+    const index = this.canRefIndexes.get(key); if (!index) return undefined;
+    let route = this.canRefRoutes.get(key); if (!route) { route = { read: 0, channels: new Map() }; this.canRefRoutes.set(key, route); }
+    for (; route.read < index.length; route.read++) { const ordinal = index.at(route.read)!; appendIndex(route.channels, this.chunks[Math.floor(ordinal / this.chunkSize)].channels[ordinal % this.chunkSize], ordinal); }
+    return route.channels;
+  }
+  /** The channels a CAN ID was received on, in order. */
+  canRefChannels(canId: number, extended: boolean): readonly number[] { return [...this.canRefRoute(canKey(canId, extended))?.keys() ?? []].sort((a, b) => a - b); }
+
   /** Per CAN ID: true when its frames came in time order, else a sorted copy of their times; kept until frames change. */
   private readonly canRefOrder = new Map<string, true | Float64Array>(); private canRefOrderVersion = -1;
   /**
    * Receive times of one CAN ID's frames in time order (the period, gaps and intervals depend on it). Read from the frame
    * columns without copying while the frames came in time order, as they nearly always do; otherwise from a sorted copy.
+   * `channels`: only the frames received on those.
    */
-  canRefTimes(canId: number, extended: boolean): { readonly length: number; at(index: number): number } | undefined {
-    const key = canKey(canId, extended); const index = this.canRefIndexes.get(key); if (!index) return undefined;
+  canRefTimes(canId: number, extended: boolean, channels?: readonly number[]): { readonly length: number; at(index: number): number } | undefined {
+    const canRef = canKey(canId, extended); const key = channels ? `${canRef}@${channels.join(',')}` : canRef;
+    const index = channels ? this.channelOrdinals(canRef, channels) : this.canRefIndexes.get(canRef); if (!index) return undefined;
     const chunks = this.chunks; const size = this.chunkSize;
     const inFileOrder = { length: index.length, at: (at: number) => { const ordinal = index.at(at)!; return chunks[Math.floor(ordinal / size)].timestamps[ordinal % size]; } };
     if (this.canRefOrderVersion !== this.version) { this.canRefOrder.clear(); this.canRefOrderVersion = this.version; }
@@ -505,6 +518,12 @@ export class ChunkedFrameStore implements FrameStore {
     }
     if (order === true) return inFileOrder;
     const sorted = order; return { length: sorted.length, at: (at) => sorted[at] };
+  }
+
+  private channelOrdinals(canRef: string, channels: readonly number[]): { readonly length: number; at(index: number): number | undefined } | undefined {
+    const route = this.canRefRoute(canRef); const indexes = channels.flatMap((channel) => route?.get(channel) ?? []);
+    if (indexes.length <= 1) return indexes[0];
+    const merged = Uint32Array.from(mergeIndexes(indexes)); return { length: merged.length, at: (at) => merged[at] };
   }
 
   /**
@@ -634,7 +653,7 @@ export class ChunkedFrameStore implements FrameStore {
     this.cachedContext = undefined;
     this.cachedMatches = new OrdinalIndex();
     this.cachedSearchPattern = undefined; this.scan = undefined; this.appendedMatches = new OrdinalIndex();
-    this.canRefIndexes.clear(); this.channelIndexes.clear(); this.directionIndexes.clear(); this.routeIndexed = false;
+    this.canRefIndexes.clear(); this.canRefRoutes.clear(); this.channelIndexes.clear(); this.directionIndexes.clear(); this.routeIndexed = false;
     this.timestampCacheGeneration = -1;
     this.timestampCache = new Float64Array();
     this.idPrefixes.length = 0; this.prefixIndex.clear(); this.otherIds.clear(); this.prefixOffsets = []; this.idOrdinals = undefined; this.lastPrefix = undefined;

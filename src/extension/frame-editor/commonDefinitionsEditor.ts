@@ -1,9 +1,10 @@
 import { applyCommonEdit, applyCommonRows } from './commonDefinitionEdits';
-import { defineAttribute, saveAttributeDefinition } from './defineAttribute';
 import { formatCanId } from '../../core/frame/canId';
 import type { FrameDefinitionEditor } from './frameDefinitionEditor';
-import { networkFields } from '../../core/dbc/commonMetadata';
+import { usesJ1939 } from '../../core/frame/j1939';
+import { isFdFrame, networkOf, projectNetworks, projectUsesJ1939, withGroupChannels } from '../../core/project/networks';
 import { applyDefinitionIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
+import { changedCanIds } from '../../core/project/nodeSources';
 import { EditHistory } from '../../core/manual/editHistory';
 import { answerClipboard } from './definitionClipboard';
 import type { SigMixaProject } from '../../core/project/schema';
@@ -11,7 +12,7 @@ import * as vscode from 'vscode';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
-import type { AttributeDefined, CommonRowEdit, LabelMessage, LabelPage, CommonSaveResult, CommonListState, NodeUse, ValueTableUse } from './labelProtocol';
+import type { CommonRowEdit, LabelMessage, LabelPage, CommonSaveResult, NetworkUse, NodeUse, ValueTableUse } from './labelProtocol';
 
 /**
  * A saved step of Common Definitions: the project it left, and how it renamed what other editors refer to, so an undo
@@ -26,7 +27,7 @@ async function confirmDelete(title: string, detail: string): Promise<boolean> {
 }
 /** What an undo of this page puts back: the DBC database and the Frames (a rename reaches into them), not logs or views. */
 function definitions(project: SigMixaProject) {
-  return { database: project.database, frames: project.frames, groups: project.analysisGroups?.map(group => ({ id: group.id, frames: group.frames })) };
+  return { database: project.database, networks: project.networks, frames: project.frames, groups: project.analysisGroups?.map(group => ({ id: group.id, frames: group.frames, channels: group.networkChannels })) };
 }
 /** Text of a value with its keys in order: a project read again from its files may list them in another order. */
 function canonical(value: unknown): string {
@@ -39,8 +40,11 @@ function sameProject(a: SigMixaProject | undefined, b: SigMixaProject | undefine
 }
 /** The project with the definitions of `target` put back, the rest (logs, views, plugins) as it is now. */
 function withDefinitions(project: SigMixaProject, target: SigMixaProject): SigMixaProject {
-  return { ...project, database: target.database, frames: target.frames,
-    analysisGroups: project.analysisGroups?.map(group => ({ ...group, frames: target.analysisGroups?.find(item => item.id === group.id)?.frames ?? group.frames })) };
+  return { ...project, database: target.database, networks: target.networks, frames: target.frames,
+    analysisGroups: project.analysisGroups?.map(group => {
+      const before = target.analysisGroups?.find(item => item.id === group.id);
+      return before ? withGroupChannels({ ...group, frames: before.frames }, before.networkChannels ?? {}) : group;
+    }) };
 }
 
 export class CommonDefinitionsEditor implements vscode.Disposable {
@@ -66,12 +70,16 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     const db = this.store.current.database;
     const tableUses: ValueTableUse[] = [];
     const nodeUses: NodeUse[] = [];
+    const networks = projectNetworks(this.store.current); const networkUses: NetworkUse[] = [];
     for (const level of [{id:undefined,name:'',frames:this.store.current.frames}, ...(this.store.current.analysisGroups ?? [])]) {
       for (const frame of level.frames) {
         // Each Frame once per node, whether the node sends it or receives one of its Signals.
+        const label = (level.name ? level.name + ' › ' : '') + formatCanId(frame.canId, frame.extended) + ' ' + frame.name;
+        // A Plugin's Frames apply on every channel, whatever network they would be in.
+        if (frame.origin?.type !== 'plugin') networkUses.push({ network: networkOf(networks, frame).id, frameId: frame.id, groupId: level.id, label,
+          ...(usesJ1939(frame) ? { pgn: true } : {}), ...(isFdFrame(frame) ? { fd: true } : {}) });
         const nodes = new Set([frame.transmitter, ...(frame.extraTransmitters ?? []), ...frame.signals.flatMap(signal => signal.receivers ?? [])]);
-        for (const node of nodes) if (node) nodeUses.push({ node, frameId: frame.id, groupId: level.id,
-          label: (level.name ? level.name + ' › ' : '') + formatCanId(frame.canId, frame.extended) + ' ' + frame.name });
+        for (const node of nodes) if (node) nodeUses.push({ node, frameId: frame.id, groupId: level.id, label });
       }
       for (const frame of level.frames) for (const signal of frame.signals) {
         if (signal.labelSource) tableUses.push({table:signal.labelSource.table,frameId:frame.id,groupId:level.id,signalId:signal.id,
@@ -81,7 +89,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     for (const signal of db?.independentSignals ?? []) {
       if (signal.labelSource) tableUses.push({table:signal.labelSource.table,signalId:signal.id,label:signal.name});
     }
-    return { type: 'common', tableUses, nodeUses, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], independentSignals: db?.independentSignals ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], network: networkFields(db), attributeDefinitions: db?.attributeDefinitions ?? [] };
+    return { type: 'common', tableUses, nodeUses, workspaceName: this.store.placeCrumbs('')[0]?.label, environmentVariables: db?.environmentVariables ?? [], tables: db?.valueTables ?? [], nodes: db?.nodes ?? [], networks, networkUses, usesJ1939: projectUsesJ1939(this.store.current), attributeDefinitions: db?.attributeDefinitions ?? [] };
   }
 
   open(): void {
@@ -91,45 +99,24 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     const panel = vscode.window.createWebviewPanel('sigmixa.commonDefinitions', title, vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true });
     this.common = panel;
     this.ready = false;
-    let listState: CommonListState | undefined;
     panel.onDidDispose(() => { this.common = undefined; });
     panel.webview.onDidReceiveMessage(async (message: LabelMessage) => {
       if (message.type === 'ready') {
         this.ready = true; this.history.reset({ project: this.store.current });
         const page = this.page;
         this.pageSnapshot = JSON.stringify(page);
-        await panel.webview.postMessage({ ...page, listState });
+        await panel.webview.postMessage(page);
         return;
       }
       if (message.type === 'openTableUse') { this.frames.open(message.frameId,message.signalId,message.groupId); return; }
       if (message.type === 'openWorkspace') { await vscode.commands.executeCommand('sigmixa.openDefinitionsPage', ''); return; }
-      if (message.type === 'openSection') {
-        if (message.section === 'list' || message.section === 'independent') {
-          if (message.listState) listState = message.listState;
-          const entry = message.section === 'independent' ? 'frameDefinition' : 'valueLabels';
-          this.ready = false;
-          panel.webview.html = frameDefinitionHtml(panel.webview, this.uri, title, vscode.env.language, entry, message.section);
-        }
-        return;
-      }
-      if (message.type === 'copyIndependent') { await this.copyIndependent(message.id); return; }
       if (message.type === 'changeIdentity') { await this.changeIdentity(panel, message); return; }
       if (message.type === 'clipboard') { await answerClipboard(panel.webview, message); return; }
       if (message.type === 'stepHistory') { await this.stepHistory(panel, message.redo); return; }
-      if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') {
-        let error: string | undefined;
-        try { if (message.type === 'defineAttribute') await defineAttribute(this.store, message); else await saveAttributeDefinition(this.store, message.edit); }
-        catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
-        const { objectType, name } = message.type === 'defineAttribute' ? message : message.edit.value;
-        await panel.webview.postMessage({ type: 'attributeDefined', objectType, name: error ? undefined : name, error, page: this.page } satisfies AttributeDefined);
-        return;
-      }
       let name = '';
       switch (message.type) {
         case 'saveEnvironment': case 'saveNode': name = message.value.name; break;
-        case 'saveIndependent': name = message.value.id; break;
         case 'saveCommonRows': name = message.selected; break;
-        case 'saveNetwork': name = ''; break;
         case 'saveTable': name = message.name; break;
         case 'saveDefinition': name = JSON.stringify([message.value.objectType, message.value.name]); break;
       }
@@ -155,8 +142,9 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         await this.store.update(project => {
           base = project;
           if (message.type !== 'saveCommonRows') return applyCommonEdit(project, message);
-          return applyCommonRows(project,edits);
+          return applyCommonRows(project, edits, id => this.store.placeLabel(id) ?? id);
         });
+        this.frames.canIdsChanged(changedCanIds(base!, this.store.current));
         const tables = message.type === 'saveCommonRows' ? message.edits.flatMap(edit =>
           edit.type === 'saveTable' && edit.originalName && edit.originalName !== edit.name ? [[edit.originalName, edit.name] as const] : []) : [];
         for (const edit of unlinked) this.frames.tableDeleted(edit.name, edit.before);
@@ -168,7 +156,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         }
         await panel.webview.postMessage({ type: 'commonSaved', ok: true, name, page: this.page } satisfies CommonSaveResult);
       } catch (error) {
-        if (message.type !== 'saveCommonRows' && message.type !== 'saveNetwork') void vscode.window.showErrorMessage(String(error));
+        if (message.type !== 'saveCommonRows') void vscode.window.showErrorMessage(String(error));
         await panel.webview.postMessage({ type: 'commonSaved', ok: false, name, error: error instanceof Error ? error.message : String(error), page: this.page } satisfies CommonSaveResult);
       }
     });
@@ -221,6 +209,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         }
         return next.project;
       });
+      this.frames.canIdsChanged(changedCanIds(base!, this.store.current));
       // A delete that unlinked Frames cannot be undone here: Frame editors already open keep the Frames without the links.
       if (frames) this.history.reset({ project: this.store.current });
       else this.remember(base!, { rename: replacement === undefined ? undefined : edit });
@@ -262,6 +251,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       if (rename?.replacement !== undefined) {
         await this.frames.changeIdentity(redo ? rename : { target: { ...rename.target, name: rename.replacement }, replacement: rename.target.name }, swap);
       } else await this.store.update(swap);
+      this.frames.canIdsChanged(changedCanIds(from.project, target.project));
       for (const [before, after] of step.tables ?? []) this.frames.tableRenamed(redo ? before : after, redo ? after : before);
       this.history.replaceCurrent({ ...target, project: this.store.current });
       await respond(true, true);
@@ -269,24 +259,6 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       this.history.reset({ project: this.store.current });
       await respond(false, false, error instanceof Error ? error.message : String(error));
     }
-  }
-
-  private async copyIndependent(id: string): Promise<void> {
-    const project = this.store.current;
-    const source = project.database?.independentSignals?.find(signal => signal.id === id);
-    if (!source) return;
-    const levels = [{ name: t('Workspace', 'ワークスペース'), frames: project.frames, id: undefined }, ...(project.analysisGroups ?? [])];
-    const choices = levels.flatMap(level => level.frames.filter(frame => frame.origin?.type !== 'plugin').map(frame => ({
-      label: formatCanId(frame.canId, frame.extended) + '  ' + frame.name, description: level.name, frameId: frame.id, groupId: level.id,
-    })));
-    const selected = await vscode.window.showQuickPick(choices, { title: t('Copy to Frame', 'フレームへコピー'), matchOnDescription: true });
-    if (!selected) return;
-    const current = this.store.current.database?.independentSignals?.find(signal => signal.id === id);
-    if (JSON.stringify(source) !== JSON.stringify(current)) {
-      void vscode.window.showErrorMessage(t('The source Signal changed. Select it again.', 'コピー元が変更されました。シグナルを選び直してください。'));
-      return;
-    }
-    this.frames.copySignal(selected.frameId, selected.groupId, source);
   }
 
   dispose(): void { this.changes.dispose(); this.common?.dispose(); }

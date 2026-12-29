@@ -4,6 +4,7 @@ import { withAttribute } from '../../core/dbc/attributeEditing';
 import type { DbcAttributeDefinition, DbcAttributes, DbcNode } from '../../core/dbc/database';
 import type { CommonRowEdit, LabelMessage, LabelPage, NodeUse } from '../../extension/frame-editor/labelProtocol';
 import { referenceCount } from './referenceCount';
+import { growingCell } from '../shared/growingText';
 import { t } from '../shared/i18n';
 import { textCell } from './definitionRow';
 import { deleteRowButton, focusTableInput, frameTable } from './frameTable';
@@ -87,14 +88,14 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
     name.required = true; name.spellcheck = false;
     const sa = attributeInput(address, attributes?.[SOURCE_ADDRESS], next => { attributes = withAttribute(attributes, SOURCE_ADDRESS, next); }, true, true);
     sa.setAttribute('aria-label', t('Source address', 'ソースアドレス'));
-    const comment = el('textarea'); comment.rows = 1; comment.value = before?.comment ?? '';
+    const comment = el('textarea'); comment.value = before?.comment ?? '';
     comment.setAttribute('aria-label', t('Comment', 'コメント'));
     const remove = deleteRowButton(t('Delete node', 'ノードを削除'), () => {
       if (before) actions.changeIdentity({ type: 'changeIdentity', target: { kind: 'node', name: before.name }, action: 'delete' }, remove);
       else { detach(entry); }
     });
     const frames = referenceCount(t('Used by Frames', '使用しているフレーム'), 'symbol-structure', records);
-    const row = sheet.appendRow(name, ...(j1939 ? [sa] : []), comment, frames.button, remove);
+    const row = sheet.appendRow(name, ...(j1939 ? [sa] : []), growingCell(comment), frames.button, remove);
     const change = () => { revision++; actions.changed(); };
     row.addEventListener('input', change);
     // A saved node's name is renamed as a whole, with its references: typing it is no edit of the row.
@@ -191,7 +192,7 @@ export function nodeTable(page: LabelPage, j1939: boolean, actions: NodeTableAct
       const base = source ? source.name.value.trim() + '_' : 'ECU_';
       let n = source ? 2 : 1; while (names.has(base + n)) n++;
       entry.name.value = base + n;
-      if (source) { entry.comment.value = source.comment.value; entry.copyAttributes(source); }
+      if (source) { entry.comment.value = source.comment.value; entry.comment.dispatchEvent(new Event('input')); entry.copyAttributes(source); }
       entry.name.dispatchEvent(new Event('input', { bubbles: true }));
       if (j1939) {
         const used = new Set(entries.map(item => item.address()));

@@ -72,7 +72,11 @@ test('every press on the Frame definition, Group definitions, Plugin and compari
       await harness.settle(600);
       await pressEverything(harness, screen, name);
     };
-    await open('sigmixa.openFrame', (row) => row.contextValue === 'sigmixa.manualFrame', 'sigmixa.frames', 'frame definition', () => [], (row) => (row.node as { id: string }).id);
+    const project = JSON.parse(fs.readFileSync(harness.file('.sigmixa/project.json'), 'utf8')) as { frames: { id: string; origin?: { type: string } }[] };
+    const frameId = project.frames.find((frame) => frame.origin?.type !== 'plugin')!.id; const before = harness.screens.length;
+    await commands.executeCommand('sigmixa.openFrame', frameId);
+    const editor = await harness.waitFor(() => harness.screens[before], 'the frame definition screen');
+    await harness.settle(600); await pressEverything(harness, editor, 'frame definition');
     await open('sigmixa.openPlugin', (row) => row.contextValue === 'sigmixa.plugin', 'sigmixa.plugins', 'plugin');
     await open('sigmixa.openGroupDefinitions', (row) => row.contextValue === 'sigmixa.analysisGroup' && row.label === 'city-drive', 'sigmixa.analysisGroups', 'group definitions');
     await open('sigmixa.compareClips', (row) => row.contextValue === 'sigmixa.clip', 'sigmixa.analysisGroups', 'comparison', (row, all) => [all.filter((item) => item.contextValue === 'sigmixa.clip').slice(0, 2).map((item) => item.node)]);

@@ -4,6 +4,7 @@ import type { DbcValueTable } from '../../core/dbc/database';
 import type { Labels, LabelEdit, LabelTarget } from '../../extension/frame-editor/labelProtocol';
 import { field } from '../shared/definitionField';
 import { rawBetween } from '../../core/manual/tablePaste';
+import { growingCell } from '../shared/growingText';
 import { t } from '../shared/i18n';
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
@@ -52,7 +53,7 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
     },
   } : 'readonly', 1);
   app.append(viewport);
-  function content(row: HTMLTableRowElement, col: number): HTMLInputElement | HTMLTextAreaElement { return row.cells[col].firstElementChild as HTMLInputElement | HTMLTextAreaElement; }
+  function content(row: HTMLTableRowElement, col: number): HTMLInputElement | HTMLTextAreaElement { return row.cells[col].querySelector<HTMLInputElement | HTMLTextAreaElement>('input,textarea')!; }
   function commit(): void {
     if (!onValid) return;
     const result: Record<string, string> = {}; const seen = new Set<bigint>();
@@ -79,11 +80,10 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
     if (!onValid) return appendRow(raw, label);
     const inputs = [raw, label].map((value, col) => {
       const input = col ? el('textarea') : el('input');
-      if (input instanceof HTMLTextAreaElement) input.rows = 1;
       input.value = value;
       input.setAttribute('aria-label', (col ? t('Label', 'ラベル') : 'RAW') + ' ' + (body.rows.length + 1));
       input.oninput = commit;
-      return input;
+      return input instanceof HTMLTextAreaElement ? growingCell(input) : input;
     });
     const del = deleteRowButton(t('Delete value label', '値ラベルを削除'), () => {
         const position = row.sectionRowIndex; row.remove();
@@ -108,8 +108,8 @@ export function grid(app: HTMLElement, values: Labels, onValid?: (next: Labels) 
 }
 
 export function renderSignalLabels(app: HTMLElement, signal: LabelTarget, tables: readonly DbcValueTable[], edit: (change: LabelEdit) => void, onInvalid?: () => void): void {
-  const select = sourceSelect(app, t('Source', '参照元'));
-  select.add(new Option(t('Individual settings', '個別設定'), ''));
+  const select = sourceSelect(app, t('Value table', '値テーブル'));
+  select.add(new Option(t('Do not use (own labels)', '使わない（個別に設定）'), ''));
   const choices = tables.map(table => {
     const option = new Option(table.name, table.name);
     select.add(option);

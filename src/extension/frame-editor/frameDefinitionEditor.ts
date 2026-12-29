@@ -1,18 +1,23 @@
-import { overrideTemplate, sharedSignalIds, updateGroup } from '../../core/project/analysisGroups';
+import { overrideTemplate, resolveGroupProject, sharedSignalIds, updateGroup } from '../../core/project/analysisGroups';
 import type { SigMixaProject } from '../../core/project/schema';
+import type { changedCanIds } from '../../core/project/nodeSources';
+import { frameConflicts, newFrameConflicts } from '../../core/project/networkConflicts';
+import { busTypeAllowsFd, busTypeOf, isFdFrame, networkMisfit, networkOf, networkOnChannel, projectNetworks, withFrameNetwork, withNetworks } from '../../core/project/networks';
+import { conflictText } from './networkText';
 import { t } from '../i18n';
 import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
 import { formatCanId } from '../../core/frame/canId';
-import { j1939FrameLabel, j1939MatchKey, j1939Pgn, nodesBySourceAddress } from '../../core/frame/j1939';
-import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition, type ManualSignalDefinition } from '../../core/manual/manualDefinition';
+import { mergeTags, usedTags, withTags } from '../../core/frame/frameTags';
+import { claimedSources } from '../../core/frame/frameSenders';
+import { j1939Pgn, matchesByPgn } from '../../core/frame/j1939';
+import { normalizeFrameDefinition, validateFrameDefinition, type ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { reconcileFrameTableReferences } from '../../core/dbc/valueTableReferences';
 import { validNodeAttributes } from '../../core/dbc/attributeEditing';
 import { updateFrameIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import type { ProjectStore } from '../storage/projectStore';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
-import { defineAttribute, saveAttributeDefinition } from './defineAttribute';
 import type { FrameEditorToExtension, FrameEditorToWebview } from './frameDefinitionProtocol';
 import { answerClipboard } from './definitionClipboard';
 
@@ -22,18 +27,26 @@ export interface NewFramePrefill {
   readonly extended?: boolean;
   readonly frameLength?: number;
   readonly groupId?: string;
+  /** The channel a received frame came on: a new Frame goes to that channel's network. */
+  readonly channel?: number;
 }
 
 export class FrameDefinitionEditor implements vscode.Disposable {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly identityChanges: DefinitionIdentityEdit[] = [];
   private identityWrite = Promise.resolve();
+  private readonly registered = new vscode.EventEmitter<string>();
+  /** A Frame registered in the workspace's own definitions, by its ID. */
+  readonly onDidRegister = this.registered.event;
 
-  private readonly awaitingReady = new Map<vscode.WebviewPanel, ManualSignalDefinition[]>();
+  /** The Frame each panel shows, and the tags last sent to it. */
+  private readonly shown = new Map<vscode.WebviewPanel, { readonly frameId: string; readonly groupId?: string; tags: string; network?: string }>();
+  private readonly awaitingReady = new Set<vscode.WebviewPanel>();
 
   constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore) {
     let signature = JSON.stringify(this.properties());
     this.changes = store.onDidChange(() => {
+      this.sendTags();
       const properties = this.properties();
       const next = JSON.stringify(properties);
       if (next === signature) return;
@@ -43,40 +56,57 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   }
   private readonly changes: vscode.Disposable;
 
+  private knownTags(): string[] { const project = this.store.current; return usedTags([...project.frames, ...(project.analysisGroups ?? []).flatMap((group) => group.frames)]); }
+  /** Tags are also changed from the list: every open page follows, without being drawn again as a whole. */
+  private sendTags(): void {
+    if (!this.shown.size) return;
+    const knownTags = this.knownTags();
+    for (const [panel, item] of this.shown) {
+      const frame = this.awaitingReady.has(panel) ? undefined : this.frames(item.groupId).find((entry) => entry.id === item.frameId); if (!frame) continue;
+      if (frame.networkId !== item.network) { item.network = frame.networkId; void this.send(panel, { type: 'network', networkId: frame.networkId }); }
+      const tags = frame.tags ?? []; const next = JSON.stringify([tags, knownTags]); if (next === item.tags) continue;
+      item.tags = next; void this.send(panel, { type: 'tags', tags, knownTags });
+    }
+  }
+
   private properties() {
     const { valueTables, attributeDefinitions, nodes } = this.store.current.database ?? {};
-    return { tables: valueTables, catalog: { attributeDefinitions, nodes }, identityRevision: this.identityChanges.length };
+    const networks = projectNetworks(this.store.current).map(({ id, name, attributes }) => ({ id, name, attributes }));
+    const project = this.store.current; const all = projectNetworks(project);
+    const claims = [...project.frames, ...(project.analysisGroups ?? []).flatMap((group) => group.frames)].flatMap((frame) => matchesByPgn(frame) ? [{ frameId: frame.id, networkId: networkOf(all, frame).id, pgn: j1939Pgn(frame.canId), sources: claimedSources(frame, nodes) }] : []);
+    return { networks, tables: valueTables, catalog: { attributeDefinitions, nodes, ...(claims.length ? { claims } : {}) }, identityRevision: this.identityChanges.length };
   }
 
   /**
    * Registers a Frame at once and opens it with its ID selected: "New Frame" on the first free standard CAN ID from 100
-   * at that level, or the CAN ID and length given (a CAN ID already registered opens that Frame). In a group, a CAN ID
+   * at that level, or the CAN ID and length given (a CAN ID already registered in its network opens that Frame). In a group, a CAN ID
    * defined above starts from that definition.
    */
   async create(prefill: NewFramePrefill = {}): Promise<void> {
     if (!this.store.requireWorkspace()) return;
     const frames = this.frames(prefill.groupId);
+    const networks = projectNetworks(resolveGroupProject(this.store.current, prefill.groupId)); const network = networkOnChannel(networks, prefill.channel);
     if (prefill.canId !== undefined) {
-      const existing = frames.find((frame) => frame.canId === prefill.canId && frame.extended === (prefill.extended === true));
+      const existing = frames.find((frame) => frame.canId === prefill.canId && frame.extended === (prefill.extended === true) && (frame.origin?.type === 'plugin' || networkOf(networks, frame).id === network.id));
       if (existing) { this.open(existing.id, undefined, prefill.groupId); return; }
     }
     const used = new Set(frames.filter((frame) => !frame.extended).map((frame) => frame.canId));
     let free = 0x100; while (used.has(free) && free < 0x7ff) free++;
     const canId = prefill.canId ?? free; const extended = prefill.canId !== undefined ? prefill.extended === true : false;
     const id = `frame-${randomUUID()}`;
-    const template = prefill.groupId && prefill.canId !== undefined ? overrideTemplate(this.store.current, prefill.groupId, canId, extended, id) : undefined;
-    const frame: ManualFrameDefinition = template ?? {
+    const template = prefill.groupId && prefill.canId !== undefined ? overrideTemplate(this.store.current, prefill.groupId, canId, extended, id, network.id) : undefined;
+    const frame: ManualFrameDefinition = template ?? withFrameNetwork({
       id, canId, extended, name: 'New Frame',
       frameLength: Math.min(64, Math.max(0, prefill.frameLength ?? 8)),
       signals: [], derivedSignals: [], origin: { type: 'manual' },
-    };
-    await this.store.update((project) => prefill.groupId ? updateGroup(project, prefill.groupId, (group) => ({ ...group, frames: [...group.frames, frame] })) : ({ ...project, frames: [...project.frames, frame] }));
+    }, networks, network.id);
+    await this.store.update((project) => {
+      const next = prefill.groupId ? updateGroup(project, prefill.groupId, (group) => ({ ...group, frames: [...group.frames, frame] })) : { ...project, frames: [...project.frames, frame] };
+      // A CAN FD frame was received there: the network is a CAN FD one, as when a DBC with such Frames is read.
+      return isFdFrame(frame) && !busTypeAllowsFd(busTypeOf(network)) ? withNetworks(next, projectNetworks(next).map((item) => item.id === network.id ? { ...item, attributes: { ...item.attributes, BusType: 'CAN FD' } } : item)) : next;
+    });
+    if (!prefill.groupId) this.registered.fire(frame.id);
     this.open(frame.id, undefined, prefill.groupId, false, true);
-  }
-
-  /** A J1939 Frame's tab is titled as its PGN ("PGN F004 EEC1"); other Frames by name. */
-  private panelTitle(frame: ManualFrameDefinition): string {
-    return j1939FrameLabel(frame, (address) => nodesBySourceAddress(this.store.current.database?.nodes).get(address)) ?? frame.name;
   }
 
   private readonly pendingFocus = new WeakMap<vscode.WebviewPanel,string>();
@@ -86,6 +116,14 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   /** A deleted value table's Signals keep its labels as their own, in open editors too. */
   tableDeleted(name: string, values: Readonly<Record<string, string>>): void {
     for (const panel of this.panels.values()) void this.send(panel,{type:'tableDeleted',name,values});
+  }
+
+  /** CAN IDs that followed their nodes' source addresses: an open page takes over the one of its Frame, unless its ID was edited since. */
+  canIdsChanged(changes: ReturnType<typeof changedCanIds>): void {
+    for (const [panel, item] of this.shown) {
+      const change = changes.find((entry) => entry.frameId === item.frameId && entry.groupId === item.groupId);
+      if (change && !this.awaitingReady.has(panel)) void this.send(panel, { type: 'canId', from: change.from, to: change.to, ...(change.sources ? { sources: change.sources } : {}) });
+    }
   }
 
   changeIdentity(edit: DefinitionIdentityEdit, mutate: (project: SigMixaProject) => SigMixaProject): Promise<void> {
@@ -112,67 +150,48 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       }
       return;
     }
-    const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', this.panelTitle(frame), { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
+    const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', frame.name, { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
-    this.awaitingReady.set(panel, []);
-    panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); });
+    this.awaitingReady.add(panel); this.shown.set(panel, { frameId, groupId, tags: '', network: frame.networkId });
+    panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); this.shown.delete(panel); });
     panel.onDidChangeViewState(({ webviewPanel }) => {
       if (webviewPanel.active) void this.send(webviewPanel, { type: 'sortSignals', ...this.properties() });
     });
     panel.webview.onDidReceiveMessage((message: FrameEditorToExtension) => {
       if (message.type === 'ready') {
-        void this.send(panel, { type: 'init', ...this.properties(), frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths(), ...(focusIdentity ? { focusIdentity } : {}) });
-        for (const signal of this.awaitingReady.get(panel) ?? []) void this.send(panel, { type: 'appendSignal', signal });
+        void this.send(panel, { type: 'init', ...this.properties(), knownTags: this.knownTags(), frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths(), ...(focusIdentity ? { focusIdentity } : {}) });
         this.awaitingReady.delete(panel);
         const focus = this.pendingFocus.get(panel);
         if (focus) { void this.send(panel,{type:'focusSignal',id:focus}); this.pendingFocus.delete(panel); }
       }
       else if (message.type === 'clipboard') void answerClipboard(panel.webview, message);
-      else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, groupId);
+      else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.identityRevision, message.frame, message.baseTags, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);
-      else if (message.type === 'defineAttribute' || message.type === 'saveAttributeDefinition') void (async () => {
-        let error: string | undefined;
-        try { if (message.type === 'defineAttribute') await defineAttribute(this.store, message); else await saveAttributeDefinition(this.store, message.edit); }
-        catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
-        const { objectType, name } = message.type === 'defineAttribute' ? message : message.edit.value;
-        await this.send(panel, { type: 'attributeDefined', objectType, name: error ? undefined : name, error, catalog: this.properties().catalog });
-      })();
     });
     if (focusSignalId) this.pendingFocus.set(panel,focusSignalId);
-  }
-
-  copySignal(frameId: string, groupId: string | undefined, source: ManualSignalDefinition): void {
-    const frame = this.frames(groupId).find(item => item.id === frameId);
-    if (!frame || frame.origin?.type === 'plugin') { void vscode.window.showErrorMessage(t('Select an editable Frame.', '編集できるフレームを選択してください。')); return; }
-    this.open(frameId, undefined, groupId);
-    const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`)!;
-    const signal = { ...structuredClone(source), id: randomUUID() };
-    const pending = this.awaitingReady.get(panel);
-    if (pending) pending.push(signal);
-    else void this.send(panel, { type: 'appendSignal', signal });
   }
 
   /** Shows a definition changed elsewhere (renamed in the sidebar) in its open page. */
   reload(frameId: string, groupId?: string): void {
     const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`); const frame = this.frames(groupId).find((item) => item.id === frameId); if (!panel || !frame) return;
-    panel.title = this.panelTitle(frame); void this.send(panel, { type: 'init', ...this.properties(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
+    panel.title = frame.name; void this.send(panel, { type: 'init', ...this.properties(), knownTags: this.knownTags(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
   }
 
   close(frameId: string, groupId?: string): void { this.panels.get(`${groupId ?? 'common'}:${frameId}`)?.dispose(); }
 
   private frames(groupId?: string): readonly ManualFrameDefinition[] { return groupId ? this.store.current.analysisGroups?.find((group) => group.id === groupId)?.frames ?? [] : this.store.current.frames; }
 
-  dispose(): void { this.changes.dispose(); for (const panel of this.panels.values()) panel.dispose(); this.panels.clear(); }
+  dispose(): void { this.changes.dispose(); this.registered.dispose(); for (const panel of this.panels.values()) panel.dispose(); this.panels.clear(); }
 
-  private async save(panel: vscode.WebviewPanel, frameId: string, revision: number, identityRevision: number, candidate: ManualFrameDefinition, groupId?: string): Promise<void> {
+  private async save(panel: vscode.WebviewPanel, frameId: string, revision: number, identityRevision: number, candidate: ManualFrameDefinition, baseTags: readonly string[], groupId?: string): Promise<void> {
     await this.identityWrite.catch(() => undefined);
     const current = this.frames(groupId).find((frame) => frame.id === frameId);
     if (!current) return;
     // In a group, typing a CAN ID defined above into a Frame without Signals starts it from that definition.
     const template = groupId && !current.signals.length && !current.derivedSignals?.length && !candidate.signals.length && !candidate.derivedSignals?.length
-      && (candidate.canId !== current.canId || candidate.extended !== current.extended) ? overrideTemplate(this.store.current, groupId, candidate.canId, candidate.extended, frameId) : undefined;
+      && (candidate.canId !== current.canId || candidate.extended !== current.extended) ? overrideTemplate(this.store.current, groupId, candidate.canId, candidate.extended, frameId, candidate.networkId) : undefined;
     if (template) candidate = template;
     const currentIdentity = () => this.identityChanges.slice(identityRevision ?? 0).reduce(updateFrameIdentity, candidate);
     let frame = normalizeFrameDefinition({ ...currentIdentity(), id: frameId, origin: current.origin });
@@ -185,12 +204,20 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         ? updateGroup(project, groupId, group => ({ ...group, frames: group.frames.map(replace) }))
         : { ...project, frames: project.frames.map(replace) };
     };
-    const duplicate = this.frames(groupId).find((item) => item.id !== frameId && item.canId === frame.canId && item.extended === frame.extended);
-    if (duplicate) diagnostics.push({ id: `definition:FRAME_CAN_ID_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_CAN_ID_DUPLICATE', severity: 'error', message: `CAN ID is already registered as “${duplicate.name}”.` });
-    // Two J1939 definitions of one PGN need different sources (one of them may match any source).
-    const pgnKey = j1939MatchKey(frame);
-    const samePgn = !duplicate && pgnKey ? this.frames(groupId).find((item) => item.id !== frameId && j1939MatchKey(item) === pgnKey) : undefined;
-    if (samePgn) diagnostics.push({ id: `definition:FRAME_PGN_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_PGN_DUPLICATE', severity: 'error', message: t(`PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} from this source is already registered as “${samePgn.name}”.`, `この送信元の PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} は「${samePgn.name}」として登録済みです。`) });
+    if (Number.isInteger(frame.canId)) {
+      const next = apply(this.store.current); const mine = (items: ReturnType<typeof frameConflicts>) => items.filter((item) => item.frames.some((entry) => entry.id === frameId));
+      // At its own level any double definition is refused; elsewhere only one that this change makes.
+      const found = [...mine(frameConflicts(next)).filter((item) => item.place === groupId), ...mine(newFrameConflicts(this.store.current, next))][0];
+      if (found) {
+        const other = found.frames.find((item) => item.id !== frameId) ?? found.frames[0]; const sameNetwork = found.networks[0].id === found.networks[1].id;
+        if (found.kind === 'canId') diagnostics.push({ id: `definition:FRAME_CAN_ID_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_CAN_ID_DUPLICATE', severity: 'error', message: sameNetwork ? `CAN ID is already registered as “${other.name}”.` : conflictText(found, (id) => this.store.placeLabel(id) ?? id) });
+        // Two J1939 definitions of one PGN need different sources (one of them may match any source).
+        else diagnostics.push({ id: `definition:FRAME_PGN_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_PGN_DUPLICATE', severity: 'error', message: !sameNetwork ? conflictText(found, (id) => this.store.placeLabel(id) ?? id) : t(`PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} from this source is already registered as “${other.name}”.`, `この送信元の PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} は「${other.name}」として登録済みです。`) });
+      }
+      const place = networkOf(projectNetworks(next), frame); const misfit = networkMisfit(frame, place); const before = networkMisfit(current, networkOf(projectNetworks(this.store.current), current));
+      if (misfit && misfit !== before) diagnostics.push({ id: `definition:FRAME_NETWORK:${frameId}`, source: 'definition', code: 'FRAME_NETWORK', severity: 'error',
+        message: misfit === 'pgn' ? t(`The network “${place.name}” has no PGN Frames.`, `ネットワーク「${place.name}」では PGN のフレームを使えません。`) : t(`The network “${place.name}” has no CAN FD Frames.`, `ネットワーク「${place.name}」では CAN FD のフレームを使えません。`) });
+    }
     const otherSignalIds = new Set(this.frames(groupId).filter((item) => item.id !== frameId).flatMap((item) => [...item.signals, ...(item.derivedSignals ?? [])].map((signal) => signal.id)));
     for (const signal of [...frame.signals, ...(frame.derivedSignals ?? [])]) if (otherSignalIds.has(signal.id)) diagnostics.push({ id: `definition:SIGNAL_ID_PROJECT_DUPLICATE:${signal.id}`, source: 'definition', code: 'SIGNAL_ID_PROJECT_DUPLICATE', severity: 'error', message: `Signal ID “${signal.id}” is already used by another frame.`, details: { signalId: signal.id } });
     // The same check over every place the Frame applies in: an override shares its Signal IDs with the definition it
@@ -200,9 +227,10 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       const clash = sharedSignalIds(next).find((item) => !before.has(`${item.place ?? ''}|${item.signalId}`) && item.frames.some((item) => item.id === frameId));
       if (clash) {
         const other = clash.frames.find((item) => item.id !== frameId) ?? clash.frames[0]; const where = clash.place === undefined ? t('the workspace', 'ワークスペース') : this.store.placeLabel(clash.place);
+        const sameId = other.canId === frame.canId && other.extended === frame.extended;
         diagnostics.push({ id: `definition:FRAME_OVERRIDE_CAN_ID:${frameId}`, source: 'definition', code: 'FRAME_OVERRIDE_CAN_ID', severity: 'error',
-          message: t(`This Frame and “${formatCanId(other.canId, other.extended)} ${other.name}” define the same Signals (${clash.signalName}, …), so in ${where} both would apply and their values would be mixed. Keep the two on the same CAN ID.`,
-            `このフレームと「${formatCanId(other.canId, other.extended)} ${other.name}」は同じシグナル（${clash.signalName} など）を定義しています。CAN ID が異なると${where}で両方が有効になり、値が混ざります。2 つは同じ CAN ID のままにしてください。`) });
+          message: t(`This Frame and “${formatCanId(other.canId, other.extended)} ${other.name}” define the same Signals (${clash.signalName}, …), so in ${where} both would apply and their values would be mixed. ${sameId ? 'Keep the two in the same network.' : 'Keep the two on the same CAN ID.'}`,
+            `このフレームと「${formatCanId(other.canId, other.extended)} ${other.name}」は同じシグナル（${clash.signalName} など）を定義しています。${sameId ? 'ネットワーク' : 'CAN ID '}が異なると${where}で両方が有効になり、値が混ざります。2 つは同じ${sameId ? 'ネットワーク' : ' CAN ID '}のままにしてください。`) });
       }
     }
     if (diagnostics.length) { await this.send(panel, { type: 'saveResult', revision, saved: false, diagnostics }); return; }
@@ -212,6 +240,8 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const latest = (groupId ? project.analysisGroups?.find(group => group.id === groupId)?.frames : project.frames)
           ?.find(item => item.id === frameId);
         frame = normalizeFrameDefinition({ ...currentIdentity(), id: frameId, origin: latest?.origin ?? current.origin });
+        // Tags put on or taken off in the list since the page last had them are kept.
+        frame = withTags(frame, mergeTags(template ? [] : baseTags, frame.tags ?? [], latest?.tags ?? []));
         const previous = new Set(nodesOf(latest ?? current));
         const added = [...new Set(nodesOf(frame))].filter((name): name is string => !!name && !previous.has(name));
         const oldSignals = new Map(latest?.signals.map(signal => [signal.id, signal]));
@@ -224,7 +254,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const missing = added.filter(name => !nodes.some(node => node.name === name));
         return missing.length ? { ...next, database: { ...next.database, nodes: [...nodes, ...missing.map(name => ({ name }))] } } : next;
       });
-      panel.title = this.panelTitle(frame);
+      panel.title = frame.name;
       await this.send(panel, { type: 'saveResult', revision, identityRevision: this.identityChanges.length, saved: true, diagnostics: [], frame: this.frames(groupId).find(item => item.id === frameId) ?? frame });
       // Started from the definition above: its Signals are shown at once.
       if (template) this.reload(frameId, groupId);

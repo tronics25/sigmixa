@@ -94,6 +94,8 @@ export interface ManualFrameDefinition {
   readonly transmitter?: string;
   /** DBC: further sending nodes (BO_TX_BU_). */
   readonly extraTransmitters?: readonly string[];
+  /** The source addresses a PGN is matched by, where its nodes and its CAN ID do not say them (`j1939Sources`); one of them is in the CAN ID (DBC: the attribute SigMixaJ1939Sources). */
+  readonly sourceAddresses?: readonly FrameSource[];
   /** DBC: CM_ BO_. */
   readonly comment?: string;
   /** DBC: BA_ … BO_, without the attributes kept as fields (GenMsgCycleTime, VFrameFormat …). */
@@ -102,24 +104,28 @@ export interface ManualFrameDefinition {
   readonly nodeAttributes?: DbcNodeAttributes;
   /** A CAN FD Frame of 8 bytes or less (DBC VFrameFormat StandardCAN_FD / ExtendedCAN_FD); a longer Frame is always CAN FD. */
   readonly canFd?: boolean;
-  /** Match a 29-bit identifier by J1939 parameter group in addition to exact CAN ID. */
+  /** The network it belongs to; absent: the workspace's first one. */
+  readonly networkId?: string;
+  /** Match a 29-bit identifier by J1939 parameter group, from the sources its nodes or its CAN ID give (`j1939Sources`). */
   readonly j1939?: boolean;
-  /** J1939: the source address (0–255) a frame must come from to match; absent: any source. */
-  readonly j1939Source?: number;
   /** DBC: SIG_GROUP_, by Signal ID so that renamed Signals stay in their group. */
   readonly signalGroups?: readonly ManualSignalGroup[];
+  /** The user's own tags, for sorting Frames in lists (DBC: the attribute SigMixaTags). */
+  readonly tags?: readonly string[];
   /** DBC statements of this Frame that SigMixa cannot decode (the Signals of nested multiplexing), verbatim, written back on export. */
   readonly unsupportedStatements?: readonly string[];
 }
 
+/** A source address of a Frame, and the node that sends from it. */
+export interface FrameSource { readonly address: number; readonly node?: string }
 export interface ManualSignalGroup { readonly name: string; readonly repetitions: number; readonly signalIds: readonly string[] }
 
 /**
- * The part of a Frame definition that decoding depends on: without comments, attributes, nodes and Signal groups, so
+ * The part of a Frame definition that decoding depends on: without comments, attributes, nodes, tags and Signal groups, so
  * editing those does not decode the logs again.
  */
 export function decodeProjection(frame: ManualFrameDefinition): ManualFrameDefinition {
-  const { comment: _comment, attributes: _attributes, nodeAttributes: _nodeAttributes, transmitter: _transmitter, extraTransmitters: _extraTransmitters, signalGroups: _signalGroups, unsupportedStatements: _unsupported, ...rest } = frame;
+  const { comment: _comment, attributes: _attributes, nodeAttributes: _nodeAttributes, transmitter: _transmitter, extraTransmitters: _extraTransmitters, sourceAddresses: _sourceAddresses, tags: _tags, signalGroups: _signalGroups, unsupportedStatements: _unsupported, ...rest } = frame;
   return { ...rest, j1939: usesJ1939(frame) || undefined, signals: rest.signals.map(({ comment: _c, attributes: _a, nodeAttributes: _n, receivers: _r, valueTableName: _v, labelSource: _source, ...signal }) => signal) };
 }
 
@@ -311,7 +317,6 @@ export function validateFrameDefinition(frame: ManualFrameDefinition): Validatio
   if (!frame.name.trim()) add('FRAME_NAME_REQUIRED', 'Frame name is required.');
   if (!Number.isInteger(frame.canId) || frame.canId < 0 || frame.canId > maxCanId) add('FRAME_CAN_ID_RANGE', `CAN ID must fit the ${frame.extended ? '29' : '11'}-bit range.`);
   if (usesJ1939(frame) && !frame.extended) add('FRAME_J1939_ID', 'J1939 PGN matching requires a 29-bit CAN ID.');
-  if (frame.j1939Source !== undefined && (!Number.isInteger(frame.j1939Source) || frame.j1939Source < 0 || frame.j1939Source > 0xff)) add('FRAME_J1939_SOURCE', 'Source address must be between 00 and FF.');
   if (usesJ1939(frame) && frame.canFd && frame.frameLength <= 8) add('FRAME_J1939_FORMAT', 'DBC cannot preserve J1939PG and short CAN FD as one Frame format.');
   if (!Number.isInteger(frame.frameLength) || !VALID_FRAME_LENGTHS.has(frame.frameLength)) add('FRAME_LENGTH_RANGE', 'Frame length must be a valid Classic CAN or CAN FD payload length.');
 

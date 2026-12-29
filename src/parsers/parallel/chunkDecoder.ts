@@ -1,7 +1,8 @@
 import type { CanFrame } from '../../core/frame/canFrame';
 import { createManualDecodeContext, decodeManualDerived, decodeManualFrame, decodeManualSignals, derivedBeforeFilter } from '../../core/manual/manualDecoder';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
-import { indexJ1939, matchJ1939, type J1939Index } from '../../core/frame/j1939';
+import type { DefinitionLayer } from '../../core/frame/definitionSet';
+import { indexJ1939, matchesOwnId, matchJ1939, type J1939Index } from '../../core/frame/j1939';
 import { unpackFrame, type PackedFrames, type PackedSignals } from './packedFrames';
 
 /**
@@ -14,7 +15,13 @@ export interface DecodeSpec {
   readonly pluginKeys: readonly string[];
   /** Definitions made for one CAN ID from a J1939 definition (by their place in `definitions`): not matched by PGN. */
   readonly concrete?: readonly number[];
+  /** The source addresses of J1939 definitions (by their place in `definitions`) that do not match any source. */
+  readonly sources?: readonly (readonly [place: number, sources: readonly number[]])[];
+  /** Which definitions apply on which channels, when networks name channels; absent: all of them on every channel. */
+  readonly layers?: readonly DefinitionLayer[];
 }
+
+interface Layer { readonly definitions: ReadonlyMap<number, ManualFrameDefinition>; readonly pgns: J1939Index }
 
 /** How far a worker decoded a row's frame (`PackedSignals.rowKinds`). */
 export const ROW_DONE = 0;
@@ -29,8 +36,9 @@ export function decodesAlone(definition: ManualFrameDefinition): boolean {
 }
 
 export class ChunkDecoder {
-  private readonly definitions = new Map<number, ManualFrameDefinition>();
-  private readonly pgns: J1939Index;
+  /** The definitions for every channel, after those of the frame's own channel (if networks name channels). */
+  private readonly rest: Layer;
+  private readonly byChannel?: ReadonlyMap<number, Layer>;
   private readonly pluginKeys = new Set<number>();
   private readonly alone = new Map<ManualFrameDefinition, boolean>();
   private readonly signalNumbers = new Map<string, number>();
@@ -38,9 +46,16 @@ export class ChunkDecoder {
   private readonly context = createManualDecodeContext();
 
   constructor(spec: DecodeSpec) {
-    for (const definition of spec.definitions) { this.definitions.set(key(definition.canId, definition.extended), definition); this.alone.set(definition, decodesAlone(definition)); }
+    for (const definition of spec.definitions) this.alone.set(definition, decodesAlone(definition));
     const concrete = new Set(spec.concrete ?? []);
-    this.pgns = indexJ1939(spec.definitions.filter((_, index) => !concrete.has(index)));
+    const sources = new Map((spec.sources ?? []).map(([place, list]) => [spec.definitions[place], list]));
+    const layer = (places: readonly number[]): Layer => ({
+      definitions: new Map(places.flatMap((place) => { const definition = spec.definitions[place]; return concrete.has(place) || matchesOwnId(definition, sources.get(definition)) ? [[key(definition.canId, definition.extended), definition] as const] : []; })),
+      pgns: indexJ1939(places.filter((place) => !concrete.has(place)).map((place) => spec.definitions[place]), (definition) => sources.get(definition)),
+    });
+    const common = spec.layers?.find((item) => !item.channels);
+    this.rest = layer(common ? common.definitions : spec.definitions.map((_, index) => index));
+    if (spec.layers) this.byChannel = new Map(spec.layers.flatMap((item) => { if (!item.channels) return []; const made = layer(item.definitions); return item.channels.map((channel) => [channel, made] as const); }));
     for (const text of spec.pluginKeys) this.pluginKeys.add(key(Number(text.slice(2)), text.startsWith('e')));
     spec.signalIds.forEach((id, index) => this.signalNumbers.set(id, index));
   }
@@ -61,10 +76,13 @@ export class ChunkDecoder {
       const canId = packed.canIds[index], extended = (packed.flags[index] & 1) !== 0;
       const frameKey = key(canId, extended);
       const plugin = this.pluginKeys.has(frameKey);
-      const definition = this.definitions.get(frameKey);
+      const named = this.byChannel?.get(packed.channels[index]);
+      let definition = named?.definitions.get(frameKey);
       // A CAN ID first met here that a J1939 definition matches by PGN gets a definition of its own on the main thread
       // (its Signal IDs name the CAN ID); later pieces are decoded with it.
-      if (!definition && extended && this.pgns.size && matchJ1939(this.pgns, canId)) { mainFrames.push(index); continue; }
+      if (!definition && named && extended && named.pgns.size && matchJ1939(named.pgns, canId)) { mainFrames.push(index); continue; }
+      definition ??= this.rest.definitions.get(frameKey);
+      if (!definition && extended && this.rest.pgns.size && matchJ1939(this.rest.pgns, canId)) { mainFrames.push(index); continue; }
       if (!definition && !plugin) continue;
       const alone = !definition || this.alone.get(definition)!;
       const frame = unpackFrame(packed, index) as CanFrame;

@@ -4,7 +4,9 @@ import * as vscode from 'vscode';
 import { CURRENT_PROJECT_SCHEMA_VERSION, emptyProject, migrateProject, parseProjectJson, serializeProject, clipRange, type AnalysisGroup, type ClipDefinition, type SigMixaProject } from '../../core/project/schema';
 import { clipViewKey, composeWorkspace, addedLogsOf, isAddedOnlyLogFileName, GROUP_VIEW_KEY, LEVEL_DIRECTORY, LEVEL_FILE, locationLevel, logViewKey, parseLogViewKey, splitWorkspace, type LevelFile, type WorkspaceLog } from '../../core/project/folderLevels';
 import { findClip, type ClipRef, type LogMove } from '../../core/project/clipIdentity';
+import { projectNetworks } from '../../core/project/networks';
 import { decodeProjection } from '../../core/manual/manualDefinition';
+import { sourceSignature } from '../../core/project/analysisDelta';
 import { scanWorkspace } from './workspaceScan';
 import { t, errorText } from '../i18n';
 import { issuedLocation, SOURCE_SCHEME, sourceUri, type SourceLocation } from './sourceUri';
@@ -421,11 +423,13 @@ export class ProjectStore implements vscode.Disposable {
   }
 
   private setCurrent(project: SigMixaProject): void {
-    const groupDefinitions = project.analysisGroups?.map(({ id, parentId, frames, sourcePaths, definitionDependencies }) => ({ id, parentId, frames, sourcePaths, definitionDependencies }));
-    const nextFrameSignature = JSON.stringify([project.frames, groupDefinitions]);
+    const groupDefinitions = project.analysisGroups?.map(({ id, parentId, frames, sourcePaths, definitionDependencies, networkChannels }) => ({ id, parentId, frames, sourcePaths, definitionDependencies, networkChannels }));
+    // Which definition a frame gets depends on the channels of the networks (in the groups' own data above) and their order.
+    const networks = projectNetworks(project).map(({ id, name, channels }) => ({ id, name, channels }));
+    const nextFrameSignature = JSON.stringify([project.frames, groupDefinitions, networks]);
     if (nextFrameSignature !== this.frameSignature) { this.frameSignature = nextFrameSignature; this.frameRevisionValue++; }
-    // Comments, attributes and nodes of Frames (and the DBC database) do not change decoding: editing them does not analyze again.
-    const nextAnalysisSignature = JSON.stringify([project.frames.map(decodeProjection), groupDefinitions?.map((group) => ({ ...group, frames: group.frames.map(decodeProjection) })), project.plugins, project.pluginBindings, project.externalCsvSources, project.lookupTables, project.calculations]);
+    // Comments, attributes and nodes of Frames (and the DBC database) do not change decoding, but for the source addresses of a PGN: editing them does not analyze again.
+    const nextAnalysisSignature = JSON.stringify([project.frames.map(decodeProjection), groupDefinitions?.map((group) => ({ ...group, frames: group.frames.map(decodeProjection) })), project.plugins, project.pluginBindings, project.externalCsvSources, project.lookupTables, project.calculations, networks.map(({ id, channels }) => [id, channels]), sourceSignature(project)]);
     if (nextAnalysisSignature !== this.analysisSignature) { this.analysisSignature = nextAnalysisSignature; this.analysisRevisionValue++; }
     this.project = project;
     this.revisionValue++;
@@ -440,6 +444,6 @@ function levelJson(project: SigMixaProject): unknown {
 }
 function isEmptyLevel(level: SigMixaProject): boolean {
   // A link to a log elsewhere is content too: a level holding nothing but links must still be written.
-  return !level.addedLogs?.length && !level.database && !level.frames.length && !level.plugins.length && !level.pluginBindings.length && !level.externalCsvSources.length && !level.clips.length && !level.lookupTables.length && !level.calculations.length && !Object.keys(level.viewStates).length;
+  return !level.addedLogs?.length && !level.database && !level.networks && !level.networkChannels && !level.frames.length && !level.plugins.length && !level.pluginBindings.length && !level.externalCsvSources.length && !level.clips.length && !level.lookupTables.length && !level.calculations.length && !Object.keys(level.viewStates).length;
 }
 function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }

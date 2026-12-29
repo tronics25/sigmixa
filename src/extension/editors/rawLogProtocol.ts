@@ -297,7 +297,7 @@ export type ToExtensionMessage =
   | { readonly type: 'busEventRowRequest'; readonly requestId: number; readonly index: number; readonly filter?: FrameFilter }
   | { readonly type: 'autoFitSampleRequest'; readonly requestId: number; readonly filter?: FrameFilter }
   | { readonly type: 'openFrameDefinition'; readonly definitionId: string }
-  | { readonly type: 'registerFrame'; readonly canId: number; readonly extended: boolean; readonly frameLength: number }
+  | { readonly type: 'registerFrame'; readonly canId: number; readonly extended: boolean; readonly frameLength: number; /** The channel it was received on, which says its network. */ readonly channel?: number }
   | { readonly type: 'selectedRowsRequest'; readonly action: 'copy' | 'open'; readonly ranges: readonly { readonly start: number; readonly end: number }[]; readonly filter?: FrameFilter; readonly contentMode: 'raw' | 'decoded'; readonly timeDisplay?: TimeDisplayMode }
   /** The names a condition may use (RAW Log, Table, Visualize condition search). */
   | { readonly type: 'conditionNamesRequest' }

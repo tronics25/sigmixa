@@ -615,7 +615,7 @@ function showDiagnostics(): void {
 
 function openOrRegister(row: RawRowDto): void {
   if (row.definitionId) vscode.postMessage({ type: 'openFrameDefinition', definitionId: row.definitionId });
-  else vscode.postMessage({ type: 'registerFrame', canId: row.canIdValue, extended: row.extended, frameLength: row.length });
+  else vscode.postMessage({ type: 'registerFrame', canId: row.canIdValue, extended: row.extended, frameLength: row.length, channel: row.channel });
 }
 
 function showContextMenu(row: RawRowDto, x: number, y: number): void {

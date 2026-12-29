@@ -1,3 +1,4 @@
+import { followNodeAddresses } from '../project/nodeSources';
 import type { ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
 import type { SigMixaProject } from '../project/schema';
 import { sameDefault } from './attributeDefinitionEdit';
@@ -77,6 +78,8 @@ class IdentityReferences {
     const promote = frame.transmitter !== undefined && transmitter === undefined;
     const additional = promote ? extra.slice(1) : extra;
     return { ...frame, transmitter: promote ? extra[0] : transmitter, extraTransmitters: additional.length ? additional : undefined,
+      // Without its node an address stays: what the Frame is matched by does not change.
+      ...(frame.sourceAddresses ? { sourceAddresses: frame.sourceAddresses.map((item) => { const node = this.node(item.node); return { address: item.address, ...(node === undefined ? {} : { node }) }; }) } : {}),
       attributes, nodeAttributes, signals };
   }
 }
@@ -92,10 +95,10 @@ function rewriteProject(project: SigMixaProject, edit: DefinitionIdentityEdit) {
     references: changes.references,
     project: {
       ...project, frames: project.frames.map(frame => changes.frame(frame)),
+      ...(project.networks ? { networks: project.networks.map(network => ({ ...network, attributes: changes.attributes(network.attributes, '') })) } : {}),
       analysisGroups: project.analysisGroups?.map(group => ({ ...group, frames: group.frames.map(frame => changes.frame(frame)) })),
       database: {
         ...database,
-        attributes: changes.attributes(database.attributes, ''),
         nodes: database.nodes?.map(node => ({ ...node, attributes: changes.attributes(node.attributes, 'BU_') })),
         environmentVariables: database.environmentVariables?.map(variable => ({ ...variable,
           accessNodes: changes.nodes(variable.accessNodes),
@@ -147,9 +150,11 @@ export function applyDefinitionIdentity(project: SigMixaProject, edit: Definitio
   const result = rewriteProject(project, edit);
   const updated = result.project.database;
   if (target.kind === 'node') {
-    return { ...result, project: { ...result.project, database: {
+    const next = { ...result.project, database: {
       ...updated, nodes: updated.nodes?.flatMap(node => node.name !== target.name ? [node] : replacement === undefined ? [] : [{ ...node, name: replacement }]),
-    } }, definition };
+    } };
+    // A Frame of several nodes is matched by those left.
+    return { ...result, project: replacement === undefined ? followNodeAddresses(project, next, true) : next, definition };
   }
   return { ...result, project: { ...result.project, database: {
     ...updated, attributeDefinitions: updated.attributeDefinitions?.flatMap(item => item.objectType !== target.scope || item.name !== target.name ? [item]

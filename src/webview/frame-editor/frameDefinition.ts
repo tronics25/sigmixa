@@ -1,27 +1,30 @@
 import { keepHeaderInView } from '../shared/stickyHeader';
 import { limitDefaultContextMenu } from '../shared/contextMenu';
 import { FRAME_TABLE_STYLES, definitionTableHeading, DEFINITION_NAME_MIN_WIDTH, frameTable, addRowButton, deleteRowButton } from './frameTable';
+import { busTypeAllowsFd, busTypeOf, isFdFrame, networkMisfit, protocolAllowsPgn, protocolOf } from '../../core/project/networks';
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
-import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939FrameLabel, j1939Pgn, j1939Priority, j1939SourceAddress, nodesBySourceAddress, pgnText, sourceAddressText, usesJ1939 } from '../../core/frame/j1939';
+import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, j1939Sources, nodeAddresses, pgnText, usesJ1939 } from '../../core/frame/j1939';
+import { withDefaultSources } from '../../core/frame/frameSenders';
+import { frameIdText, frameKind, mergeTags, withTags, type FrameKind } from '../../core/frame/frameTags';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
 import { parseHexBytes } from '../../core/manual/framePreview';
-import { definitionShell, COMMON_LAYOUT_STYLES } from './commonList';
-import type { AttributeDefinitionEdit } from '../../core/dbc/attributeDefinitionEdit';
-import type { AttributeDefined, CommonListState, CommonSaveResult, LabelMessage, LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { bitTile, BIT_TILE_STYLES } from './bitTile';
-import { field, headerFields, panelGroup } from '../shared/definitionField';
-import type { PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
-import { signalGroupFields } from './signalGroups';
-import { attributeFields, commentField, nodeField, relationAttributeFields, withNewAttribute, type NewAttribute } from './propertyFields';
-import type { DbcAttributeObjectType, DbcValueTable } from '../../core/dbc/database';
-import { EditorSidePanel } from '../shared/editorSidePanel';
+import { field, headerFields } from '../shared/definitionField';
+import type { FrameNetwork, PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
+import { senderField } from './senderField';
+import { FRAME_TOP_STYLES, frameTagField, layoutFrameTop } from './frameTagField';
+import type { DbcValueTable } from '../../core/dbc/database';
+import { frameKindIcon, frameKindLabel, setFrameKindIcon } from '../shared/frameKindIcon';
+import { FRAME_TAG_STYLES } from '../shared/frameTagChips';
+import { growingCell, growingText } from '../shared/growingText';
 import { bindDefinitionTableCopy } from './definitionTableCopy';
 import { appendOrStop, asOneStep, bindDefinitionHistory, freeName, joinsOneStep, definitionPasteLimitMessage, isTableComposition, isTableFull, navigateDefinitionTable, pasteNotice, readDefinitionTablePaste, restoresOnEscape, setCellValue } from './definitionTableInteraction';
 import { EditHistory, TypingSteps } from '../../core/manual/editHistory';
 import { bindDefinitionRowMenu, connectRowClipboard, type DefinitionRowActions } from './definitionRowMenu';
 import { el, renderSignalLabels } from './valueLabelGrid';
+import { bindHoverPopup, hoverText } from '../shared/hoverPopup';
 import { installOverlayScrollbars } from '../shared/overlayScrollbars';
 import { diagnosticText } from '../../shared/diagnosticText';
 import { stepperButtons } from '../shared/numberStepper';
@@ -38,7 +41,7 @@ import {
   occupiedBits,
   orderSignalsByDataPosition,
   parseMultiplexerActivation,
-  validateFrameDefinition, validateSignalFields,
+  validateFrameDefinition,
   type ManualFrameDefinition,
   type ManualDerivedSignalDefinition,
   type ManualSignalDefinition,
@@ -55,19 +58,11 @@ import { dependencyDiagram } from './dependencyDiagram';
 import { BREADCRUMB_STYLES, definitionPageTitle } from '../shared/breadcrumb';
 import { dataIdModes, E2E_PROFILES, formatDataIdList, hasCrc, parseDataId, parseDataIdList, suggestE2E, usesDataIdList, type E2EDataIdMode, type E2EProfile } from '../../core/e2e/e2e';
 
-declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension | LabelMessage): void; getState(): unknown; setState(value: unknown): void };
+declare function acquireVsCodeApi(): { postMessage(message: FrameEditorToExtension): void; getState(): unknown; setState(value: unknown): void };
 const vscode = acquireVsCodeApi();
 connectRowClipboard(message => vscode.postMessage(message));
 limitDefaultContextMenu();
 const app = document.getElementById('app')!;
-const independent = document.body.dataset.section === 'independent';
-let lastPage: LabelPage | undefined;
-let baseline: readonly ManualSignalDefinition[] = [];
-let pendingRevision: number | undefined;
-let independentDirty = false;
-let initialSignal: string | undefined;
-let independentShell: ReturnType<typeof definitionShell> | undefined;
-const independentLocation: CommonListState = {};
 installOverlayScrollbars(document);
 /** Grid tables have no column attribute on cells, so a column is its position within the row. */
 const columnHover = bindColumnHover(app, (element) => {
@@ -101,117 +96,38 @@ let selectedSignalId: string | undefined;
 let renderPending = false;
 let expandedDerivedId: string | undefined;
 let expandedDependencyId: string | undefined;
-let selectedGroup = '';
-let inspectedSignalId: string | undefined;
-const relationSelection: { node?: string } = {};
+/** The Signal whose value labels are open below its row, one at a time. */
+let expandedLabelsId: string | undefined;
 let valueTables: readonly DbcValueTable[] = [];
 let propertyCatalog: PropertyCatalog = {};
-let renderedProperties = '';
-let restoringCell = false;
-let lastCellKey: string | undefined;
-function activeRow(): HTMLElement | undefined {
-  return Array.from(content.querySelectorAll<HTMLElement>('.signal-row,.derived-row')).find(row => row.dataset.signalId === inspectedSignalId);
+let knownTags: readonly string[] = [];
+let networks: readonly FrameNetwork[] = [];
+/** The Frame's network as last saved: one chosen here and not saved yet stays when it is changed elsewhere. */
+let baseNetwork: string | undefined;
+function takeNetwork(theirs: string | undefined): void {
+  const base = baseNetwork; baseNetwork = theirs; if (!frame || frame.networkId !== base || theirs === base) return;
+  const move = (item: ManualFrameDefinition): ManualFrameDefinition => item.networkId === base ? { ...item, networkId: theirs } : item;
+  frame = move(frame); history.map(move); render();
 }
-function propertySnapshot(): string {
-  if (!frame) return '';
-  const direct = frame.signals.find(item => item.id === inspectedSignalId);
-  if (direct) return JSON.stringify([direct, frame.multiplexing, frame.signals.map(item => [item.id, item.name])]);
-  const derived = frame.derivedSignals?.find(item => item.id === inspectedSignalId);
-  return JSON.stringify(derived ?? [frame.name, frame.canId, frame.extended, frame.j1939, frame.j1939Source, frame.transmitter, frame.extraTransmitters, frame.comment, frame.attributes, frame.nodeAttributes, frame.signalGroups, frame.e2e, frame.signals.map(item => [item.id, item.name])]);
+/** The network the Frame is in: the one it names, else the first. */
+const ownNetwork = (): FrameNetwork | undefined => networks.find((network) => network.id === frame?.networkId) ?? networks[0];
+/** The Frame's tags as saved, and the ones the next edit starts from: as saved, or as in the save on its way. */
+let savedTags: readonly string[] = []; let baseTags: readonly string[] = [];
+/** Tags as saved now: what changed elsewhere (the list) is taken over, also into the undo history, and edits here not saved yet stay. */
+function takeTags(theirs: readonly string[]): void {
+  const base = baseTags; savedTags = baseTags = theirs; if (!frame) return;
+  const merge = (item: ManualFrameDefinition) => withTags(item, mergeTags(base, item.tags ?? [], theirs)); const next = merge(frame);
+  if (JSON.stringify(next.tags) === JSON.stringify(frame.tags)) return;
+  frame = next; history.map(merge); tagField.show(frame.tags ?? []);
 }
-function inspectSignal(id?: string, reveal = false): void {
-  if (!frame) return;
-  if (id !== inspectedSignalId) relationSelection.node = undefined;
-  inspectedSignalId = id;
-  if (independent && !id) { propertiesPanel.close(); renderedProperties = ''; return; }
-  if (reveal) propertiesPanel.open();
-  content.querySelectorAll<HTMLElement>('.is-inspected').forEach(row => row.classList.remove('is-inspected'));
-  if (!propertiesPanel.isOpen) { renderedProperties = ''; return; }
-  activeRow()?.classList.add('is-inspected');
-  const snapshot = propertySnapshot();
-  if (snapshot === renderedProperties) return;
-  renderedProperties = snapshot;
-  const direct = frame.signals.find(item => item.id === id), derived = frame.derivedSignals?.find(item => item.id === id);
-  propertiesBody.replaceChildren(el('h2', direct?.name ?? derived?.name ?? frame.name));
-  const nodes = [...new Set([...(propertyCatalog.nodes ?? []).map(node => node.name), ...frame.signals.flatMap(signal => signal.receivers ?? []), ...(frame.extraTransmitters ?? []), ...(frame.transmitter ? [frame.transmitter] : [])])];
-  const overview = t('Overview', '概要'), attrs = t('Attributes', '属性');
-  if (direct) {
-    const change = (patch: Partial<ManualSignalDefinition>, live = false) => {
-      updateSignal(direct.id, signal => ({ ...signal, ...patch }));
-      if (live) renderedProperties = propertySnapshot();
-      else { inspectSignal(id); render(); }
-    };
-    propertiesBody.append(panelGroup(overview, commentField(direct.comment, comment => change({ comment }, true)),
-      nodeField(t('Receiving nodes', '受信ノード'), direct.receivers ?? [], nodes, receivers => change({ receivers: receivers.length ? receivers : undefined }))));
-    const labels = el('div');
-    renderSignalLabels(labels, direct, valueTables, edit => {
-      const live = edit.source === 'individual' && !direct.labelSource;
-      if (edit.source === 'individual') change({ valueTableName: undefined, labelSource: undefined, valueLabels: Object.keys(edit.values).length ? edit.values : undefined }, live);
-      else {
-        const current = frame!.signals.find(item => item.id === id)!;
-        change({ valueTableName: undefined, labelSource: { table: edit.name, individual: current.labelSource ? current.labelSource.individual : current.valueLabels }, valueLabels: valueTables.find(table => table.name === edit.name)?.values });
-      }
-      const indicator = activeRow()?.querySelector<HTMLElement>('.value-label-indicator');
-      if (indicator) updateLabelIndicator(indicator, frame!.signals.find(item => item.id === id)!);
-    });
-    propertiesBody.append(panelGroup(t('Value labels', '値ラベル'), labels));
-    if (frame.multiplexing) {
-      const activation = !direct.multiplexing && !direct.activeWhen ? t('Always active', '常に有効') : formatMultiplexerActivation(direct, frame.signals);
-      propertiesBody.append(panelGroup(t('Multiplexing', 'マルチプレクス'), el('p', activation)));
-    }
-    propertiesBody.append(panelGroup(attrs, attributeFields(propertyCatalog, 'SG_', direct.attributes, attributes => change({ attributes }),
-      attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('SG_', attribute), editDefinition }),
-      relationAttributeFields(propertyCatalog, 'BU_SG_REL_', direct.nodeAttributes, direct.receivers ?? [], relationSelection,
-        nodeAttributes => change({ nodeAttributes }, true))));
-    if (independent) {
-      const copy = button(t('Copy to Frame…', 'フレームへコピー…'), () => vscode.postMessage({ type: 'copyIndependent', id: direct.id }));
-      copy.disabled = independentDirty;
-      copy.dataset.copyIndependent = '';
-      propertiesBody.append(copy);
-    }
-  } else if (derived) {
-    const operation = derived.operation;
-    const title = operation.type === 'expression' ? t('Expression', '計算式') : operation.type === 'lookup' ? t('Linear interpolation', '線形補間') : t('Filter', 'フィルター');
-    propertiesBody.append(panelGroup(t('Derived Signal', '派生シグナル'), el('strong', title), el('p', operation.type === 'expression' ? operation.expression : operation.input)));
-  } else {
-    const change = (patch: Partial<ManualFrameDefinition>, live = false) => { updateFrame(patch); if (live) renderedProperties = propertySnapshot(); else { inspectSignal(); render(); } };
-    const senders = [...new Set([...(frame.transmitter ? [frame.transmitter] : []), ...(frame.extraTransmitters ?? [])])];
-    propertiesBody.append(
-      panelGroup(overview, nodeField(t('Sending nodes', '送信ノード'), senders, nodes, names => change({ transmitter: names[0], extraTransmitters: names.length > 1 ? names.slice(1) : undefined })),
-        commentField(frame.comment, comment => change({ comment }, true))),
-      panelGroup(attrs, attributeFields(propertyCatalog, 'BO_', frame.attributes, attributes => change({ attributes }),
-        attributes => change({ attributes }, true), false, { define: attribute => requestAttribute('BO_', attribute), editDefinition }),
-      relationAttributeFields(propertyCatalog, 'BU_BO_REL_', frame.nodeAttributes, senders, relationSelection,
-        nodeAttributes => change({ nodeAttributes }, true))));
-    propertiesBody.append(panelGroup(t('Signal groups', 'シグナルグループ'), signalGroupFields(frame, selectedGroup, (groups, selected) => {
-      selectedGroup = selected;
-      change({ signalGroups: groups.length ? groups : undefined });
-    })), buildE2ESection(frame));
-  }
-}
-/** A definition edited below its attribute's name; the extension answers with attributeDefined. */
-function editDefinition(edit: AttributeDefinitionEdit): void { vscode.postMessage({ type: 'saveAttributeDefinition', edit }); }
-/** The value typed with the attribute being defined, set once the extension has defined it (attributeDefined). */
-let definingValue = '';
-function requestAttribute(objectType: 'BO_' | 'SG_', attribute: NewAttribute): void {
-  definingValue = attribute.value;
-  vscode.postMessage({ type: 'defineAttribute', objectType, name: attribute.name, valueType: attribute.valueType, values: attribute.values });
-}
-function attributeDefined(objectType: DbcAttributeObjectType, name: string | undefined, error: string | undefined, catalog: PropertyCatalog): void {
-  propertyCatalog = catalog;
-  // A refused definition edit keeps what was typed below the attribute, with the reason.
-  const opened = propertiesBody.querySelector('.attribute-definition .definition-status');
-  if (error && opened) { opened.textContent = error; return; }
-  renderedProperties = '';
-  if (name) withNewAttribute(objectType, name, definingValue, () => inspectSignal(inspectedSignalId));
-  else inspectSignal(inspectedSignalId);
-  // Refused definitions are rare (a namesake's default that does not fit): say why where the row was.
-  if (error) propertiesBody.querySelector('[data-add-attribute]')?.parentElement?.append(Object.assign(el('p', error), { className: 'error', role: 'status' }));
-}
+/** The title, the ID kind switch and the tags, above the card. */
+let frameTop: HTMLElement | undefined;
+const tagField = frameTagField(() => knownTags, (tags) => updateFrame({ tags: tags.length ? tags : undefined }), () => { if (frameTop?.isConnected) layoutFrameTop(frameTop); });
+/** The nodes that send the Frame, on its card: the same element through every redraw, as its menu stays open. */
+const sendingNode = senderField(() => frame, () => propertyCatalog.nodes, (patch) => { updateFrame(patch); refreshValidation(); });
 function setValueTables(tables: readonly DbcValueTable[] = []): void {
   if (JSON.stringify(tables) === JSON.stringify(valueTables)) return;
   valueTables = tables;
-  renderedProperties = '';
   if (frame) frame = { ...frame, signals: frame.signals.map(signal => signal.labelSource
     ? { ...signal, valueLabels: tables.find(table => table.name === signal.labelSource!.table)?.values } : signal) };
 }
@@ -222,13 +138,14 @@ interface RenderViewState {
   readonly windowX: number;
   readonly windowY: number;
   readonly scrollAreas: Readonly<Record<string, { readonly left: number; readonly top: number }>>;
+  readonly active?: HTMLElement;
   readonly activeControlKey?: string;
   readonly selectionStart?: number | null;
   readonly selectionEnd?: number | null;
 }
 
 const columnDefinitions: readonly SizingColumn<ManualSignalDefinition>[] = [
-  { id: 'name', label: 'NAME', minWidth: DEFINITION_NAME_MIN_WIDTH, maxWidth: 4096, flex: 1, value: (signal) => signal.name },
+  { id: 'name', label: 'NAME', minWidth: DEFINITION_NAME_MIN_WIDTH, maxWidth: 4096, value: (signal) => signal.name },
   { id: 'unit', label: 'UNIT', minWidth: 112, maxWidth: 4096, value: (signal) => signal.unit },
   { id: 'byte', label: 'BYTE', minWidth: 48, maxWidth: 48, value: (signal) => String(signal.byteOffset) },
   { id: 'bit', label: 'BIT', minWidth: 44, maxWidth: 44, value: (signal) => String(signal.bitOffset) },
@@ -236,10 +153,11 @@ const columnDefinitions: readonly SizingColumn<ManualSignalDefinition>[] = [
   { id: 'signed', label: 'TYPE', minWidth: 116, maxWidth: 116, value: (signal) => signal.signedness },
   { id: 'endian', label: 'BYTE ORDER', minWidth: 96, maxWidth: 96, value: (signal) => signal.byteOrder },
   { id: 'scale', label: 'SCALE', minWidth: 104, maxWidth: 104, value: (signal) => scaleFor(signal).lsbText },
-  { id: 'offset', label: 'OFFSET', minWidth: 74, maxWidth: 74, value: (signal) => String(scaleFor(signal).offset) },
-  { id: 'minimum', label: 'MIN', minWidth: 74, maxWidth: 74, value: (signal) => signal.minimum === undefined ? '' : String(signal.minimum) },
-  { id: 'maximum', label: 'MAX', minWidth: 74, maxWidth: 74, value: (signal) => signal.maximum === undefined ? '' : String(signal.maximum) },
+  { id: 'offset', label: 'OFFSET', minWidth: 74, maxWidth: 240, value: (signal) => String(scaleFor(signal).offset) },
+  { id: 'minimum', label: 'MIN', minWidth: 74, maxWidth: 240, value: (signal) => signal.minimum === undefined ? '' : String(signal.minimum) },
+  { id: 'maximum', label: 'MAX', minWidth: 74, maxWidth: 240, value: (signal) => signal.maximum === undefined ? '' : String(signal.maximum) },
   { id: 'activation', label: 'ACTIVE WHEN', minWidth: 136, maxWidth: 370, value: signal => formatMultiplexerActivation(signal, frame?.signals) },
+  { id: 'comment', label: 'COMMENT', minWidth: 160, maxWidth: 160, flex: 1, value: signal => signal.comment ?? '' },
   { id: 'actions', label: '', minWidth: 36, maxWidth: 36, value: () => '' },
 ];
 
@@ -266,7 +184,7 @@ function derivedSummary(signal: ManualDerivedSignalDefinition): string {
   return `${signal.operation.input} · ${signal.operation.filter} · ${signal.operation.timeSeconds}s`;
 }
 
-app.innerHTML = `<style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}
+app.innerHTML = `<style>${DESIGN_TOKENS}${BREADCRUMB_STYLES}${FRAME_TAG_STYLES}${FRAME_TOP_STYLES}
 *{box-sizing:border-box}body{margin:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);font-family:var(--vscode-font-family)}.toolbar{display:flex;align-items:flex-end;gap:var(--sm-space-md);flex-wrap:wrap}
 input,select,button{min-width:0}button{cursor:pointer;background:var(--vscode-button-secondaryBackground)}button:hover{background:var(--vscode-button-secondaryHoverBackground)}.spacer{flex:1}.muted{color:var(--vscode-descriptionForeground);font-size:var(--sm-font-small)}.error{color:var(--vscode-errorForeground);font-size:var(--sm-font-small)}.success{color:var(--vscode-testing-iconPassed);font-size:var(--sm-font-small)}
 .bit-heading{display:flex;align-items:center;gap:var(--sm-space-md);margin-top:var(--sm-space-xl)}.bit-heading h2{margin:0}.mux-preview{display:flex;align-items:center;gap:var(--sm-space-xs)}.mux-preview .icon{width:25px;height:25px}.mux-value{min-width:72px;text-align:center;font:var(--sm-font-small) var(--vscode-editor-font-family)}
@@ -280,7 +198,17 @@ input,select,button{min-width:0}button{cursor:pointer;background:var(--vscode-bu
 .bit.owned{cursor:pointer}.bit.owned:hover{background:color-mix(in srgb,var(--signal-color) 40%,var(--vscode-editor-background))}.bit.is-hovered{outline:1px solid var(--signal-color,var(--vscode-focusBorder));outline-offset:-1px}.bit.is-editing,.bit.is-selected{box-shadow:inset 0 0 0 2px var(--signal-color,var(--vscode-focusBorder))}.bit.is-msb{border-top:3px solid var(--vscode-foreground)}.bit.is-lsb{border-bottom:3px solid var(--vscode-foreground)}.bit-detail{min-height:23px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--sm-font-small) var(--vscode-editor-font-family);color:var(--vscode-descriptionForeground);padding:var(--sm-space-xs) 0 0}.bit.overlap{background:var(--vscode-inputValidation-errorBackground)!important;border-color:var(--vscode-inputValidation-errorBorder)!important}.bit:disabled{opacity:1}.definition-summary{cursor:pointer;min-height:29px;line-height:29px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.definition-details[open]>.definition-summary{color:var(--vscode-descriptionForeground)}
 .definition-visual{--definition-column-min:180px;--definition-column-gap:var(--sm-space-md)}.definition-preview{min-width:0}.definition-preview svg{display:block;width:100%;height:150px;overflow:visible}.definition-preview text{font:var(--sm-font-caption) var(--vscode-editor-font-family);fill:var(--vscode-descriptionForeground)}.preview-grid{stroke:var(--vscode-panel-border);stroke-width:.6;fill:none}.preview-output,.preview-extension{stroke:var(--vscode-charts-blue);stroke-width:1.7;fill:none}.preview-input{stroke:var(--vscode-descriptionForeground);stroke-dasharray:4 3;stroke-width:1.2;fill:none}.preview-extension{stroke-dasharray:3 3;opacity:.65}.preview-point{fill:var(--vscode-charts-blue);stroke:var(--vscode-editor-background);stroke-width:1;cursor:pointer}.preview-caption{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);margin:0 0 var(--sm-space-xs)}
 body{font-size:var(--vscode-font-size,13px)}
-.header-fields>.field{flex:0 0 auto;min-width:0}.header-fields>.frame-name-field{flex:1 1 240px;min-width:180px}.e2e-fields{margin-top:var(--sm-space-md)}.header-fields>.e2e-data-id-list{flex:1 1 360px}.e2e-summary{font-size:var(--sm-font-small)}.e2e-details[open] .e2e-summary{display:none}.frame-name-field>input{width:100%!important}.frame-length-field select{width:160px}.header-fields .check-field{height:29px;min-width:90px}
+.header-fields>.field{flex:0 0 auto;min-width:0}.header-fields>.frame-name-field{flex:1 1 160px;min-width:160px}.e2e-fields{margin-top:var(--sm-space-md)}.header-fields>.e2e-data-id-list{flex:1 1 360px}.e2e-summary{font-size:var(--sm-font-small)}.e2e-details[open] .e2e-summary{display:none}.frame-name-field>input{width:100%!important}.frame-length-field select{width:160px}.header-fields .check-field{height:29px;min-width:90px}
+.frame-kind-switch .choice-group{gap:var(--sm-space-2xs);padding:var(--sm-space-2xs);border:1px solid var(--vscode-panel-border);border-radius:var(--sm-radius-legacy-5)}
+.frame-kind-switch .choice-group>button{display:inline-flex;align-items:center;gap:var(--sm-space-sm);border:1px solid transparent;border-radius:var(--sm-radius-control);background:transparent}
+.frame-kind-switch .choice-group>button:hover:not(:disabled){background:var(--vscode-toolbar-hoverBackground,var(--vscode-list-hoverBackground))}
+.frame-kind-switch .choice-group>button[aria-pressed=true]{color:var(--vscode-foreground);background:color-mix(in srgb,var(--frame-kind) var(--kind-fill-chosen),var(--vscode-editor-background));border-color:var(--kind-chosen-line);font-weight:var(--sm-weight-semibold)}
+.frame-kind-switch .frame-kind-icon.is-unused{color:var(--vscode-descriptionForeground)}
+.frame-card{--sm-control-height:28px;--sm-font-body:var(--sm-font-legacy-14);--sm-font-caption:var(--sm-font-small);padding:var(--sm-space-lg);border:1px solid color-mix(in srgb,var(--frame-kind) var(--kind-line),var(--vscode-editor-background));border-radius:var(--sm-radius-card);background:color-mix(in srgb,var(--frame-kind) var(--kind-fill),var(--vscode-editor-background))}
+.frame-card .check-field{height:var(--sm-control-height);min-width:0;font-size:var(--sm-font-body)}.frame-card .check-field input{width:14px;height:14px}.frame-card>.frame-multiplexing-field{margin-left:auto}.frame-card>.field>span:first-child{line-height:var(--sm-space-xl)}
+.frame-card :is(input,select,.menu-select)[aria-invalid=true]{box-shadow:0 0 0 1px var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground))}
+.frame-kind-name{margin-left:var(--sm-space-xs);color:var(--frame-kind);font-weight:var(--sm-weight-semibold)}
+.definition-page-title>.frame-kind-icon{margin-right:var(--sm-space-xs);vertical-align:-2px}
 .signal-header,.signal-row,.derived-header,.derived-row{width:100%;min-width:var(--definition-min-width)}
 .cell{min-width:0}.head{padding:var(--sm-space-md) var(--sm-space-xs)}.cell input,.cell select{padding:var(--sm-space-xs) var(--sm-space-xs);font-size:var(--sm-font-small);height:29px}.cell:first-child input,.expression-wrap>input{font-size:inherit}
 .cell input[type=number]{font-variant-numeric:tabular-nums}
@@ -298,37 +226,20 @@ body{font-size:var(--vscode-font-size,13px)}
 .bit-summary-label{display:inline-flex;align-items:center;gap:var(--sm-space-xs);flex-shrink:0;white-space:nowrap}
 .bit-summary-label .codicon{font-size:var(--sm-font-heading)}
 .bit-details[open] .bit-summary-label .codicon{transform:rotate(90deg)}
+/* A button that opens a menu and looks like the selects beside it. */
+.menu-select{box-sizing:border-box;display:flex;align-items:center;gap:var(--sm-space-xs);min-width:120px;max-width:280px;height:var(--sm-control-height);padding:0 var(--sm-space-xs) 0 var(--sm-space-md);font-size:var(--sm-font-body);text-align:left;background:var(--vscode-input-background)}.menu-select:hover{background:var(--vscode-input-background)}
+.menu-select>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu-select>.codicon{flex:none;font-size:var(--sm-font-heading)}
 ${FRAME_TABLE_STYLES}
-#app{display:flex;min-width:0;min-height:100vh;padding:0}#content{flex:1 1 0;min-width:0}
-#signal-details{position:sticky;top:0;align-self:flex-start;height:100vh} .property-fields{padding:0 var(--sm-space-md)}
-.value-label-indicator{flex:none;color:var(--vscode-descriptionForeground)}.value-label-indicator[hidden]{display:none}.is-inspected{box-shadow:inset 2px 0 var(--vscode-focusBorder)}
+#app{min-width:0;min-height:100vh;padding:0}
+.value-label-toggle{flex:0 0 24px}.value-label-toggle:not(.has-labels){opacity:.55}.value-label-toggle.has-labels{color:var(--vscode-textLink-foreground)}
+.value-label-editor{box-sizing:border-box;padding:var(--sm-space-md) var(--sm-space-lg);border-left:3px solid var(--signal-color);border-bottom:1px solid var(--vscode-panel-border)}.value-label-editor>*{max-width:420px}.value-label-editor>strong{display:block;margin-bottom:var(--sm-space-sm)}.value-label-editor>.field{margin-bottom:var(--sm-space-sm)}
+.header-fields>.frame-comment-field{flex:1 1 100%}.frame-comment-field>textarea{width:100%;min-height:var(--sm-control-height);padding-block:calc((var(--sm-control-height) - 20px)/2);line-height:18px;font-size:var(--sm-font-body)}
 
-</style><div id="content" class="definition-page"><p class="muted">${t('Loading frame definition…', 'フレーム定義を読み込み中…')}</p></div><aside id="signal-details" hidden><div class="property-fields"></div></aside>`;
+</style><div id="content" class="definition-page"><p class="muted">${t('Loading frame definition…', 'フレーム定義を読み込み中…')}</p></div>`;
 
 const content = document.getElementById('content')!;
-const propertiesPanel = new EditorSidePanel(document.getElementById('signal-details')!, t('Properties', 'プロパティ'),
-  t('Close properties', 'プロパティを閉じる'), t('Resize properties', 'プロパティの幅を変更'), () => {
-    inspectSignal(inspectedSignalId);
-    const cells = activeRow()?.querySelectorAll<HTMLElement>('[data-control-key]');
-    const target = cells && (Array.from(cells).find(cell => cell.dataset.controlKey === lastCellKey) ?? cells[0]);
-    restoringCell = true; target?.focus({ preventScroll: true }); restoringCell = false;
-  });
-const propertiesBody = propertiesPanel.element.querySelector<HTMLElement>('.property-fields')!;
-
-
-content.addEventListener('focusin', event => {
-  const target = event.target as HTMLElement;
-  if (!restoringCell && !target.closest('[data-signal-id]') && target.closest('.header-fields')) inspectSignal(undefined, true);
-});
-content.addEventListener('click', event => {
-  const target = event.target as HTMLElement;
-  if (target === content || target.closest('h1') || target.classList.contains('section-heading')) inspectSignal(undefined, true);
-});
-window.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !isTableComposition(event) && !event.defaultPrevented && inspectedSignalId && propertiesPanel.isOpen) {
-    inspectSignal(undefined, true);
-  }
-});
+let contentWidth = 0;
+new ResizeObserver(() => { const width = content.clientWidth; if (width === contentWidth) return; contentWidth = width; if (frameTop?.isConnected) layoutFrameTop(frameTop); }).observe(content);
 // ---- Keyboard entry in the Signal tables, as in a spreadsheet ----
 // ↑/↓ and Enter/Shift+Enter move within a column, Tab/Shift+Tab along a row and on to the next row, Esc puts back the value
 // the cell had. A cell is ready to type into as soon as it is entered (its text is selected); there is no separate edit mode.
@@ -336,14 +247,15 @@ window.addEventListener('keydown', event => {
 const ROW_SELECTOR = '.signal-row,.derived-row';
 const valueAtFocus = new WeakMap<HTMLElement, string>();
 let keyboardMoveAt = 0;
-const cellControls = (cell: Element): HTMLElement[] => Array.from(cell.querySelectorAll<HTMLElement>('input,select,button,summary')).filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length > 0);
+const cellControls = (cell: Element): HTMLElement[] => Array.from(cell.querySelectorAll<HTMLElement>('input,select,textarea,button,summary')).filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length > 0);
 function definitionControl(key: string | undefined): HTMLElement | undefined {
   return key === undefined ? undefined : Array.from(content.querySelectorAll<HTMLElement>('[data-control-key]')).find(item => item.dataset.controlKey === key);
 }
 let definitionVersion = 0;
+const isTextBox = (control: unknown): control is HTMLInputElement | HTMLTextAreaElement => control instanceof HTMLTextAreaElement || (control instanceof HTMLInputElement && control.type !== 'checkbox');
 function enterCell(control: HTMLElement | undefined): void {
   if (!control) return;
-  control.focus({ preventScroll: true }); if (control instanceof HTMLInputElement && control.type !== 'checkbox') control.select();
+  control.focus({ preventScroll: true }); if (isTextBox(control)) control.select();
   control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 /** Leaves the current cell (which commits it and may redraw the table), then enters the cell that had `key`. */
@@ -361,9 +273,9 @@ function moveToControl(from: HTMLElement, target: HTMLElement | undefined, other
 }
 content.addEventListener('focusin', (event) => {
   const control = event.target as HTMLElement; if (!control.closest(ROW_SELECTOR)) return;
-  if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) valueAtFocus.set(control, control.value);
+  if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) valueAtFocus.set(control, control.value);
   // Reached with Tab: the text is selected, so typing replaces it.
-  if (control instanceof HTMLInputElement && control.type !== 'checkbox' && performance.now() - keyboardMoveAt < 150) control.select();
+  if (isTextBox(control) && performance.now() - keyboardMoveAt < 150) control.select();
 });
 content.addEventListener('keydown', event => {
   if (event.defaultPrevented || isTableComposition(event) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -373,9 +285,9 @@ content.addEventListener('keydown', event => {
   if (!row) return;
   if (event.key === 'Escape') {
     const initial = valueAtFocus.get(control);
-    if ((control instanceof HTMLInputElement || control instanceof HTMLSelectElement) && restoresOnEscape(initial, control.value)) {
+    if ((control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) && restoresOnEscape(initial, control.value)) {
       event.preventDefault(); control.value = initial; control.dispatchEvent(new Event('input', { bubbles: true }));
-      if (control instanceof HTMLInputElement) control.select();
+      if (!(control instanceof HTMLSelectElement)) control.select();
     }
     return;
   }
@@ -399,14 +311,15 @@ const tableRows = (table: SignalTable) => Array.from(tableViewport(table)?.query
  * The row's values in the order shown: text and number boxes, checkboxes and choices. A choice shown as buttons counts once,
  * as its (hidden) select. Buttons such as delete are not values, so pasted columns never land on them.
  */
-const rowFields = (row: Element | undefined): (HTMLInputElement | HTMLSelectElement)[] => !row ? [] : Array.from(row.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select'))
+type CellField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+const rowFields = (row: Element | undefined): CellField[] => !row ? [] : Array.from(row.querySelectorAll<CellField>('input,select,textarea'))
   .filter((field) => !field.closest('.definition-subtable') && (field instanceof HTMLSelectElement ? field.dataset.choiceEnhanced !== undefined || field.getClientRects().length > 0 || !!field.parentElement?.querySelector('.choice-group') : field.type !== 'hidden' && field.getClientRects().length > 0));
 /** The value the focused control belongs to: itself, or the select behind a choice button. */
-const fieldOf = (control: HTMLElement): HTMLInputElement | HTMLSelectElement | undefined => control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control
+const fieldOf = (control: HTMLElement): CellField | undefined => control instanceof HTMLTextAreaElement || control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control
   : control.closest('.choice-group')?.parentElement?.querySelector<HTMLSelectElement>('select') ?? undefined;
-const fieldValue = (field: HTMLInputElement | HTMLSelectElement): string => field instanceof HTMLInputElement && field.type === 'checkbox' ? String(field.checked) : field.value;
+const fieldValue = (field: CellField): string => field instanceof HTMLInputElement && field.type === 'checkbox' ? String(field.checked) : field.value;
 /** Focuses a value: the box itself, or the pressed button of a choice. */
-function enterField(field: HTMLInputElement | HTMLSelectElement | undefined): void {
+function enterField(field: CellField | undefined): void {
   if (!field) return; const shown = field.getClientRects().length > 0 ? field : field.parentElement?.querySelector<HTMLElement>('.choice-group>button[aria-pressed=true]') ?? undefined; enterCell(shown);
 }
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -593,13 +506,12 @@ function fitRenderedColumns(): void {
     if (changed) applyTableWidths(columns, `${headerSelector},${rowSelector}`);
   }
 }
-const persist = () => { vscode.setState({ widths }); if (!independent) vscode.postMessage({ type: 'saveViewState', widths }); };
+const persist = () => { vscode.setState({ widths }); vscode.postMessage({ type: 'saveViewState', widths }); };
 const signalColumns = () => frame?.multiplexing ? columnDefinitions : columnDefinitions.filter((column) => column.id !== 'activation');
 
 function changed(record = true): void {
   if (record) remember();
   editRevision++;
-  if (independent) setIndependentDirty(true);
   serverDiagnostics = [];
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(saveFrame, 150);
@@ -616,7 +528,7 @@ function stepHistory(redo: boolean): void {
   if (!frame) return;
   const target = history.step(redo); if (!target) return;
   frame = target; typingSteps.clear();
-  editingSignalId = undefined; changed(false); refreshDependencyDiagram(); render(); inspectSignal(inspectedSignalId);
+  editingSignalId = undefined; changed(false); refreshDependencyDiagram(); render();
 }
 bindDefinitionHistory(stepHistory);
 function updateFrame(patch: Partial<ManualFrameDefinition>): void { if (frame) { frame = { ...frame, ...patch }; changed(); } }
@@ -664,30 +576,52 @@ function render(): void {
   if (renderPending) return;
   renderPending = true;
   const viewport = { windowX: window.scrollX, windowY: window.scrollY };
-  requestAnimationFrame(() => { renderPending = false; renderNow(viewport); });
+  requestAnimationFrame(() => { renderPending = false; tagField.keep(() => renderNow(viewport)); });
 }
 
-/** The source being typed in the Source field ("Enter SA…"), until it is a valid address or given up. */
-let enteringSource: { text: string } | undefined;
 /** Set by `init` for a Frame just registered: the next render focuses and selects its ID. */
 let focusIdentity = false;
-/** The fields that say which frames a Frame matches: its ID kind, then a CAN ID, or a PGN and its source. */
-function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement[] {
-  if (!frame) return [];
+/** CAN ID or J1939 PGN: chosen before the rest, which follows from it. The button of the kind the Frame has is in its colour. */
+function idKindSwitch(pluginOwned: boolean): HTMLElement {
+  const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned; kind.dataset.controlKey = 'frame:kind';
+  const pgn = !!frame && usesJ1939(frame);
+  for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgn; kind.appendChild(option);
+    if (value === 'pgn' && !pgn && ownNetwork() && !protocolAllowsPgn(protocolOf(ownNetwork()!))) { option.disabled = true; option.title = t(`Not available: the protocol is ${protocolOf(ownNetwork()!)}`, `プロトコルが ${protocolOf(ownNetwork()!)} のため選べません`); } }
+  kind.addEventListener('change', () => { switchIdKind(kind.value === 'pgn'); serverDiagnostics = []; render(); });
+  const host = document.createElement('div'); host.append(kind); enhanceChoiceSelect(kind);
+  host.querySelectorAll('button').forEach((button) => button.prepend(frameKindIcon(button.dataset.choiceValue === 'pgn' ? 'pgn' : 'standard')));
+  return host;
+}
+/** The network, where there is a choice: those the Frame does not fit say why and cannot be chosen. */
+function networkField(pluginOwned: boolean): HTMLElement | undefined {
+  if (!frame || networks.length < 2 || pluginOwned) return undefined;
+  const host = document.createElement('label'); host.className = 'frame-network';
+  const caption = document.createElement('span'); caption.textContent = t('Network', 'ネットワーク');
+  const select = document.createElement('select'); select.dataset.controlKey = 'frame:network'; const own = ownNetwork();
+  for (const network of networks) {
+    const misfit = network === own ? undefined : networkMisfit(frame, network);
+    const option = new Option(!misfit ? network.name : misfit === 'pgn' ? t(`${network.name} (no PGN)`, `${network.name}（PGN 不可）`) : t(`${network.name} (no CAN FD)`, `${network.name}（CAN FD 不可）`), network.id);
+    option.disabled = !!misfit; option.selected = network === own; select.add(option);
+  }
+  select.addEventListener('change', () => { updateFrame({ networkId: select.value === networks[0].id ? undefined : select.value }); serverDiagnostics = []; render(); });
+  host.append(caption, select); return host;
+}
+/** The field that says which frames a Frame matches: a CAN ID, or a PGN. */
+function identityField(pluginOwned: boolean): HTMLElement | undefined {
+  if (!frame) return undefined;
   const current = frame;
   const pgnKind = usesJ1939(current);
   const invalid = (codes: readonly string[]) => validationDiagnostics().some((item) => codes.includes(item.code));
-  const kind = document.createElement('select'); kind.setAttribute('aria-label', t('ID kind', 'ID の種類')); kind.disabled = pluginOwned;
-  for (const [value, text] of [['can', 'CAN ID'], ['pgn', 'J1939 PGN']] as const) { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = (value === 'pgn') === pgnKind; kind.appendChild(option); }
-  kind.addEventListener('change', () => { switchIdKind(kind.value === 'pgn', nodes); serverDiagnostics = []; render(); });
-  const kindField = field(t('ID kind', 'ID の種類'), kind);
   if (!pgnKind) {
     const canId = inputField('CAN ID', formatCanId(current.canId, current.extended), (value) => {
       const parsed = parseCanId(value); updateFrame(parsed ?? { canId: Number.NaN, extended: false });
     }, { width: '108px', disabled: pluginOwned });
     const input = canId.querySelector('input')!; input.dataset.identityInput = '';
     if (!Number.isInteger(current.canId) || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE'])) input.setAttribute('aria-invalid', 'true');
-    return [kindField, canId];
+    // Standard or Extended beside the caption: what the ID as written makes of the Frame.
+    const name = document.createElement('span'); name.className = 'frame-kind-name'; name.id = 'frame-kind-name'; canId.querySelector('span')!.append(name);
+    input.setAttribute('aria-label', 'CAN ID'); input.setAttribute('aria-describedby', name.id);
+    return canId;
   }
   // A J1939 Frame: the PGN, and where it comes from. The priority stays in the CAN ID as it is.
   const valid = Number.isInteger(current.canId) && current.extended;
@@ -696,103 +630,96 @@ function identityFields(pluginOwned: boolean, nodes: ReadonlyMap<number, string>
     const parsed = /^[0-9a-f]{1,5}$/i.test(text) ? Number.parseInt(text, 16) : Number.NaN;
     if (!(parsed >= 0 && parsed <= 0x3ffff)) { updateFrame({ canId: Number.NaN }); return; }
     const base = frame!.canId; const known = Number.isInteger(base) && frame!.extended;
-    updateFrame({ extended: true, canId: j1939CanId(known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY, parsed, frame!.j1939Source ?? (known ? j1939SourceAddress(base) : J1939_ANY_SOURCE_ADDRESS), known ? base : undefined) });
+    updateFrame({ extended: true, canId: j1939CanId(known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY, parsed, known ? j1939SourceAddress(base) : nodeSource(), known ? base : undefined) });
   }, { width: '72px', disabled: pluginOwned });
   const pgnInput = pgn.querySelector('input')!; pgnInput.dataset.identityInput = '';
   if (!valid || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'])) pgnInput.setAttribute('aria-invalid', 'true');
-  return [kindField, pgn, sourceField(pluginOwned, nodes)];
-}
-/** Source: any source, a node that has a source address, or an address typed in place. */
-function sourceField(pluginOwned: boolean, nodes: ReadonlyMap<number, string>): HTMLElement {
-  const caption = t('Source', '送信元');
-  if (enteringSource) {
-    const input = document.createElement('input'); input.value = enteringSource.text; input.placeholder = '00–FF'; input.style.width = '72px';
-    input.setAttribute('aria-label', caption); input.dataset.sourceInput = '';
-    const parse = (text: string) => { const value = text.trim().replace(/^0x/i, ''); return /^[0-9a-f]{1,2}$/i.test(value) ? Number.parseInt(value, 16) : undefined; };
-    const mark = () => { const ok = parse(input.value) !== undefined || !input.value.trim(); if (ok) input.removeAttribute('aria-invalid'); else input.setAttribute('aria-invalid', 'true'); };
-    if (enteringSource.text) mark();
-    input.addEventListener('input', () => { enteringSource = { text: input.value }; input.removeAttribute('aria-invalid'); });
-    input.addEventListener('change', () => {
-      const address = parse(input.value);
-      if (address === undefined) { mark(); return; }
-      enteringSource = undefined; setSource(address, nodes); serverDiagnostics = []; render();
-    });
-    input.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); enteringSource = undefined; render(); } });
-    input.addEventListener('blur', () => { if (!input.value.trim() && enteringSource) { enteringSource = undefined; render(); } });
-    requestAnimationFrame(() => { if (input.isConnected && document.activeElement !== input) input.focus(); });
-    return field(caption, input);
-  }
-  const source = frame?.j1939Source;
-  const select = document.createElement('select'); select.setAttribute('aria-label', caption); select.dataset.sourceSelect = ''; select.disabled = pluginOwned;
-  const add = (value: string, text: string, selected = false) => { const option = document.createElement('option'); option.value = value; option.textContent = text; option.selected = selected; select.appendChild(option); };
-  add('any', t('Any', '指定なし'), source === undefined);
-  for (const [address, name] of [...nodes].sort((a, b) => a[0] - b[0])) add(`sa:${address}`, `${name} (${sourceAddressText(address)})`, source === address);
-  if (source !== undefined && !nodes.has(source)) add(`sa:${source}`, `SA ${sourceAddressText(source)}`, true);
-  add('enter', t('Enter SA…', 'SA を入力…'));
-  if (validationDiagnostics().some((item) => item.code === 'FRAME_J1939_SOURCE' || item.code === 'FRAME_PGN_DUPLICATE')) select.setAttribute('aria-invalid', 'true');
-  select.addEventListener('change', () => {
-    if (select.value === 'enter') { enteringSource = { text: '' }; render(); return; }
-    setSource(select.value === 'any' ? undefined : Number(select.value.slice(3)), nodes); serverDiagnostics = []; render();
-  });
-  return field(caption, select);
-}
-/** Sets the source a J1939 Frame matches (undefined: any), in its CAN ID too; a node's address makes it the sending node. */
-function setSource(address: number | undefined, nodes: ReadonlyMap<number, string>): void {
-  if (!frame) return;
-  const base = Number.isInteger(frame.canId) && frame.extended ? frame.canId : j1939CanId(J1939_DEFAULT_PRIORITY, 0xf000, J1939_ANY_SOURCE_ADDRESS);
-  const canId = ((base & ~0xff) | (address ?? J1939_ANY_SOURCE_ADDRESS)) >>> 0;
-  const node = address === undefined ? undefined : nodes.get(address);
-  updateFrame({ canId, extended: true, j1939Source: address, ...(node ? { transmitter: node } : {}) });
+  return pgn;
 }
 /**
  * CAN ID → J1939 PGN takes the PGN and source from the CAN ID (FE: any source); J1939 PGN → CAN ID keeps the whole
  * CAN ID. Either way the Frame format follows the kind.
  */
-function switchIdKind(pgn: boolean, nodes: ReadonlyMap<number, string>): void {
+function switchIdKind(pgn: boolean): void {
   if (!frame) return;
-  enteringSource = undefined;
   const attributes = usesJ1939(frame) || pgn ? withAttribute(frame.attributes, 'VFrameFormat', undefined) : frame.attributes;
-  if (!pgn) { updateFrame({ j1939: undefined, j1939Source: undefined, attributes }); return; }
+  if (!pgn) { updateFrame({ j1939: undefined, attributes }); return; }
   const id = Number.isInteger(frame.canId) ? frame.canId : 0;
-  const canId = frame.extended && Number.isInteger(frame.canId) ? id : j1939CanId(J1939_DEFAULT_PRIORITY, j1939Pgn(id), J1939_ANY_SOURCE_ADDRESS);
-  const address = j1939SourceAddress(canId); const source = address === J1939_ANY_SOURCE_ADDRESS ? undefined : address;
-  const node = source === undefined ? undefined : nodes.get(source);
-  updateFrame({ canId, extended: true, j1939: true, j1939Source: source, attributes, ...(node ? { transmitter: node } : {}) });
+  const canId = frame.extended && Number.isInteger(frame.canId) ? id : j1939CanId(J1939_DEFAULT_PRIORITY, j1939Pgn(id), nodeSource());
+  // A parameter group is up to 8 bytes only on Classical CAN.
+  // As from a DBC: a node's address another Frame of the PGN claims stays that Frame's.
+  const { id: frameId, networkId = networks[0]?.id } = frame;
+  const { sourceAddresses } = withDefaultSources({ ...frame, canId, extended: true, j1939: true }, (propertyCatalog.claims ?? []).flatMap((item) => item.frameId !== frameId && item.pgn === j1939Pgn(canId) && item.networkId === networkId ? item.sources : []), propertyCatalog.nodes);
+  updateFrame({ ...(frame.frameLength <= 8 ? { canFd: undefined } : {}), canId, extended: true, j1939: true, attributes, sourceAddresses });
+}
+/** The source address a new PGN gets in its CAN ID: its sending node's, else FE (any source). */
+function nodeSource(): number {
+  return frame?.sourceAddresses?.[0]?.address ?? (frame && j1939Sources({ ...frame, extended: true, j1939: true, canId: J1939_ANY_SOURCE_ADDRESS }, nodeAddresses(propertyCatalog.nodes))?.[0]) ?? J1939_ANY_SOURCE_ADDRESS;
+}
+
+/** The Frame's comment, a row of its own in the card. */
+function frameCommentField(value: ManualFrameDefinition): HTMLElement {
+  const input = growingText(el('textarea')); input.value = value.comment ?? ''; input.dataset.controlKey = 'frame:comment';
+  input.addEventListener('input', () => updateFrame({ comment: input.value || undefined }));
+  const row = field(t('Comment', 'コメント'), input); row.classList.add('frame-comment-field'); return row;
 }
 
 function renderFrameHeader(): void {
   if (!frame) return;
   const openList = (level: string) => () => vscode.postMessage({ type: 'openList', level });
   // Every step above the Frame links to a Frame definitions page: the workspace's, a group's, or the list this Frame is in.
-  const nodes = nodesBySourceAddress(propertyCatalog.nodes);
-  const label = j1939FrameLabel(frame, (address) => nodes.get(address)) ?? `${formatCanId(frame.canId, frame.extended)} ${frame.name}`;
+  const label = `${frameIdText(frame)} ${frame.name}`;
   const title = definitionPageTitle([...crumbs.map((crumb) => ({ label: crumb.label, open: crumb.level === undefined ? undefined : openList(crumb.level) })), { label: t('Frame Definitions', 'フレーム定義'), open: openList(listLevel) }, { label }]);
-  const fields = headerFields();
+  const fields = headerFields(); fields.classList.add('frame-card');
+  const titleIcon = document.createElement('span'); title.lastChild!.before(titleIcon);
   const pluginOwned = frame.origin?.type === 'plugin';
-  const identity = identityFields(pluginOwned, nodes);
-  fields.append(...identity, inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%' }));
-  fields.children[identity.length].classList.add('frame-name-field');
+  const nameField = inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%' });
+  nameField.classList.add('frame-name-field');
+  fields.append(identityField(pluginOwned)!, sendingNode.element, nameField); sendingNode.show();
+  sendingNode.markInvalid(validationDiagnostics().some((item) => item.code === 'FRAME_PGN_DUPLICATE'));
   const lengthField = document.createElement('label'); lengthField.className = 'field'; lengthField.innerHTML = `<span>${t('Frame length', 'フレーム長')}</span>`;
   const length = document.createElement('select');
   lengthField.classList.add('frame-length-field');
-  for (const value of [0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]) { const option = document.createElement('option'); option.value = String(value); option.textContent = `${value} bytes${value > 8 ? ' (CAN FD)' : ''}`; option.selected = frame.frameLength === value; length.appendChild(option); }
-  length.addEventListener('change', () => { updateFrame({ frameLength: Number(length.value) }); serverDiagnostics = []; render(); }); lengthField.appendChild(length); fields.appendChild(lengthField);
-  const multiplexingField = document.createElement('label'); multiplexingField.className = 'field';
+  // Up to 8 bytes there is a CAN FD choice too; a parameter group of that length is always a Classical CAN one.
+  const isFd = isFdFrame(frame); const allowsFd = pluginOwned || !ownNetwork() || busTypeAllowsFd(busTypeOf(ownNetwork()!)); const shortFd = !usesJ1939(frame) || (isFd && frame.frameLength <= 8);
+  const addLength = (value: number, fd: boolean) => {
+    const option = new Option(`${value} bytes${fd ? ' (CAN FD)' : ''}`, `${value}${fd && value <= 8 ? ' fd' : ''}`); option.selected = frame!.frameLength === value && isFd === fd;
+    if (fd && !allowsFd && !option.selected) { option.disabled = true; option.title = t('Not available: the bus type is CAN', 'バス種別が CAN のため選べません'); }
+    length.add(option);
+  };
+  for (let value = 0; value <= 8; value++) addLength(value, false);
+  if (shortFd) for (let value = frame.frameLength === 0 && isFd ? 0 : 1; value <= 8; value++) addLength(value, true);
+  for (const value of [12, 16, 20, 24, 32, 48, 64]) addLength(value, true);
+  length.addEventListener('change', () => { const [bytes, fd] = length.value.split(' '); updateFrame({ frameLength: Number(bytes), canFd: fd ? true : undefined }); serverDiagnostics = []; render(); }); lengthField.appendChild(length); fields.appendChild(lengthField);
+  const multiplexingField = document.createElement('label'); multiplexingField.className = 'field frame-multiplexing-field';
   const multiplexingCaption = document.createElement('span'); multiplexingCaption.textContent = 'Multiplexing';
   const multiplexingControl = document.createElement('span'); multiplexingControl.className = 'check-field';
   const multiplexing = document.createElement('input'); multiplexing.type = 'checkbox'; multiplexing.checked = frame.multiplexing === true;
   const multiplexingText = document.createElement('span'); multiplexingText.textContent = multiplexing.checked ? 'ON' : 'OFF';
   multiplexing.addEventListener('change', () => { updateFrame({ multiplexing: multiplexing.checked || undefined, ...(!multiplexing.checked ? { signals: frame?.signals.map((signal) => ({ ...signal, multiplexing: undefined, activeWhen: undefined })) } : {}) }); multiplexerPreview = 0; activationPreviewText = ''; render(); });
-  multiplexingControl.append(multiplexing, multiplexingText); multiplexingField.append(multiplexingCaption, multiplexingControl); fields.appendChild(multiplexingField);
+  multiplexingControl.append(multiplexing, multiplexingText); multiplexingField.append(multiplexingCaption, multiplexingControl);
   if (pluginOwned) { const ownership = document.createElement('div'); ownership.className = 'muted'; const pluginId = frame.origin?.type === 'plugin' ? frame.origin.pluginId : ''; ownership.textContent = t(`Provided by ${pluginId}`, `${pluginId} が提供`); fields.appendChild(ownership); }
-  fields.appendChild(inputField(t('Expected period (ms)', '期待周期 (ms)'), frame.expectedPeriodMs === undefined ? '' : String(frame.expectedPeriodMs), (value) => updateFrame({ expectedPeriodMs: value.trim() ? Number(value) : undefined }), { width: '120px' }));
+  fields.appendChild(inputField(t('Expected period (ms)', '期待周期 (ms)'), frame.expectedPeriodMs === undefined ? '' : String(frame.expectedPeriodMs), (value) => updateFrame({ expectedPeriodMs: value.trim() ? Number(value) : undefined }), { width: '100px' }));
   // How the Frame is sent; left automatic, each log estimates it (shown in its frame timing).
   const sendModeField = document.createElement('label'); sendModeField.className = 'field frame-send-mode-field'; sendModeField.innerHTML = `<span>${t('Send mode', '送信モード')}</span>`;
   const sendMode = document.createElement('select'); sendMode.setAttribute('aria-label', t('Send mode', '送信モード'));
   for (const [value, label] of [['', t('Automatic (estimated from each log)', '自動（ログから推定）')], ['periodic', t('Periodic', '周期')], ['event', t('On events', 'イベント')], ['mixed', t('Periodic + events', '周期＋イベント')]] as const) { const option = document.createElement('option'); option.value = value; option.textContent = label; option.selected = (frame.sendMode ?? '') === value; sendMode.appendChild(option); }
   sendMode.addEventListener('change', () => updateFrame({ sendMode: sendMode.value === 'periodic' || sendMode.value === 'event' || sendMode.value === 'mixed' ? sendMode.value : undefined }));
-  sendModeField.appendChild(sendMode); fields.appendChild(sendModeField);
-  content.append(title, fields);
+  sendModeField.appendChild(sendMode); fields.append(sendModeField, multiplexingField, frameCommentField(frame));
+  const kindSwitch = idKindSwitch(pluginOwned);
+  const showKind = (kind: FrameKind) => {
+    setFrameKindIcon(titleIcon, kind, t); kindSwitch.className = `frame-kind-switch is-${kind}`;
+    fields.classList.remove('is-standard', 'is-extended', 'is-pgn'); fields.classList.add(`is-${kind}`);
+    const canIcon = kindSwitch.querySelector<HTMLElement>('[data-choice-value=can]>.frame-kind-icon')!; setFrameKindIcon(canIcon, kind === 'extended' ? 'extended' : 'standard'); canIcon.classList.toggle('is-unused', kind === 'pgn');
+    const name = fields.querySelector('.frame-kind-name'); if (name) name.textContent = frameKindLabel(kind, t);
+  };
+  // Marked as J1939, the Frame is edited as a PGN, whatever its ID is meanwhile.
+  showKind(usesJ1939(frame) ? 'pgn' : frameKind(frame));
+  // The kind follows a CAN ID while it is typed; the Frame itself changes when it is entered.
+  if (!usesJ1939(frame)) fields.querySelector<HTMLInputElement>('[data-identity-input]')?.addEventListener('input', (event) => { const parsed = parseCanId((event.target as HTMLInputElement).value); if (frame && parsed) showKind(frameKind({ ...frame, ...parsed })); });
+  // Laid out once in the page, and again when its width or the tags change.
+  frameTop = document.createElement('div'); frameTop.className = 'frame-top'; const kindRow = document.createElement('div'); kindRow.className = 'frame-kind-row'; kindRow.append(kindSwitch, ...[networkField(pluginOwned) ?? []].flat());
+  frameTop.append(title, kindRow, tagField.element); content.append(frameTop, fields); tagField.show(frame.tags ?? []);
 
   const bitHeading = document.createElement('div'); bitHeading.className = 'bit-heading';
   if (frame.multiplexing && hasAdvancedActivation(frame)) {
@@ -842,8 +769,7 @@ function renderFrameHeader(): void {
     swatch.addEventListener('mouseleave', () => { hoveredSignalId = undefined; hoveredByteSignalIds = []; updateLinkedHighlights(); });
     byteCells!.appendChild(swatch);
   }
-  summary.appendChild(mini); bitDetails.append(summary); if (bitHeading.childElementCount) bitDetails.append(bitHeading); bitDetails.append(buildBitLayout(frame)); bitDetails.addEventListener('toggle', () => { bitLayoutExpanded = bitDetails.open; updateSummary(); }); content.appendChild(bitDetails);
-
+  summary.appendChild(mini); bitDetails.append(summary); if (bitHeading.childElementCount) bitDetails.append(bitHeading); bitDetails.append(buildBitLayout(frame)); bitDetails.addEventListener('toggle', () => { bitLayoutExpanded = bitDetails.open; updateSummary(); }); content.append(bitDetails, buildE2ESection(frame));
 }
 function renderDerivedSection(): void {
   if (!frame) return;
@@ -855,7 +781,6 @@ function renderDerivedSection(): void {
 
 function renderNow(viewport: { windowX: number; windowY: number }): void {
   if (!frame) return;
-  if (inspectedSignalId && !frame.signals.some(item => item.id === inspectedSignalId) && !frame.derivedSignals?.some(item => item.id === inspectedSignalId)) inspectedSignalId = undefined;
   const view = { ...captureRenderView(), ...viewport };
   previewDisposers.splice(0).forEach((dispose) => dispose());
   bitOwners.clear();
@@ -863,31 +788,20 @@ function renderNow(viewport: { windowX: number; windowY: number }): void {
   const data = activationPreviewText ? parseHexBytes(activationPreviewText) : undefined;
   previewActivation = hasAdvancedActivation(frame) ? (data && frameActivation(frame, data)) ?? (() => true) : undefined;
   content.replaceChildren();
-  if (!independent) renderFrameHeader();
+  renderFrameHeader();
   const add = addRowButton(t('+ Add Signal', '＋ シグナルを追加'), () => { if (!frame) return; const added = newSignalAt(frame, frame.signals.length, uuid()).signal; addedSignalId = added.id; updateFrame({ signals: [...frame.signals, added] }); render(); });
   add.dataset.addRow = 'signal';
   if (!newSignalAt(frame, frame.signals.length, 'probe').fits) { add.classList.add('is-full'); add.title = frameFullMessage(); }
-  if (!independent) content.append(definitionTableHeading('SIGNALS'));
+  content.append(definitionTableHeading('SIGNALS'));
   const signalTable = buildSignalTable(frame); signalTable.appendChild(addRow(add)); content.append(signalTable);
-  if (!independent) renderDerivedSection();
-  else {
-    discardIndependent.hidden = !independentDirty;
-    content.append(discardIndependent);
-  }
+  renderDerivedSection();
   const validation = validationDiagnostics();
   if (validation.length) content.appendChild(buildDiagnostics(validation));
   content.querySelectorAll<HTMLElement>('.header-fields input,.header-fields select').forEach((control, index) => { control.dataset.controlKey = `frame:${index}`; });
   content.querySelectorAll<HTMLSelectElement>('select[data-finite-choice]').forEach((select) => enhanceChoiceSelect(select));
-  inspectSignal(inspectedSignalId);
   restoreRenderView(view);
   // A Frame just registered: its ID is typed first.
   if (focusIdentity) { focusIdentity = false; const input = content.querySelector<HTMLInputElement>('[data-identity-input]'); input?.focus(); input?.select(); }
-  if (independent && initialSignal !== undefined) {
-    const selection = initialSignal;
-    initialSignal = undefined;
-    if (selection === '') add.click();
-    else content.querySelector<HTMLInputElement>(`.signal-row[data-signal-id="${CSS.escape(selection)}"] input`)?.focus({ preventScroll:true });
-  }
   fitRenderedColumns();
   columnHover.refresh();
   updateLinkedHighlights();
@@ -900,12 +814,12 @@ function captureRenderView(): RenderViewState {
     if (key) scrollAreas[key] = { left: element.scrollLeft, top: element.scrollTop };
   });
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-  const selection = active instanceof HTMLInputElement ? active : undefined;
+  const selection = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? active : undefined;
   return {
     windowX: window.scrollX,
     windowY: window.scrollY,
     scrollAreas,
-    activeControlKey: active?.dataset.controlKey,
+    active, activeControlKey: active?.dataset.controlKey,
     selectionStart: selection?.selectionStart,
     selectionEnd: selection?.selectionEnd,
   };
@@ -927,11 +841,13 @@ function restoreRenderView(view: RenderViewState): void {
         control = content.querySelector<HTMLButtonElement>('.bit-layout button[tabindex="0"]') ?? definitionControl('bit:preview');
       }
     }
-    restoringCell = true; control?.focus({ preventScroll: true }); restoringCell = false;
-    if (control instanceof HTMLInputElement && view.selectionStart != null && view.selectionEnd != null) {
+    control?.focus({ preventScroll: true });
+    if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && view.selectionStart != null && view.selectionEnd != null) {
       control.setSelectionRange(view.selectionStart, view.selectionEnd);
     }
   }
+  // The value labels that are open are the same elements as before.
+  else if (view.active?.isConnected && content.contains(view.active)) view.active.focus({ preventScroll: true });
   window.scrollTo(view.windowX, view.windowY);
   requestAnimationFrame(() => window.scrollTo(view.windowX, view.windowY));
 }
@@ -1020,22 +936,15 @@ function buildBitLayout(value: ManualFrameDefinition): HTMLElement {
 
 let addedSignalId: string | undefined;
 function linkSignalRow(row: HTMLElement, id: string, columns: readonly { id: string }[]): void {
-  row.dataset.signalId = id; row.classList.toggle('is-inspected', propertiesPanel.isOpen && inspectedSignalId === id); row.style.setProperty('--signal-color', definitionSignalColor(id));
+  row.dataset.signalId = id; row.style.setProperty('--signal-color', definitionSignalColor(id));
   // A row just added is tinted and its name takes the focus, so it is found at once and can be typed into.
   if (id === addedSignalId) { addedSignalId = undefined; row.classList.add('is-new'); requestAnimationFrame(() => { const name = row.querySelector<HTMLInputElement>('input'); name?.focus({ preventScroll: true }); name?.select(); row.scrollIntoView({ block: 'nearest' }); }); }
-  Array.from(row.children).forEach((cell, column) => cell.querySelectorAll<HTMLElement>('input,select,button,summary').forEach((control, index) => { control.dataset.controlKey = definitionControlKey(id, columns[column].id, index); }));
+  Array.from(row.children).forEach((cell, column) => cell.querySelectorAll<HTMLElement>('input,select,textarea,button,summary').forEach((control, index) => { control.dataset.controlKey = definitionControlKey(id, columns[column].id, index); }));
   row.querySelectorAll<HTMLInputElement>('input').forEach((input) => { input.addEventListener('mouseenter', () => { input.title = input.value; }); });
   row.addEventListener('mouseenter', () => { hoveredSignalId = id; updateLinkedHighlights(); });
   row.addEventListener('mouseleave', () => { hoveredSignalId = undefined; updateLinkedHighlights(); });
-  const inspectRow = () => {
-    if (restoringCell) return;
-    lastCellKey = (document.activeElement as HTMLElement | null)?.dataset.controlKey;
-    if (inspectedSignalId !== id || !propertiesPanel.isOpen) inspectSignal(id, true);
-  };
-  row.addEventListener('click', inspectRow);
-  row.addEventListener('focusin', () => { inspectRow(); editingSignalId = id; updateLinkedHighlights(); });
+  row.addEventListener('focusin', () => { editingSignalId = id; updateLinkedHighlights(); });
   row.addEventListener('focusout', () => queueMicrotask(() => { if (row.isConnected && !row.contains(document.activeElement) && editingSignalId === id) { editingSignalId = undefined; updateLinkedHighlights(); } }));
-
 }
 
 function updateLinkedHighlights(): void {
@@ -1069,7 +978,6 @@ function addRow(add: HTMLButtonElement): HTMLElement { const row = document.crea
  * shortened to the free bits there. `fits` is false when not even one bit is free (it overlaps or leaves the Frame).
  */
 function newSignalAt(value: ManualFrameDefinition, index: number, id: string): { signal: ManualSignalDefinition; fits: boolean } {
-  if (independent) return { signal: createManualSignal(id), fits: true };
   const layoutErrors = (signals: readonly ManualSignalDefinition[]) => signalLayoutErrors(value, signals);
   const base = createManualSignal(id, value.signals[index - 1], value.frameLength); const before = layoutErrors(value.signals);
   for (let lengthBits = base.lengthBits; lengthBits >= 1; lengthBits--) {
@@ -1090,8 +998,7 @@ function duplicateSignalAt(value: ManualFrameDefinition, index: number, id: stri
   const after = createManualSignal(id, original, value.frameLength);
   const { multiplexing, ...copied } = structuredClone(original);
   const signal: ManualSignalDefinition = { ...copied, ...(multiplexing?.type === 'multiplexer' ? {} : { multiplexing }), id, name: `${original.name.trim()}_${n}`,
-    ...(independent ? {} : { byteOffset: after.byteOffset, bitOffset: after.bitOffset }) };
-  if (independent) return { signal, fits: true };
+    byteOffset: after.byteOffset, bitOffset: after.bitOffset };
   const signals = [...value.signals.slice(0, index + 1), signal, ...value.signals.slice(index + 1)];
   return { signal, fits: signalLayoutErrors(value, signals) <= signalLayoutErrors(value, value.signals) };
 }
@@ -1105,7 +1012,7 @@ function columnGroupClass(index: number): string | undefined {
 function signalCellValue(cell: HTMLElement): string {
   const summary = cell.querySelector('summary');
   if (summary) return summary.textContent ?? '';
-  const field = cell.querySelector<HTMLInputElement | HTMLSelectElement>('input,select');
+  const field = cell.querySelector<CellField>('input,select,textarea');
   if (field) return fieldValue(field);
   return cell.innerText;
 }
@@ -1134,7 +1041,7 @@ function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
     const cells = [
       cell(signalNameInput(signal)),
       cell(sizedTextInput(signal.unit, (next) => updateSignal(signal.id, (current) => ({ ...current, unit: next })), 'unit', columns, '.signal-header,.signal-row')),
-      cell(numberInput(signal.byteOffset, 0, independent ? Math.floor((Number.MAX_SAFE_INTEGER - 63) / 8) : 63, (next) => updateSignal(signal.id, (current) => ({ ...current, byteOffset: next })))),
+      cell(numberInput(signal.byteOffset, 0, 63, (next) => updateSignal(signal.id, (current) => ({ ...current, byteOffset: next })))),
       cell(numberInput(signal.bitOffset, 0, 7, (next) => updateSignal(signal.id, (current) => ({ ...current, bitOffset: next })))),
       cell(numberInput(signal.lengthBits, 1, 64, (next) => updateSignal(signal.id, (current) => ({ ...current, lengthBits: next })))),
       cell(selectInput([['unsigned',t('Unsigned','符号なし')],['signed',t('Signed','符号あり')],['float',t('Float','浮動小数点')]], signal.signedness, (next) => updateSignal(signal.id, (current) => ({ ...current, signedness: next as 'unsigned' | 'signed' | 'float' })), false)),
@@ -1144,12 +1051,14 @@ function buildSignalTable(value: ManualFrameDefinition): HTMLElement {
       cell(optionalNumberInput(signal.maximum, (next) => updateSignal(signal.id, (current) => ({ ...current, maximum: next }))))
     ];
     if (value.multiplexing) cells.push(cell(multiplexerActivationInput(signal)));
+    cells.push(cell(signalCommentInput(signal)));
     cells.push(cell(deleteRowButton(t(`Delete ${signal.name}`, `${signal.name}を削除`), () => { if (!frame) return;
       updateFrame({ signals: frame.signals.filter(item => item.id !== signal.id),
         signalGroups: frame.signalGroups?.map(group => ({ ...group, signalIds: group.signalIds.filter(id => id !== signal.id) })) });
       render(); })));
     cells.forEach((element, index) => { const group = columnGroupClass(index); if (group) element.classList.add(group); });
     row.append(...cells); linkSignalRow(row, signal.id, columns); wrap.appendChild(row);
+    if (expandedLabelsId === signal.id) wrap.appendChild(valueLabelEditor(signal));
   }
   if (!value.signals.length) { const empty = document.createElement('p'); empty.className = 'muted'; empty.style.padding = '8px'; empty.textContent = t('No manual signals are defined.', 'シグナルが定義されていません。'); wrap.appendChild(empty); }
   return wrap;
@@ -1169,16 +1078,47 @@ function signalNameInput(signal: ManualSignalDefinition): HTMLElement {
     }) });
     if (canRename) referencedName = name;
   }, 'name', signalColumns(), '.signal-header,.signal-row');
-  const indicator = el('span'); indicator.className = 'value-label-indicator codicon codicon-symbol-enum';
-  indicator.setAttribute('role', 'img'); updateLabelIndicator(indicator, signal);
-  wrap.append(input, indicator); return wrap;
+  const toggle = iconButton('symbol-enum', '', () => { expandedLabelsId = expandedLabelsId === signal.id ? undefined : signal.id; render(); });
+  toggle.classList.add('value-label-toggle'); toggle.setAttribute('aria-expanded', String(expandedLabelsId === signal.id)); updateLabelToggle(toggle, signal);
+  bindHoverPopup(toggle, (popup) => hoverText(popup, toggle.getAttribute('aria-label') ?? ''), { focus: 'keyboard' });
+  wrap.append(input, toggle); return wrap;
 }
-function updateLabelIndicator(indicator: HTMLElement, signal: ManualSignalDefinition): void {
+function updateLabelToggle(toggle: HTMLElement, signal: ManualSignalDefinition): void {
   const count = Object.keys(signal.valueLabels ?? {}).length;
-  indicator.hidden = !signal.labelSource && count === 0;
+  toggle.classList.toggle('has-labels', !!signal.labelSource || count > 0);
   const source = signal.labelSource ? ' · ' + signal.labelSource.table : '';
-  indicator.title = t(`Value labels: ${count}${source}`, `値ラベル: ${count}件${source}`);
-  indicator.setAttribute('aria-label', indicator.title);
+  toggle.title = ''; toggle.setAttribute('aria-label', t(`Value labels: ${count}${source}`, `値ラベル: ${count}件${source}`));
+}
+function signalCommentInput(signal: ManualSignalDefinition): HTMLElement {
+  const input = el('textarea'); input.value = signal.comment ?? ''; input.setAttribute('aria-label', t(`Comment for ${signal.name}`, `${signal.name}のコメント`));
+  input.addEventListener('input', () => updateSignal(signal.id, (current) => ({ ...current, comment: input.value || undefined })));
+  return growingCell(input);
+}
+
+/** The open value labels: kept through a redraw of the page, so what is typed there stays, until they change elsewhere. */
+let labelEditor: { readonly id: string; readonly host: HTMLElement; readonly title: HTMLElement; shown: string } | undefined;
+const shownLabels = (signal: ManualSignalDefinition) => JSON.stringify([signal.labelSource, signal.valueLabels, valueTables]);
+/** Below its Signal's row: the value table it uses, or its own labels. */
+function valueLabelEditor(signal: ManualSignalDefinition): HTMLElement {
+  const id = signal.id; const current = () => frame?.signals.find((item) => item.id === id) ?? signal;
+  if (labelEditor?.id !== id || labelEditor.shown !== shownLabels(signal)) {
+    const host = document.createElement('div'); host.className = 'value-label-editor'; host.style.setProperty('--signal-color', definitionSignalColor(id));
+    const title = el('strong'); host.append(title); labelEditor = { id, host, title, shown: shownLabels(signal) };
+    // Its length and type are read as they are when a label is typed.
+    const target = { id, name: signal.name, labelSource: signal.labelSource, valueLabels: signal.valueLabels, get signedness() { return current().signedness; }, get lengthBits() { return current().lengthBits; } };
+    renderSignalLabels(host, target, valueTables, (edit) => {
+      const own = edit.source === 'individual' && !current().labelSource;
+      updateSignal(id, (item) => edit.source === 'individual'
+        ? { ...item, valueTableName: undefined, labelSource: undefined, valueLabels: Object.keys(edit.values).length ? edit.values : undefined }
+        : { ...item, valueTableName: undefined, labelSource: { table: edit.name, individual: item.labelSource ? item.labelSource.individual : item.valueLabels }, valueLabels: valueTables.find((table) => table.name === edit.name)?.values });
+      if (!own) { render(); return; }
+      if (labelEditor?.id === id) labelEditor.shown = shownLabels(current());
+      const toggle = Array.from(content.querySelectorAll<HTMLElement>('.signal-row')).find((row) => row.dataset.signalId === id)?.querySelector<HTMLElement>('.value-label-toggle');
+      if (toggle) updateLabelToggle(toggle, current());
+    });
+    const select = host.querySelector('select'); if (select) select.dataset.controlKey = `value-labels:${id}:source`;
+  }
+  labelEditor.title.textContent = `${signal.name} · ${t('Value labels', '値ラベル')}`; return labelEditor.host;
 }
 
 function buildDerivedTable(value: ManualFrameDefinition): HTMLElement {
@@ -1495,53 +1435,12 @@ function saveFrame(): void {
     refreshValidation();
     return;
   }
-  if (independent) {
-    if (pendingRevision !== undefined || !independentDirty) return;
-    pendingRevision = editRevision;
-    discardIndependent.disabled = true;
-    vscode.postMessage({ type: 'saveIndependentList', before: baseline, values: structuredClone(frame.signals) });
-    return;
-  }
   const revision = editRevision;
-  vscode.postMessage({ type: 'save', revision, identityRevision, frame: structuredClone(frame) });
+  vscode.postMessage({ type: 'save', revision, identityRevision, frame: structuredClone(frame), baseTags });
+  baseTags = frame.tags ?? [];
 }
 
-function signalDiagnostics(value: ManualFrameDefinition): readonly Diagnostic[] {
-  if (!independent) return validateFrameDefinition(value).diagnostics;
-  const items: Diagnostic[] = [];
-  const names = new Set<string>();
-  for (const signal of value.signals) {
-    const add = (code: string, message: string) => items.push({ id: signal.id + code, source: 'definition', severity: 'error', code, message, details: { signalId: signal.id } });
-    if (!signal.name.trim() || names.has(signal.name)) add('SIGNAL_NAME', t('Enter a unique Signal name.', '重複しないシグナル名を入力してください。'));
-    names.add(signal.name);
-    validateSignalFields(signal, add);
-  }
-  return items;
-}
-
-const discardIndependent = button(t('Discard edits', '変更を破棄'), () => {
-  if (lastPage && pendingRevision === undefined) {
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = undefined;
-    setIndependentDirty(false);
-    loadIndependent(lastPage);
-  }
-});
-function setIndependentDirty(value: boolean): void {
-  independentDirty = value;
-  independentShell?.lock(value);
-  const copy = propertiesBody.querySelector<HTMLButtonElement>('[data-copy-independent]');
-  if (copy) copy.disabled = value;
-  discardIndependent.hidden = !value;
-}
-function loadIndependent(page: LabelPage): void {
-  definitionVersion++;
-  baseline = page.independentSignals;
-  // The table owns its draft. Only its Signal array crosses the workspace save boundary.
-  frame = { id: 'independent', name: t('Independent Signals', '独立シグナル'), canId: 0, extended: false, frameLength: 0, signals: structuredClone(baseline) };
-  serverDiagnostics = []; renderedProperties = ''; resetHistory();
-  fitTextColumnsOnEntry(); render();
-}
+const signalDiagnostics = (value: ManualFrameDefinition): readonly Diagnostic[] => validateFrameDefinition(value).diagnostics;
 function validationDiagnostics(): readonly Diagnostic[] {
   if (!frame) return [];
   return [...new Map([...signalDiagnostics(frame), ...serverDiagnostics].map((item) => [`${item.code}:${item.details?.signalId ?? ''}:${item.message}`, item])).values()];
@@ -1558,7 +1457,7 @@ function refreshValidation(): void {
   // An ID another Frame already has, as the save reports it: its field turns red too.
   const codes = new Set(diagnostics.map((item) => item.code));
   if (['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'].some((code) => codes.has(code))) content.querySelector('[data-identity-input]')?.setAttribute('aria-invalid', 'true');
-  if (codes.has('FRAME_PGN_DUPLICATE')) content.querySelector('select[data-source-select]')?.setAttribute('aria-invalid', 'true');
+  sendingNode.markInvalid(codes.has('FRAME_PGN_DUPLICATE'));
 }
 
 function sortSignalsForPageEntry(): void {
@@ -1571,58 +1470,19 @@ function sortSignalsForPageEntry(): void {
   render();
 }
 
-window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | LabelPage | CommonSaveResult | AttributeDefined>) => {
+window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) => {
   const message = event.data;
-  if (message.type === 'attributeDefined') {
-    if ('page' in message) { lastPage = message.page; independentShell?.update(message.page); attributeDefined(message.objectType, message.name, message.error, message.page); }
-    else attributeDefined(message.objectType, message.name, message.error, message.catalog ?? {});
-    return;
-  }
-  if (independent && (message.type === 'common' || message.type === 'commonSaved')) {
-    const page = message.type === 'common' ? message : message.page;
-    if (!independentShell) {
-      Object.assign(independentLocation, page.listState);
-      initialSignal = independentLocation.key ?? page.independentSignals[0]?.id;
-      independentShell = definitionShell(page, independentLocation, 'independent', (target, key) => {
-        if (independentDirty) return;
-        if (target === 'independent') {
-          if (key) content.querySelector<HTMLInputElement>(`.signal-row[data-signal-id="${CSS.escape(key)}"] input`)?.focus();
-          return;
-        }
-        vscode.postMessage({ type: 'openSection', section: 'list', listState: { ...independentLocation, section: target, key } });
-      }, () => vscode.postMessage({ type: 'openWorkspace' }));
-      const style = document.createElement('style'); style.textContent = COMMON_LAYOUT_STYLES; document.head.append(style);
-      app.replaceWith(independentShell.host); independentShell.main.append(definitionTableHeading('INDEPENDENT SIGNALS'), app);
-    } else independentShell.update(page);
-    lastPage = page; propertyCatalog = page; valueTables = page.tables;
-    if (message.type === 'commonSaved') {
-      const revision = pendingRevision;
-      pendingRevision = undefined; discardIndependent.disabled = false;
-      if (!message.ok) return;
-      baseline = page.independentSignals;
-      if (editRevision !== revision) { saveFrame(); return; }
-      setIndependentDirty(false);
-    } else if (!independentDirty) {
-      if (!frame || JSON.stringify(page.independentSignals) !== JSON.stringify(baseline)) loadIndependent(page);
-      else { renderedProperties = ''; inspectSignal(inspectedSignalId); }
-    }
-    return;
-  }
   if (message.type === 'init') {
     identityRevision = message.identityRevision ?? 0;
     activationPreviewText = '';
     definitionVersion++;
-    crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; enteringSource = undefined; focusIdentity = message.focusIdentity === true;
+    crumbs = message.crumbs ?? []; listLevel = message.listLevel ?? ''; focusIdentity = message.focusIdentity === true;
     expandedDependencyId = undefined;
-    inspectedSignalId = undefined; relationSelection.node = undefined; renderedProperties = ''; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? [];
-    const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; resetHistory();
+    expandedLabelsId = undefined; labelEditor = undefined; propertyCatalog = message.catalog ?? {}; valueTables = message.tables ?? []; networks = message.networks ?? []; baseNetwork = message.frame.networkId;
+    const initial = structuredClone(message.frame); frame = { ...initial, signals: orderSignalsByDataPosition(initial.signals) }; savedTags = baseTags = frame.tags ?? []; knownTags = message.knownTags ?? []; resetHistory();
     widths = initialWidths(message.widths ?? saved.widths);
     fitTextColumnsOnEntry();
-    editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; inspectSignal(undefined, true); render();
-  } else if (message.type === 'appendSignal' && frame) {
-    addedSignalId = message.signal.id;
-    updateFrame({ signals: [...frame.signals, message.signal] });
-    render();
+    editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; render();
   } else if (message.type === 'focusSignal') {
     focusSignalRow(message.id);
   } else if (message.type === 'identityChanged' && frame) {
@@ -1631,9 +1491,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     const rewrite = (value: ManualFrameDefinition) => updateFrameIdentity(value, message.edit);
     frame = rewrite(frame);
     history.map(rewrite);
-    if (message.edit.target.kind === 'node' && relationSelection.node === message.edit.target.name) relationSelection.node = message.edit.replacement;
-    renderedProperties = '';
-    inspectSignal(inspectedSignalId);
+    render();
   } else if (message.type === 'tableRenamed' && frame) {
     const rename = (item: ManualFrameDefinition): ManualFrameDefinition => ({...item,signals:item.signals.map(signal => {
       const next = renameSignalTable(signal,message.from,message.to);
@@ -1642,22 +1500,30 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview | L
     })});
     frame = rename(frame);
     history.map(rename);
-    renderedProperties = ''; inspectSignal(inspectedSignalId);
+    render();
   } else if (message.type === 'tableDeleted' && frame) {
     const unlink = (item: ManualFrameDefinition): ManualFrameDefinition => ({ ...item, signals: item.signals.map(signal => unlinkSignalTable(signal, message.name, message.values)) });
     frame = unlink(frame);
     history.map(unlink);
-    renderedProperties = ''; inspectSignal(inspectedSignalId);
+    render();
+  } else if (message.type === 'tags') {
+    knownTags = message.knownTags; takeTags(message.tags);
+  } else if (message.type === 'canId' && frame) {
+    const follow = (item: ManualFrameDefinition): ManualFrameDefinition => item.canId === message.from && (!message.sources || JSON.stringify(item.sourceAddresses) === JSON.stringify(message.sources.from)) ? { ...item, canId: message.to, ...(message.sources ? { sourceAddresses: message.sources.to } : {}) } : item;
+    frame = follow(frame); history.map(follow); render();
+  } else if (message.type === 'network') {
+    takeNetwork(message.networkId);
   } else if (message.type === 'valueTables') {
-    propertyCatalog = message.catalog ?? {}; renderedProperties = ''; setValueTables(message.tables); inspectSignal(inspectedSignalId); render();
+    networks = message.networks ?? networks;
+    propertyCatalog = message.catalog ?? {}; setValueTables(message.tables); render();
   } else if (message.type === 'sortSignals') {
+    networks = message.networks ?? networks;
     setValueTables(message.tables);
-    sortSignalsForPageEntry(); inspectSignal(inspectedSignalId);
+    sortSignalsForPageEntry();
   }
-  else if (message.type === 'saveResult') { if (message.revision < editRevision ||
+  else if (message.type === 'saveResult') { if (!message.saved) baseTags = savedTags; if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
-      frame = structuredClone(message.frame); history.replaceCurrent(frame);
-      inspectSignal(inspectedSignalId);
+      frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame); tagField.show(frame.tags ?? []); sendingNode.show();
     } refreshValidation(); }
 });
 document.addEventListener('visibilitychange', () => {
@@ -1665,7 +1531,7 @@ document.addEventListener('visibilitychange', () => {
     if (saveTimer) { clearTimeout(saveTimer); saveFrame(); }
     return;
   }
-  if (!independent) sortSignalsForPageEntry();
+  sortSignalsForPageEntry();
 });
 window.addEventListener('beforeunload', () => { if (saveTimer) { clearTimeout(saveTimer); saveFrame(); } });
 vscode.postMessage({ type: 'ready' });

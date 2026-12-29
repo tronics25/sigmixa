@@ -15,7 +15,7 @@ type Table = LabelPage['tables'][number];
  * The shared value tables: one row each with its name, its values as chips ("0:OFF, 1:ON" while edited)
  * and how many Signals use it.
  */
-export function valueTableBrowser(page: LabelPage, changed: () => void, openUse: (use: ValueTableUse) => void) {
+export function valueTableBrowser(page: LabelPage, changed: () => void, openUse: (frameId: string, use: ValueTableUse) => void) {
   const sheet = frameTable(['NAME','VALUES','SIGNALS',''],[2], {
     addLabel: t('+ Add value table','＋ 値テーブルを追加'), append: () => addRow(), set,
     restore: input => input.dispatchEvent(new Event('input',{bubbles:true})),
@@ -56,7 +56,7 @@ export function valueTableBrowser(page: LabelPage, changed: () => void, openUse:
       sheet.status.textContent = ''; revision++; updateCounts(); changed();
     }
     function updateCounts() {
-      signals.set((uses.get(before?.name ?? '') ?? []).map(ref => ({label:ref.label,open:()=>openUse(ref)})));
+      signals.set((uses.get(before?.name ?? '') ?? []).map(ref => ({label:ref.label,open:ref.frameId === undefined ? undefined : ()=>openUse(ref.frameId!,ref)})));
       remove.title = t('Delete value table '+name.value,'値テーブル「'+name.value+'」を削除');
       remove.setAttribute('aria-label',remove.title);
     }

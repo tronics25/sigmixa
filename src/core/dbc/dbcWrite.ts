@@ -1,10 +1,12 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
-import { j1939CanId, j1939Pgn, j1939Priority, matchesByPgn } from '../frame/j1939';
+import { frameSenders, otherClaims, sameSender, withDefaultSources } from '../frame/frameSenders';
+import { chosenSources, matchesByPgn, sourceAddressText } from '../frame/j1939';
 import { parseValueLabelRaw, validateFrameDefinition, type DbcAttributes, type DbcAttributeValue, type ManualFrameDefinition, type ManualSignalDefinition } from '../manual/manualDefinition';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcDatabase } from './database';
+import { busTypeAllowsFd } from '../project/networks';
 import { activationModel } from '../manual/frameActivation';
 import {
-  DBC_NAME_LIMIT, FRAME_FORMATS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_SOURCE, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
+  DBC_NAME_LIMIT, FRAME_FORMATS, FRAME_TAGS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_SOURCE, J1939_SOURCES, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
 } from './dbcText';
 
 export interface DbcExportResult {
@@ -19,12 +21,22 @@ export interface DbcExportOptions {
    * tables) and the header, without independent Signals, environment variables or unknown statements.
    */
   readonly selection?: boolean;
+  /** Of a full export: the nodes and value tables written only when a Frame here uses them (others' Frames use them). */
+  readonly onlyIfUsed?: { readonly nodes: ReadonlySet<string>; readonly tables: ReadonlySet<string> };
 }
+
+/** The nodes a Frame refers to. */
+export function frameNodes(frame: ManualFrameDefinition): string[] {
+  return [frame.transmitter ?? '', ...(frame.extraTransmitters ?? []), ...Object.keys(frame.nodeAttributes ?? {}),
+    ...frame.signals.flatMap((signal) => [...(signal.receivers ?? []), ...Object.keys(signal.nodeAttributes ?? {})])].filter((name) => name && name !== NO_NODE);
+}
+/** The value tables a Frame's Signals take their labels from. */
+export function frameTables(frame: ManualFrameDefinition): string[] { return frame.signals.flatMap((signal) => signal.labelSource?.table ?? signal.valueTableName ?? []); }
 
 type Definition = { -readonly [K in keyof DbcAttributeDefinition]: DbcAttributeDefinition[K] } & { values?: string[] };
 const SOURCE = 'export.dbc';
 /** Attributes kept as Frame fields; written from those fields. */
-const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE]);
+const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE, J1939_SOURCES, FRAME_TAGS]);
 const NODE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.node, ORIGINAL_NAME]);
 const SIGNAL_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.signal, ORIGINAL_NAME]);
 const VARIABLE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.environmentVariable, ORIGINAL_NAME]);
@@ -49,9 +61,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   for (const frame of frames) {
     const validation = validateFrameDefinition(frame);
     if (!validation.valid) { diagnostics.push(...validation.diagnostics); continue; }
-    // A source-specific J1939 Frame carries its source in the CAN ID; any source keeps the CAN ID as it is.
-    const canId = matchesByPgn(frame) && frame.j1939Source !== undefined ? j1939CanId(j1939Priority(frame.canId), j1939Pgn(frame.canId), frame.j1939Source, frame.canId) : frame.canId;
-    const dbcId = frame.extended ? canId + 0x80000000 : canId;
+    const dbcId = frame.extended ? frame.canId + 0x80000000 : frame.canId;
     const name = frameName(frame.name, `Frame_${frame.canId.toString(16).toUpperCase()}`);
     nameAttribute('BO_', `${dbcId}`, LONG_SYMBOL.frame, name);
     const signalName = namer(frame.signals.map((signal) => signal.name)); const signalNames = new Map<string, string>();
@@ -71,15 +81,11 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   // Nodes: the database's, and every node a Frame, Signal or environment variable uses.
   const usedNodes: string[] = [];
   const useNodes = (names: readonly string[] | undefined) => { for (const name of names ?? []) if (name && name !== NO_NODE) usedNodes.push(name); };
-  const signalsOf = (frame: ManualFrameDefinition) => frame.signals;
-  for (const { frame } of exported) {
-    useNodes(frame.transmitter ? [frame.transmitter] : []); useNodes(frame.extraTransmitters); useNodes(Object.keys(frame.nodeAttributes ?? {}));
-    for (const signal of signalsOf(frame)) { useNodes(signal.receivers); useNodes(Object.keys(signal.nodeAttributes ?? {})); }
-  }
+  for (const { frame } of exported) useNodes(frameNodes(frame));
   for (const signal of independentSignals) { useNodes(signal.receivers); useNodes(Object.keys(signal.nodeAttributes ?? {})); }
   for (const variable of variables) { useNodes(variable.accessNodes); useNodes(Object.keys(variable.nodeAttributes ?? {})); }
   const used = new Set(usedNodes);
-  const nodes = [...(database.nodes ?? []).filter((node) => full || used.has(node.name))];
+  const nodes = [...(database.nodes ?? []).filter((node) => used.has(node.name) || (full && !options.onlyIfUsed?.nodes.has(node.name)))];
   for (const name of usedNodes) if (!nodes.some((node) => node.name === name)) nodes.push({ name });
   const nodeNames = new Map<string, string>(); { const name = namer(nodes.map((node) => node.name)); nodes.forEach((node, index) => { const result = name(node.name, `Node_${index + 1}`); nodeNames.set(node.name, result.short); nameAttribute('BU_', result.short, LONG_SYMBOL.node, result); }); }
   const nodeName = (name: string) => nodeNames.get(name) ?? name;
@@ -129,8 +135,11 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   const fd = exported.some(({ frame }) => isFd(frame));
   const periodic = exported.filter(({ frame }) => frame.expectedPeriodMs !== undefined);
   const sent = exported.filter(({ frame }) => frame.sendMode !== undefined || frame.attributes?.GenMsgSendType !== undefined);
-  const writeFormats = fd || exported.some(({ frame }) => frame.j1939 || frame.attributes?.VFrameFormat !== undefined) || (definitions.has('BO_ VFrameFormat') && exported.length > 0);
-  const storedBusType = database.attributes?.BusType;
+  // A J1939 network makes an extended Frame without a format a J1939 one when it is read again.
+  const isJ1939 = database.attributes?.ProtocolType === 'J1939' || exported.some(({ frame }) => matchesByPgn(frame));
+  const writeFormats = fd || (isJ1939 && exported.some(({ frame }) => frame.extended)) || exported.some(({ frame }) => frame.j1939 || frame.attributes?.VFrameFormat !== undefined) || (definitions.has('BO_ VFrameFormat') && exported.length > 0);
+  // CAN FD Frames are not on a bus of type CAN, whatever was stored.
+  const givenBusType = database.attributes?.BusType; const storedBusType = fd && givenBusType !== undefined && !busTypeAllowsFd(String(givenBusType)) ? 'CAN FD' : givenBusType;
   if (fd && storedBusType === undefined) definitionFor('', 'BusType', undefined, () => ({ name: 'BusType', objectType: '', valueType: 'STRING', default: 'CAN' }));
   if (writeFormats) definitionFor('BO_', 'VFrameFormat', undefined, () => ({ name: 'VFrameFormat', objectType: 'BO_', valueType: 'ENUM', values: [...FRAME_FORMATS], default: 'StandardCAN' }));
   const cycleTime = periodic.length || (exported.length && Number(definitions.get('BO_ GenMsgCycleTime')?.default) > 0) ? definitionFor('BO_', 'GenMsgCycleTime', undefined, () => ({ name: 'GenMsgCycleTime', objectType: 'BO_', valueType: 'INT', minimum: 0, maximum: 2147483647, default: 0 })) : undefined;
@@ -139,7 +148,8 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   const sendType = sent.length || (exported.length && typeof defaultSendType === 'string' && sendModeOfDbc(defaultSendType)) ? definitionFor('BO_', 'GenMsgSendType', undefined, () => ({ name: 'GenMsgSendType', objectType: 'BO_', valueType: 'ENUM', values: [...SEND_TYPES], default: 'NoMsgSendType' })) : undefined;
 
   // Network: J1939 Frames make the protocol J1939 where none is given.
-  const networkAttributes = exported.some(({ frame }) => matchesByPgn(frame)) && database.attributes?.ProtocolType === undefined ? { ...database.attributes, ProtocolType: 'J1939' } : database.attributes;
+  const given = storedBusType === givenBusType ? database.attributes : { ...database.attributes, BusType: storedBusType! };
+  const networkAttributes = exported.some(({ frame }) => matchesByPgn(frame)) && given?.ProtocolType === undefined ? { ...given, ProtocolType: 'J1939' } : given;
   if (networkAttributes?.ProtocolType !== undefined && typeof networkAttributes.ProtocolType === 'string') {
     definitionFor('', 'ProtocolType', undefined, () => ({ name: 'ProtocolType', objectType: '', valueType: 'STRING', default: '' }));
   }
@@ -153,6 +163,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   for (const node of nodes) attributeLines('BU_', nodeName(node.name), node.attributes, NODE_NAME_ATTRIBUTES);
   // Frames and their Signals
   const cycleDefault = cycleTime?.default === undefined ? 0 : Number(cycleTime.default);
+  const claimsOf = otherClaims(exported.map(({ frame }) => frame), database.nodes);
   for (const { dbcId, frame, signalNames } of exported) {
     attributeLines('BO_', `${dbcId}`, frame.attributes, FRAME_FIELD_ATTRIBUTES);
     if (cycleTime) {
@@ -165,8 +176,10 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
       if (name !== undefined) attributeLine('BO_', `${dbcId}`, 'GenMsgSendType', name);
     }
     if (writeFormats) attributeLine('BO_', `${dbcId}`, 'VFrameFormat', dbcFrameFormat(frame));
-    if (matchesByPgn(frame) && frame.j1939Source !== undefined) attributeLine('BO_', `${dbcId}`, J1939_SOURCE, frame.j1939Source,
-      () => ({ name: J1939_SOURCE, objectType: 'BO_', valueType: 'INT', minimum: -1, maximum: 255, default: -1 }));
+    // Not where reading this DBC gives the same.
+    const sources = chosenSources(frame); const read = sources && frameSenders(withDefaultSources(frame, claimsOf(frame), database.nodes), database.nodes); const now = sources && frameSenders(frame, database.nodes);
+    if (sources && !(read!.length === now!.length && now!.every((sender) => read!.some((item) => sameSender(item, sender))))) attributeLine('BO_', `${dbcId}`, J1939_SOURCES, sources.map(({ address, node }) => sourceAddressText(address) + (node === undefined ? '' : ` ${nodeName(node)}`)).join(','), () => ({ name: J1939_SOURCES, objectType: 'BO_', valueType: 'STRING', default: '' }));
+    if (frame.tags?.length) attributeLine('BO_', `${dbcId}`, FRAME_TAGS, frame.tags.join(','), () => ({ name: FRAME_TAGS, objectType: 'BO_', valueType: 'STRING', default: '' }));
     for (const signal of frame.signals) {
       const target = `${dbcId} ${signalNames.get(signal.id)}`;
       attributeLines('SG_', target, signal.attributes, SIGNAL_NAME_ATTRIBUTES);
@@ -200,7 +213,8 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   const extra = (keyword: string) => { const lines = unsupported.get(keyword) ?? []; unsupported.delete(keyword); return lines; };
 
   const lines: string[] = [`VERSION ${quoteDbc(database.version ?? '')}`, '', 'NS_ :', ...(database.newSymbols ?? []).map((symbol) => `\t${symbol}`), '', `BS_:${database.bitTiming ? ` ${database.bitTiming}` : ''}`, '', `BU_: ${nodes.length ? nodes.map((node) => nodeName(node.name)).join(' ') : NO_NODE}`];
-  const tables = (database.valueTables ?? []).filter((table) => full || exported.some(({ frame }) => frame.signals.some((signal) => (signal.labelSource?.table ?? signal.valueTableName) === table.name)));
+  const usedTables = new Set(exported.flatMap(({ frame }) => frameTables(frame))); for (const signal of independentSignals) if (signal.labelSource) usedTables.add(signal.labelSource.table);
+  const tables = (database.valueTables ?? []).filter((table) => usedTables.has(table.name) || (full && !options.onlyIfUsed?.tables.has(table.name)));
   lines.push('');
   if (tables.length) lines.push(...tables.map((table) => `VAL_TABLE_ ${table.name} ${pairsText(table.values)} ;`), '');
   const valueTypeLines: string[] = []; const multiplexingLines: string[] = []; const valueLabelLines: string[] = [];

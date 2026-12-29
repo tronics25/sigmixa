@@ -1,20 +1,18 @@
-import type { CommonListState, CommonSection, LabelPage } from '../../extension/frame-editor/labelProtocol';
+import type { LabelPage } from '../../extension/frame-editor/labelProtocol';
 import { definitionPageTitle, type Crumb } from '../shared/breadcrumb';
 import { t } from '../shared/i18n';
 import { el } from './valueLabelGrid';
 
 /**
- * The frame of a Common Definitions page: the title as breadcrumbs (workspace › Common Definitions › …) above the page.
- * Common Definitions is one page; independent Signals, opened from a value table's Signals, are a step below it.
+ * The frame of the Common Definitions page: the title as breadcrumbs (workspace › Common Definitions) above the page.
  */
-export function definitionShell(page: LabelPage, _state: CommonListState, section: CommonSection,
-  open: (target: CommonSection, key?: string) => void, openWorkspace: () => void) {
+export function definitionShell(page: LabelPage, openWorkspace: () => void) {
   const host = el('div'); host.className = 'common-shell';
   const head = el('header');
   const title = t('Common Definitions', '共通定義');
   const crumbs = (next: LabelPage): Crumb[] => [
     ...(next.workspaceName ? [{ label: next.workspaceName, open: openWorkspace }] : []),
-    ...(section === 'independent' ? [{ label: title, open: () => open('network') }, { label: t('Independent Signals', '独立シグナル') }] : [{ label: title }]),
+    { label: title },
   ];
   // The title row: breadcrumbs, then tags the page puts beside them.
   const row = el('div'); row.className = 'common-title-row';
@@ -23,9 +21,7 @@ export function definitionShell(page: LabelPage, _state: CommonListState, sectio
   head.append(row);
   const main = el('section'); main.className = 'common-main';
   host.append(head, main);
-  return { host, main, tags, update(next: LabelPage): void { row.firstElementChild!.replaceWith(definitionPageTitle(crumbs(next))); }, lock(value: boolean) {
-    head.querySelectorAll('button').forEach(control => { control.disabled = value; });
-  } };
+  return { host, main, tags, update(next: LabelPage): void { row.firstElementChild!.replaceWith(definitionPageTitle(crumbs(next))); } };
 }
 
 /**
@@ -47,9 +43,6 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-shell>header{padding:var(--sm-space-lg) var(--sm-space-lg) 0}
 .common-shell>header h1{margin:0;overflow-wrap:anywhere}
 .common-main{display:flex;flex-direction:column;overflow:auto;min-height:0;min-width:0;padding:var(--sm-space-md) var(--sm-space-lg) var(--sm-space-lg);gap:var(--sm-space-sm)}
-.common-main>#app{flex:1;min-height:0;overflow:clip}
-.common-main #content{padding:0;min-height:0;overflow:auto}
-.common-main #signal-details{position:static;height:100%}
 .common-main .definition-subtable td.table-name :is(input,textarea,select,button){font-family:var(--vscode-font-family)}
 /* Common Definitions: a column of cards as wide as the editor. Columns have fixed widths, so typing never moves them. */
 .common-page{--common-border:var(--vscode-panel-border,rgba(128,128,128,.35));--common-card:var(--vscode-sideBar-background,var(--vscode-editor-background))}
@@ -64,17 +57,21 @@ body:has(.common-shell){margin:0;padding:0;overflow:hidden;font-size:var(--sm-fo
 .common-container{width:100%;display:flex;flex-direction:column;gap:16px}
 .common-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;background:var(--common-card);border:1px solid var(--common-border);border-radius:var(--sm-radius-card)}
 .definition-page .common-card>.section-heading{margin:0;min-height:0}
-.network-fields{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:12px;align-items:end}
-.network-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-width:0}
-@container (max-width:720px){.network-fields{grid-template-columns:minmax(0,1fr)}}
-.network-fields .field{display:flex;flex-direction:column;gap:4px;min-width:0}
-.network-fields .field>span{font-size:var(--sm-font-caption);color:var(--vscode-descriptionForeground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.network-fields :is(select,textarea){width:100%;height:var(--sm-control-height);padding:0 8px;box-sizing:border-box}
-.network-fields textarea{resize:none;line-height:calc(var(--sm-control-height) - 2px);white-space:pre;overflow:hidden}
 .common-card .definition-table-scroll{flex:none;overflow:auto hidden;border:1px solid var(--common-border);border-radius:4px;background:var(--vscode-editor-background)}
 /* Rows, cells and controls are the shared table's own; only the column widths below are this page's. */
 .common-card .definition-subtable{width:100%!important;min-width:0!important}
-.common-card .definition-subtable td textarea{resize:none}
+/* Too many columns for a narrow editor: this table scrolls sideways instead of squeezing them. */
+.common-card .network-table.definition-subtable{min-width:900px!important}
+/* Wider than a narrow page: its add button stays in view while the table scrolls sideways. */
+.network-table button.add-row-button{position:sticky;left:var(--sm-space-md);width:min(100%,calc(100vw - 110px))}
+.network-table>colgroup>col:nth-child(1){width:180px!important}
+.network-table>colgroup>col:nth-child(2){width:80px!important}
+.network-table>colgroup>col:nth-child(3),.network-table>colgroup>col:nth-child(4){width:122px!important}
+.network-table>colgroup>col:nth-child(5){width:134px!important}
+.network-table>colgroup>col:nth-child(6){width:auto!important}
+.network-table>colgroup>col:nth-child(7){width:76px!important}
+.network-table>tbody>tr>td:nth-child(7),.network-table>thead>tr>th:nth-child(7){text-align:center}
+.network-table>colgroup>col:nth-child(8){width:40px!important}
 .node-table>colgroup>col:nth-child(1){width:180px!important}
 .node-table[data-source-address]>colgroup>col:nth-child(2){width:130px!important}
 .node-table>colgroup>col:nth-last-child(3){width:auto!important}

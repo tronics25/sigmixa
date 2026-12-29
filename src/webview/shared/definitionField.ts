@@ -13,16 +13,3 @@ export function headerFields(...controls: HTMLElement[]): HTMLDivElement {
   row.append(...controls);
   return row;
 }
-
-const closedSections = new Set<string>();
-
-export function panelGroup(name: string, ...controls: HTMLElement[]): HTMLDetailsElement {
-  const group = document.createElement('details');
-  const title = document.createElement('summary');
-  title.textContent = name;
-  group.hidden = controls.length > 0 && controls.every(control => control.hidden);
-  group.open = !closedSections.has(name);
-  group.append(title, ...controls);
-  group.ontoggle = () => { if (group.isConnected) { if (group.open) closedSections.delete(name); else closedSections.add(name); } };
-  return group;
-}

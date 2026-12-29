@@ -119,6 +119,7 @@
           "name": "%sigmixa.views.analysisGroups%"
         },
         {
+          "type": "webview",
           "id": "sigmixa.frames",
           "name": "%sigmixa.views.frames%"
         },
@@ -388,16 +389,6 @@
           "group": "inline"
         },
         {
-          "command": "sigmixa.deleteFrame",
-          "when": "view == sigmixa.frames && viewItem == sigmixa.manualFrame",
-          "group": "inline"
-        },
-        {
-          "command": "sigmixa.exportDbc",
-          "when": "view == sigmixa.frames",
-          "group": "navigation"
-        },
-        {
           "command": "sigmixa.openGroupDefinitions",
           "when": "view == sigmixa.analysisGroups && viewItem == sigmixa.analysisGroup",
           "group": "inline"
@@ -491,16 +482,6 @@
           "command": "sigmixa.pasteLogs",
           "when": "view == sigmixa.analysisGroups && !listMultiSelection",
           "group": "5_transfer"
-        },
-        {
-          "command": "sigmixa.renameFrame",
-          "when": "view == sigmixa.frames && viewItem == sigmixa.manualFrame && !listMultiSelection",
-          "group": "2_edit@1"
-        },
-        {
-          "command": "sigmixa.deleteFrame",
-          "when": "view == sigmixa.frames && viewItem == sigmixa.manualFrame",
-          "group": "2_edit@2"
         },
         {
           "command": "sigmixa.unregisterPlugins",
@@ -627,17 +608,6 @@
         "when": "focusedView == sigmixa.analysisGroups && !inputFocus"
       },
       {
-        "command": "sigmixa.renameFrame",
-        "key": "f2",
-        "when": "focusedView == sigmixa.frames"
-      },
-      {
-        "command": "sigmixa.deleteFrame",
-        "key": "delete",
-        "mac": "cmd+backspace",
-        "when": "focusedView == sigmixa.frames"
-      },
-      {
         "command": "sigmixa.unregisterPlugins",
         "key": "delete",
         "mac": "cmd+backspace",
@@ -646,7 +616,7 @@
     ]
   },
   "scripts": {
-    "sample:generate": "node scripts/generate-basic-log.mjs && node scripts/add-plugin-diagnostic.mjs && node scripts/generate-basic-decoded.mjs && node scripts/add-trajectory-data.mjs && node scripts/add-2.0-coverage.mjs && node scripts/generate-basic-blf.mjs && node scripts/generate-basic-mf4.mjs && node scripts/generate-basic-mfc.mjs && node scripts/generate-basic-mdf.mjs && node scripts/generate-sample-project.mjs && node scripts/generate-parking-sample.mjs && node scripts/generate-group-samples.mjs && node scripts/generate-drive-sample.mjs && node scripts/generate-e2e-sample.mjs && node scripts/generate-bus-error-sample.mjs",
+    "sample:generate": "node scripts/generate-basic-log.mjs && node scripts/add-plugin-diagnostic.mjs && node scripts/generate-basic-decoded.mjs && node scripts/add-trajectory-data.mjs && node scripts/add-2.0-coverage.mjs && node scripts/generate-basic-blf.mjs && node scripts/generate-basic-mf4.mjs && node scripts/generate-basic-mfc.mjs && node scripts/generate-basic-mdf.mjs && node scripts/generate-sample-project.mjs && node scripts/generate-parking-sample.mjs && node scripts/generate-group-samples.mjs && node scripts/generate-drive-sample.mjs && node scripts/generate-e2e-sample.mjs && node scripts/generate-bus-error-sample.mjs && node scripts/generate-network-sample.mjs",
     "vscode:prepublish": "npm run compile",
     "compile": "node esbuild.js",
     "package:vsix": "npm run verify && node -e \"require('node:fs').mkdirSync('outputs', { recursive: true })\" && npx --offline @vscode/vsce package --no-dependencies --out outputs/sigmixa-${npm_package_version}.vsix",

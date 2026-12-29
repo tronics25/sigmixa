@@ -2,6 +2,7 @@ import { formatValueLabel, formatValueLabels, nextValueLabelPrefix, parseValueLa
 import { parseValueLabelRaw } from '../../core/manual/manualDefinition';
 import { isTableComposition, readDefinitionTablePaste } from './definitionTableInteraction';
 import type { Labels } from '../../extension/frame-editor/labelProtocol';
+import { fitText, growingText } from '../shared/growingText';
 import { t } from '../shared/i18n';
 import { button, el } from './valueLabelGrid';
 
@@ -11,7 +12,7 @@ export function valueTableValues(initial: Labels, changed: () => void) {
   preview.className = 'value-preview'; preview.setAttribute('aria-label', t('Edit values','値ラベルを編集'));
   const input = el('textarea');
   preview.dataset.cellPreview = '';
-  input.className = 'value-text'; input.rows = 1; input.spellcheck = false;
+  input.className = 'value-text'; growingText(input); input.spellcheck = false;
   input.setAttribute('aria-label',t('Values','値ラベル')); input.placeholder = '0:OFF, 1:ON';
   const status = el('div'); status.setAttribute('role','status');
   host.append(preview, input, status); input.hidden = true;
@@ -44,7 +45,6 @@ export function valueTableValues(initial: Labels, changed: () => void) {
     preview.replaceChildren(fragment);
     return first >= 0;
   }
-  function grow() { input.style.height = 'auto'; input.style.height = input.scrollHeight + 2 + 'px'; }
   function check() {
     const result = parseValueLabelText(input.value);
     valid = !('error' in result);
@@ -65,7 +65,7 @@ export function valueTableValues(initial: Labels, changed: () => void) {
       original = formatValueLabels(values); input.value = original;
       input.hidden = false; preview.hidden = true;
     }
-    input.focus(); input.select(); grow();
+    input.focus(); input.select();
   }
   /** Leaving the cell shows the chips again; a list that does not read stays open until it is fixed. */
   function finish() {
@@ -74,7 +74,7 @@ export function valueTableValues(initial: Labels, changed: () => void) {
   }
   input.oninput = event => {
     const typed = event as InputEvent;
-    if (typed.isComposing) { grow(); return; }
+    if (typed.isComposing) return;
     if (typed.inputType === 'insertText' && typed.data === ',' &&
         input.selectionStart === input.value.length && input.value.endsWith(',')) {
       const prefix = nextValueLabelPrefix(input.value.slice(0,-1));
@@ -83,9 +83,9 @@ export function valueTableValues(initial: Labels, changed: () => void) {
         input.setRangeText(empty ? prefix : ' '+prefix,empty ? 0 : input.selectionStart,input.selectionEnd,'end');
       }
     }
-    check(); grow(); changed();
+    check(); fitText(input); changed();
   };
-  input.addEventListener('compositionend', () => { check(); grow(); changed(); });
+  input.addEventListener('compositionend', () => { check(); changed(); });
   // Enter, Shift+Enter, Tab and Esc are the table's, as in any cell: a list that does not read keeps Enter here.
   input.onkeydown = event => {
     if (!isTableComposition(event) && event.key === 'Enter' && !valid) event.preventDefault();
@@ -104,7 +104,7 @@ export function valueTableValues(initial: Labels, changed: () => void) {
     const left = pre.trim() && !/[,\n]\s*$/.test(pre) ? ', ' : '';
     const right = post.trim() && !/^\s*[,\n]/.test(post) ? ', ' : '';
     input.setRangeText(left+rows.map(([raw,label])=>formatValueLabel(raw,label)).join(', ')+right,input.selectionStart,input.selectionEnd,'end');
-    check(); grow(); changed();
+    check(); fitText(input); changed();
   };
   preview.addEventListener('focus', edit);
   display('');

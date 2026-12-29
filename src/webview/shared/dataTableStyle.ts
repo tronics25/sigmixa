@@ -57,9 +57,20 @@ export const EDITABLE_TABLE_STYLES = `${TABLE_BASE_STYLES}
 .definition-subtable .actions{width:32px;text-align:center}
 .definition-subtable td input:not([type=checkbox]){width:100%;min-width:0}
 .data-table td.table-number input,.table-wrap .cell input[type=number],.table-wrap .resolution input{text-align:right}
-.definition-subtable td.table-name :is(input,textarea){font-family:var(--vscode-font-family)}
+.definition-subtable td.table-name :is(input,textarea,.growing-line){font-family:var(--vscode-font-family)}
 .definition-subtable tbody tr:focus-within{background:var(--table-selected)}
-.definition-subtable td textarea:not([hidden]){display:block;width:100%;min-width:0;box-sizing:border-box;height:var(--sm-control-height-compact);line-height:calc(var(--sm-control-height-compact) - 2px);resize:none;white-space:pre;overflow:auto;scrollbar-width:none}
+:is(.table-wrap .cell,.data-table td) textarea:not([hidden]){display:block;width:100%;min-width:0;min-height:var(--sm-control-height-compact);padding-block:calc((var(--sm-control-height-compact) - 20px)/2);white-space:pre-wrap}
+/* A text of several lines in a cell (growingText.ts): one line ending in "…", and the whole text while it is edited. */
+.growing-cell{position:relative;min-width:0}
+:is(.table-wrap .cell,.data-table td) .growing-cell>textarea:not(.is-open){height:var(--sm-control-height-compact)!important;overflow:hidden!important;color:transparent}
+.growing-line{position:absolute;inset:0;padding:calc((var(--sm-control-height-compact) - 20px)/2) var(--sm-space-xs);border:1px solid transparent;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;font:var(--sm-font-small)/18px var(--vscode-editor-font-family)}
+.growing-cell>textarea.is-open+.growing-line{display:none}
+/* While it is higher than one line, the row's other cells stay where they were. */
+:is(.signal-row,.derived-row):has(.growing-cell>textarea.is-open)>.cell{align-self:stretch;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:calc(var(--sm-definition-row-height) - 2*var(--sm-space-xs));align-content:start;align-items:center}
+:is(.signal-row,.derived-row):has(.growing-cell>textarea.is-open)>.cell:has(.growing-cell){grid-template-rows:auto;min-height:var(--sm-definition-row-height);align-content:center}
+:is(.signal-row,.derived-row):has(.growing-cell>textarea.is-open)>.cell>button{justify-self:start;max-width:100%}
+.definition-subtable>tbody>tr:has(.growing-cell>textarea.is-open)>td{vertical-align:top;padding-top:calc((var(--sm-definition-row-height) - var(--sm-control-height-compact))/2)}
+.definition-subtable>tbody>tr:has(.growing-cell>textarea.is-open)>td.actions{padding-top:var(--sm-space-xs)}
 .definition-subtable td.table-name{white-space:pre-wrap;overflow-wrap:anywhere}
 .definition-subtable + [role=status]{margin:var(--sm-space-xs) 0;color:var(--vscode-errorForeground)}
 .definition-subtable + [role=status]:empty{display:none}

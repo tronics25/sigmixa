@@ -4,7 +4,7 @@
 import * as fs from 'node:fs';
 import type { Locator, Page } from 'playwright';
 import type { Harness, Screen } from './harness';
-import { host, Uri } from './vscodeHost';
+import { host, Uri, type Question } from './vscodeHost';
 import { parseProjectJson } from '../../src/core/project/schema';
 import type { SigMixaProject } from '../../src/core/project/schema';
 
@@ -56,12 +56,17 @@ export function savedProject(harness: Harness): SigMixaProject {
   return parseProjectJson(fs.readFileSync(harness.file('.sigmixa/project.json'), 'utf8'));
 }
 
+/** Answers the network question of Import DBC with the first network, where the sample's own Frames are. */
+export function firstNetwork(question: Question): unknown {
+  return question.kind === 'quickPick' ? question.items?.find((item) => (item as { network?: { id?: string } }).network?.id === 'network-1') : undefined;
+}
+
 /** Imports a DBC written into the workspace, as Import DBC does with the file chosen in its dialog. */
 export async function importDbcText(harness: Harness, name: string, lines: readonly string[]): Promise<void> {
   const file = harness.file(name);
   fs.writeFileSync(file, lines.join('\n') + '\n');
   const before = host.answer;
-  host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : before?.(question);
+  host.answer = (question) => question.kind === 'openDialog' ? [Uri.file(file)] : before?.(question) ?? firstNetwork(question);
   try { await harness.execute('sigmixa.importDbc'); } finally { host.answer = before; }
 }
 

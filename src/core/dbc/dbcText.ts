@@ -1,3 +1,4 @@
+import { TAGS_PER_FRAME_LIMIT } from '../frame/frameTags';
 import type { SendMode } from '../timing/sendingPattern';
 import { createDiagnostic, type Diagnostic } from '../diagnostics/diagnostic';
 import type { ManualFrameDefinition, ManualSignalDefinition, DbcAttributeValue } from '../manual/manualDefinition';
@@ -14,8 +15,14 @@ export const DBC_NAME_LIMIT = 32;
 /** The name of an object whose name is no DBC identifier (such as a Japanese name): written by SigMixa next to an ASCII name, read back as the name. */
 export const ORIGINAL_NAME = 'SigMixaOriginalName';
 export const SIGNAL_ACTIVE_WHEN = 'SigMixaActiveWhen';
-/** BO_ INT -1..255: the source address a J1939 Frame matches its PGN from; -1 (the default): any source. */
+/** BO_ INT -1..255: the source address of a J1939 Frame, written by test versions. Read and dropped: the CAN ID gives it. */
 export const J1939_SOURCE = 'SigMixaJ1939Source';
+/** BO_ STRING: the source addresses of a J1939 Frame with their nodes ("03 Engine,05 Engine"), where its CAN ID and its nodes do not say them. */
+export const J1939_SOURCES = 'SigMixaJ1939Sources';
+/** BO_ STRING: the user's tags of a Frame, separated by commas. */
+export const FRAME_TAGS = 'SigMixaTags';
+/** Why tags of a DBC are not in the Frame. */
+export const tagsLimitMessage = (frame: string, dropped: readonly string[]) => `Frame “${frame}” can have ${TAGS_PER_FRAME_LIMIT} tags; these were not imported: ${dropped.join(', ')}.`;
 export const LONG_SYMBOL = { node: 'SystemNodeLongSymbol', frame: 'SystemMessageLongSymbol', signal: 'SystemSignalLongSymbol', environmentVariable: 'SystemEnvVarLongSymbol' } as const;
 
 /** The GenMsgSendType values written on export, in this order. */

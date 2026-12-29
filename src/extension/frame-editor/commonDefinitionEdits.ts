@@ -1,16 +1,27 @@
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import type { ManualFrameDefinition, ManualSignalDefinition } from '../../core/manual/manualDefinition';
-import { applyIndependentList, applyStandaloneEdit } from '../../core/dbc/standaloneEditing';
+import { matchesByPgn } from '../../core/frame/j1939';
+import { applyStandaloneEdit } from '../../core/dbc/standaloneEditing';
 import type { SigMixaProject } from '../../core/project/schema';
 import { sameDefault, applyAttributeDefinition, DEFINITION_PROBLEM_TEXT } from '../../core/dbc/attributeDefinitionEdit';
 import { applyCommonMetadata, insertAt } from '../../core/dbc/commonMetadata';
 import { parseValueLabelRaw, supportsLabelRaw } from '../../core/manual/manualDefinition';
+import { applyNetworks } from '../../core/project/networkEdits';
+import { newFrameConflicts } from '../../core/project/networkConflicts';
+import { projectNetworks } from '../../core/project/networks';
+import { followNodeAddresses } from '../../core/project/nodeSources';
+import { conflictText, networkErrorText } from './networkText';
 import { t } from '../i18n';
 import type { LabelMessage, CommonRowEdit } from './labelProtocol';
 
-export function applyCommonRows(project: SigMixaProject, edits: readonly CommonRowEdit[]): SigMixaProject {
+export function applyCommonRows(project: SigMixaProject, edits: readonly CommonRowEdit[], placeLabel: (id: string) => string = id => id): SigMixaProject {
   let next = project;
   for (const edit of edits) {
+    if (edit.type === 'saveNetworks') {
+      const result = applyNetworks(next, edit.before, edit.value);
+      if ('error' in result) throw new Error(networkErrorText(result, placeLabel));
+      next = result.project; continue;
+    }
     if (edit.type !== 'saveDefinition') { next = applyCommonEdit(next, edit); continue; }
     // Earlier rows of this paste may already have updated this family's shared DBC default.
     const family = (p: SigMixaProject) => (p.database?.attributeDefinitions ?? []).filter(d => sameDefault(d, edit.value));
@@ -22,10 +33,16 @@ export function applyCommonRows(project: SigMixaProject, edits: readonly CommonR
     const value = previous !== current && edit.value.default === previous ? { ...edit.value, default: current } : edit.value;
     next = applyCommonEdit(next, { ...edit, value, before });
   }
+  if (!edits.some(edit => edit.type === 'saveNode')) return next;
+  // A Frame matched by PGN is taken from the sources its nodes have: two of one PGN must not get the same.
+  next = followNodeAddresses(project, next);
+  const [conflict] = newFrameConflicts(project, next);
+  // Their CAN IDs may have become the same as well: what the user changed is the source.
+  if (conflict) throw new Error(conflictText(conflict.frames.every(matchesByPgn) ? { ...conflict, kind: 'pgn' } : conflict, placeLabel));
   return next;
 }
 
-type SaveEdit = Exclude<LabelMessage, {type: 'ready' | 'openWorkspace' | 'openSection' | 'openTableUse' | 'copyIndependent' | 'saveCommonRows' | 'stepHistory' | 'clipboard' | 'changeIdentity' | 'defineAttribute' | 'saveAttributeDefinition'}>;
+type SaveEdit = Exclude<LabelMessage, {type: 'ready' | 'openWorkspace' | 'openTableUse' | 'saveCommonRows' | 'stepHistory' | 'clipboard' | 'changeIdentity'}>;
 export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Extract<CommonRowEdit,{type:'deleteTable'}>): SigMixaProject {
   if (message.type === 'deleteTable') {
     const tables = project.database?.valueTables ?? [];
@@ -49,23 +66,20 @@ export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Ext
     return { ...project, database: { ...project.database, valueTables: tables.filter(table => table !== current) } };
   }
   if (message.type !== 'saveTable') {
-    const result = message.type === 'saveIndependentList' ? applyIndependentList(project.database ?? {}, message.before, message.values)
-      : message.type === 'saveDefinition'
-      ? applyAttributeDefinition(project.database ?? {}, [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)], message)
-      : message.type === 'saveEnvironment' || message.type === 'saveIndependent'
+    const result = message.type === 'saveDefinition'
+      ? applyAttributeDefinition(project.database ?? {}, [...project.frames, ...(project.analysisGroups ?? []).flatMap(group => group.frames)], message, projectNetworks(project))
+      : message.type === 'saveEnvironment'
         ? applyStandaloneEdit(project.database ?? {}, message)
         : applyCommonMetadata(project.database, message);
     if ('error' in result) {
       const messages = {
         name: t('Enter a unique name.', '重複しない名前を入力してください。'),
         variable: t('Check the variable range, ID, data size and values.', '環境変数の範囲・ID・データ長・値を確認してください。'),
-        signal: t('Check the Signal position, type, conversion, range and labels.', 'シグナルの位置・型・変換・範囲・値ラベルを確認してください。'),
         assigned: t('An assigned value does not fit this definition.', '設定済みの属性値がこの定義に一致しません。'),
         default: t('This default must fit all object types sharing this attribute name.', 'この既定値は同名の属性を持つ各対象の型・範囲に合わせてください。'),
         conflict: t('This definition has changed. Discard edits to reload it.', '定義が変更されました。変更を破棄して再読み込みしてください。'),
         nodeName: t('Enter an available node name.', '使用可能なノード名を入力してください。'),
         attribute: t('Check the attribute type and range.', '属性の型と範囲を確認してください。'),
-        version: t('Enter the version on one line.', 'バージョンは1行で入力してください。'),
       };
       if (result.error === 'definition' && 'problem' in result) { const [en, ja] = DEFINITION_PROBLEM_TEXT[result.problem]; throw new Error(t(en, ja)); }
       throw new Error(messages[result.error as Exclude<typeof result.error, 'definition'>]);

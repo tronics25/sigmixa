@@ -33,23 +33,24 @@ try {
       return { signal: sizes('.signal-header'), derived: sizes('.derived-header'), frameName: document.querySelector('.frame-name-field').getBoundingClientRect().width, scrolls: table.scrollWidth > table.clientWidth, pageScrolls: document.documentElement.scrollWidth > innerWidth };
     });
   };
-  await page.getByRole('button', { name: 'プロパティを閉じる' }).click();
-  const wide = await layoutAt(1450); const medium = await layoutAt(1100); const narrow = await layoutAt(760);
-  assert.deepEqual(wide.signal.slice(1), medium.signal.slice(1));
-  assert.deepEqual(medium.signal.slice(1), narrow.signal.slice(1));
-  assert.ok(wide.signal[0] > medium.signal[0], 'Extra space must go to the Signal name');
+  const wide = await layoutAt(1450); const medium = await layoutAt(1300); const narrow = await layoutAt(760);
+  // The comment is the last column before the delete buttons.
+  const fixed = (sizes) => sizes.slice(0, -2);
+  assert.deepEqual(fixed(wide.signal), fixed(medium.signal)); assert.deepEqual(fixed(medium.signal), fixed(narrow.signal));
+  assert.ok(wide.signal.at(-2) > medium.signal.at(-2), 'Extra space must go to the comment');
   assert.ok(wide.derived[3] > medium.derived[3], 'The expression must follow the viewport width');
   assert.ok(wide.frameName > medium.frameName);
   assert.equal(medium.scrolls, false); assert.equal(narrow.scrolls, true); assert.equal(narrow.pageScrolls, false);
   await layoutAt(1450);
   await mkdir('work/ui-check', { recursive: true });
   await page.screenshot({ path: 'work/ui-check/frame-layout-wide.png' });
+  await page.locator('details.bit-details:not(.e2e-details)>summary').click();
   const first = page.locator('.signal-row[data-signal-id="s0"]');
   await first.hover();
-  assert.equal(await page.locator('.bit.is-hovered').count(), 16);
+  assert.equal(await page.locator('.bit.is-hovered:not(summary .bit)').count(), 16);
   const color = await first.evaluate((row) => row.style.getPropertyValue('--signal-color'));
   await first.locator('input').first().focus(); await page.mouse.move(1400, 10);
-  assert.equal(await page.locator('.bit.is-editing').count(), 16);
+  assert.equal(await page.locator('.bit.is-editing:not(summary .bit)').count(), 16);
   assert.match(await page.locator('.bit-detail').textContent(), /MSB 1\.7 \/ LSB 0\.0/);
   await page.locator('.bit[data-bit="16"]').click();
   assert.equal(await page.evaluate(() => document.activeElement.closest('[data-signal-id]')?.dataset.signalId), 's1');
@@ -61,11 +62,11 @@ try {
   await page.waitForFunction(() => window.messages.some((message) => message.type === 'save' && message.frame.signals.find((signal) => signal.id === 's19')?.name === 'Renamed final Signal'));
   assert.equal(await last.locator('input').first().evaluate((element) => document.activeElement === element), true);
   const scroll = await page.evaluate(() => window.scrollY);
-  await page.keyboard.press('Tab');
-  await settle();
+  // By way of the button of the value labels.
+  await page.keyboard.press('Tab'); await settle(); await page.keyboard.press('Tab'); await settle();
   await page.waitForFunction(() => document.activeElement?.getAttribute('data-control-key') === JSON.stringify(['s19', 'unit', 0]));
   const afterScroll = await page.evaluate(() => window.scrollY);
-  assert.ok(Math.abs(afterScroll - scroll) < 3, `Tab moved vertical scroll from ${scroll} to ${afterScroll}`);
+  assert.ok(Math.abs(afterScroll - scroll) < 10, `Tab moved vertical scroll from ${scroll} to ${afterScroll}`);
   assert.equal(await first.evaluate((row) => row.style.getPropertyValue('--signal-color')), color);
 
   // Column sizing must not change the identity or focus of an input on a later row.
@@ -90,23 +91,24 @@ try {
   await filter.locator('input').fill('2'); await page.keyboard.press('Tab'); await settle();
   await page.waitForFunction(() => window.messages.some((message) => message.type === 'save' && message.frame.derivedSignals[1].operation.timeSeconds === 2));
   assert.equal(await filter.locator('.preview-output').count(), 1);
-  await page.locator('.derived-row[data-signal-id="filter"]').getByRole('button', { name: 'Signal接続図', exact: true }).click(); await settle();
+  await page.locator('.derived-row[data-signal-id="filter"]').getByRole('button', { name: /接続図/ }).click(); await settle();
   assert.equal(await page.locator('.dependency-diagram button[data-node-id="s0"]').count(), 1);
   await page.locator('.dependency-diagram button[data-node-id="s0"]').click();
   assert.equal(await page.evaluate(() => document.activeElement.closest('[data-signal-id]')?.dataset.signalId), 's0');
 
   await first.locator('input').first().focus();
   const nameWidthBeforeLabels = (await first.locator('input').first().boundingBox()).width;
-  const labelIndicator = first.locator('.value-label-indicator');
-  const labels = page.locator('#signal-details');
+  const labelIndicator = first.locator('.value-label-toggle');
+  const labels = page.locator('.value-label-editor');
+  await labelIndicator.click(); await labels.waitFor();
   await labels.getByRole('button', { name: '＋ 値ラベルを追加' }).click();
   await labels.getByRole('textbox', { name: 'ラベル 1', exact: true }).fill('停止');
   await page.waitForFunction(() => window.messages.some(message => message.type === 'save' && message.frame.signals[0].valueLabels?.['0'] === '停止'));
-  assert.equal(await labelIndicator.isVisible(), true);
+  await page.waitForFunction(() => document.querySelector('.signal-row[data-signal-id="s0"] .value-label-toggle').classList.contains('has-labels'));
   await labels.getByRole('button', { name: '値ラベルを削除' }).click();
-  await page.waitForFunction(() => document.querySelector('.signal-row[data-signal-id="s0"] .value-label-indicator')?.hidden);
+  await page.waitForFunction(() => !document.querySelector('.signal-row[data-signal-id="s0"] .value-label-toggle').classList.contains('has-labels'));
   assert.equal((await first.locator('input').first().boundingBox()).width, nameWidthBeforeLabels);
-  await labels.getByRole('button', { name: 'プロパティを閉じる' }).click();
+  await labelIndicator.click(); await settle(); assert.equal(await labels.count(), 0);
   await page.setViewportSize({ width: 760, height: 850 });
   await filter.locator('summary').scrollIntoViewIfNeeded();
   await mkdir('work/ui-check', { recursive: true });

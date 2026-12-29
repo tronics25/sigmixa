@@ -1,0 +1,26 @@
+VERSION "1.0"
+
+NS_ :
+
+BS_:
+
+BU_: BodyControl Climate
+
+BO_ 256 DoorState: 8 BodyControl
+ SG_ DriverDoor : 0|8@1+ (1,0) [0|1] "" Climate
+
+BO_ 528 CabinClimate: 16 Climate
+ SG_ CabinTemperature : 0|16@1+ (0.1,0) [0|60] "degC" BodyControl
+ SG_ OutsideTemperature : 16|16@1+ (0.1,0) [0|60] "degC" BodyControl
+
+CM_ "Body network of the sample";
+BA_DEF_ "BusType" STRING ;
+BA_DEF_ "DBName" STRING ;
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_DEF_ "BusType" "";
+BA_DEF_DEF_ "DBName" "";
+BA_DEF_DEF_ "VFrameFormat" "StandardCAN";
+BA_ "BusType" "CAN FD";
+BA_ "DBName" "Body";
+BA_ "VFrameFormat" BO_ 528 14;
+VAL_ 256 DriverDoor 0 "Closed" 1 "Open" ;

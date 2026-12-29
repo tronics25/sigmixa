@@ -1,4 +1,5 @@
 import type { RawRowDto } from '../../extension/editors/rawLogProtocol';
+import { bindHoverPopup, hideHoverPopup } from '../shared/hoverPopup';
 import { t } from '../shared/i18n';
 
 type Detail = NonNullable<RawRowDto['decodedSignals']>[number];
@@ -16,20 +17,13 @@ export function signalByteMasks(detail: Detail): ReadonlyMap<number, number> {
   return masks;
 }
 
-let popup: HTMLDivElement | undefined;
-let active: HTMLElement | undefined;
-let timer: ReturnType<typeof setTimeout> | undefined;
-function hide(): void { if (timer) clearTimeout(timer); timer = undefined; popup?.remove(); popup = undefined; active?.removeAttribute('aria-describedby'); active = undefined; }
-export const hideDecodedInspection = hide;
+export const hideDecodedInspection = hideHoverPopup;
 
 export function bindDecodedInspection(chip: HTMLElement, row: RawRowDto, detail: Detail): void {
   if (!signalByteMasks(detail).size && !detail.derived) return;
   chip.tabIndex = 0;
   chip.title = '';
-  const show = () => {
-    hide(); if (!chip.isConnected) return;
-    active = chip; popup = document.createElement('div'); popup.id = 'decoded-inspection'; popup.setAttribute('role', 'tooltip'); chip.setAttribute('aria-describedby', popup.id);
-    popup.style.cssText = 'position:fixed;z-index:1000;pointer-events:none;padding:var(--sm-space-md);border:1px solid var(--vscode-editorHoverWidget-border,var(--vscode-panel-border));border-radius:var(--sm-radius-md);background:var(--vscode-editorHoverWidget-background,var(--vscode-editor-background));color:var(--vscode-foreground);box-shadow:0 3px 10px #0004;font:var(--sm-font-caption) var(--vscode-editor-font-family);max-width:calc(100vw - 16px)';
+  bindHoverPopup(chip, (popup) => {
     const parts = explanationParts(detail);
     const heading = document.createElement('div'); heading.textContent = parts ? `${detail.tag} · ${parts.kind}` : `${detail.tag} · RAW ${detail.raw ?? '—'} · ${detail.byteOrder!.toUpperCase()}`; heading.style.cssText = 'max-width:380px;overflow-wrap:anywhere;margin-bottom:var(--sm-space-sm)'; popup.append(heading);
     if (parts) {
@@ -65,18 +59,8 @@ export function bindDecodedInspection(chip: HTMLElement, row: RawRowDto, detail:
     bits.setAttribute('aria-label', t('Signal bits, bit 7 to bit 0', 'シグナルのビット（bit 7からbit 0）')); popup.append(bits);
     if (detail.calculation) { const calculation = document.createElement('div'); calculation.textContent = detail.calculation; calculation.style.marginTop = 'var(--sm-space-sm)'; popup.append(calculation); }
     }
-    document.body.append(popup);
-    const rect = chip.getBoundingClientRect(); const size = popup.getBoundingClientRect(); popup.style.left = `${Math.max(8, Math.min(innerWidth - size.width - 8, rect.left))}px`; popup.style.top = `${Math.max(8, rect.bottom + size.height + 8 <= innerHeight ? rect.bottom + 6 : rect.top - size.height - 6)}px`;
-  };
-  chip.addEventListener('mouseenter', () => { hide(); timer = setTimeout(show, 200); });
-  chip.addEventListener('mouseleave', hide);
-  chip.addEventListener('focus', show); chip.addEventListener('blur', hide);
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('scroll', hide, true); window.addEventListener('resize', hide);
-  window.addEventListener('keydown', (event) => { if (event.key === 'Escape') hide(); });
-  window.addEventListener('pointerdown', hide); window.addEventListener('blur', hide);
+    return true;
+  }, { id: 'decoded-inspection', focus: 'always' });
 }
 
 const numberText = (value: number | undefined): string => value === undefined ? '—' : Number(value.toPrecision(12)).toString();

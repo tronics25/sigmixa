@@ -1,4 +1,4 @@
-// Common Definitions: one page with three cards — NETWORK, NODES and VALUE TABLES — whose tables behave like the
+// Common Definitions: one page with three cards — NETWORKS, NODES and VALUE TABLES — whose tables behave like the
 // Frame editor's SIGNALS list. Each test starts its own workspace and imports the DBC it needs, so it passes alone
 // and in any order.
 import test from 'node:test';
@@ -17,14 +17,15 @@ const focused = (page: Page) => page.evaluate(() => {
   return { label: active?.getAttribute('aria-label') ?? '', value: active?.value ?? '' };
 });
 
-test('Common Definitions is one page of NETWORK, NODES and VALUE TABLES cards', async () => {
+test('Common Definitions is one page of NETWORKS, NODES and VALUE TABLES cards', async () => {
   const harness = await start();
   try {
     await importDbcText(harness, 'cards.dbc', ['BU_: Bench', 'VAL_TABLE_ Gear 0 "P" 1 "D";']);
     const { page } = await openCommonDefinitions(harness);
-    assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(), ['NETWORK', 'NODES', 'VALUE TABLES']);
+    assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(), ['NETWORKS', 'NODES', 'VALUE TABLES']);
     assert.equal(await page.getByRole('navigation').count(), 0);
     assert.equal(await page.getByRole('button', { name: /^Rename/ }).count(), 0);
+    assert.equal(await card(page, 'NETWORKS').getByRole('table', { name: 'Networks' }).getByRole('columnheader').allTextContents().then(texts => texts.filter(Boolean).join(',')), 'NAME,CH,PROTOCOL,BUS TYPE,ENCODING,COMMENT,FRAMES');
     assert.equal(await card(page, 'NODES').getByRole('table', { name: 'Nodes' }).getByRole('columnheader').allTextContents().then(texts => texts.filter(Boolean).join(',')), 'NAME,COMMENT,FRAMES');
     assert.equal(await card(page, 'VALUE TABLES').getByRole('table', { name: 'Value tables' }).getByRole('columnheader').allTextContents().then(texts => texts.filter(Boolean).join(',')), 'NAME,VALUES,SIGNALS');
     for (const width of [1100, 720, 360]) {
@@ -34,21 +35,21 @@ test('Common Definitions is one page of NETWORK, NODES and VALUE TABLES cards', 
   } finally { await harness.close(); }
 });
 
-test('NETWORK saves protocol, bus type, encoding and comment and exports them', async () => {
+test('NETWORKS saves protocol, bus type, encoding and comment and exports them', async () => {
   const harness = await start();
   try {
     await importDbcText(harness, 'network.dbc', ['BU_: Bench']);
     const { page } = await openCommonDefinitions(harness);
-    const network = card(page, 'NETWORK');
+    const network = card(page, 'NETWORKS');
     await network.getByLabel('Protocol', { exact: true }).selectOption('J1939');
     await network.getByLabel('Bus type', { exact: true }).selectOption('CAN FD');
     await network.getByLabel('Encoding', { exact: true }).selectOption('shift_jis');
     const comment = network.getByLabel('Comment', { exact: true });
     await comment.fill('Bench CAN');
     await comment.press('Tab');
-    const database = () => savedProject(harness).database;
-    await harness.waitFor(() => database()?.comment === 'Bench CAN' && database()?.attributes?.ProtocolType === 'J1939'
-      && database()?.attributes?.BusType === 'CAN FD' && database()?.sourceEncoding === 'shift_jis', 'saved network');
+    const saved = () => savedProject(harness).networks?.[0];
+    await harness.waitFor(() => saved()?.comment === 'Bench CAN' && saved()?.attributes?.ProtocolType === 'J1939'
+      && saved()?.attributes?.BusType === 'CAN FD' && saved()?.sourceEncoding === 'shift_jis', 'saved network');
     // The title shows the choices as tags; a J1939 network shows each node's source address.
     const titleRow = page.getByRole('heading', { level: 1 }).locator('xpath=..');
     for (const tag of ['J1939', 'CAN FD', 'Shift_JIS']) await titleRow.getByText(tag, { exact: true }).waitFor();
@@ -114,7 +115,7 @@ test('NODES on a J1939 network give new nodes a free source address', async () =
   try {
     await importDbcText(harness, 'j1939-nodes.dbc', ['BU_: Engine']);
     const { page } = await openCommonDefinitions(harness);
-    await card(page, 'NETWORK').getByLabel('Protocol', { exact: true }).selectOption('J1939');
+    await card(page, 'NETWORKS').getByLabel('Protocol', { exact: true }).selectOption('J1939');
     const nodes = card(page, 'NODES');
     await nodes.getByRole('columnheader').filter({ hasText: /^SA$/ }).waitFor();
     await nodes.getByRole('button', { name: '+ Add node', exact: true }).click();
@@ -229,9 +230,9 @@ test('a value table used by a Frame Signal shows its use and asks before it is d
     const signal = () => savedProject(harness).frames.find(item => item.name === 'BenchFrame')!.signals[0];
     await harness.execute('sigmixa.openFrame', savedProject(harness).frames.find(item => item.name === 'BenchFrame')!.id);
     const frame = (await harness.waitFor(() => harness.screens.find(item => item.panel?.viewType === 'sigmixa.frameDefinition'), 'Frame editor')).page;
-    await frame.locator(`[data-signal-id="${signal().id}"] input`).first().focus();
-    // The Properties pane's Source: its name is its caption followed by the choice shown.
-    await frame.getByRole('combobox', { name: /^Source\b/ }).selectOption('Driving');
+    await frame.getByRole('button', { name: /^Value labels: 0/ }).click();
+    // Its name is its caption followed by the choice shown.
+    await frame.getByRole('combobox', { name: /^Value table\b/ }).selectOption('Driving');
     await harness.waitFor(() => signal().labelSource?.table === 'Driving', 'Signal linked to the table');
 
     const { page } = await openCommonDefinitions(harness);

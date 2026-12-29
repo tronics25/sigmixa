@@ -79,6 +79,8 @@ export class WorkspaceEdit {
 }
 export class CancellationTokenSource { readonly token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable() }; cancel(): void { this.token.isCancellationRequested = true; } dispose(): void { /* nothing held */ } }
 
+export const QuickPickItemKind = { Separator: -1, Default: 0 };
+
 /** One question VS Code would put to the user, as the extension asked it. */
 export interface Question { readonly kind: 'quickPick' | 'saveDialog' | 'openDialog' | 'inputBox' | 'warning' | 'information' | 'error'; readonly title?: string; readonly items?: readonly unknown[]; readonly message?: string }
 /** How a test answers a question: a value to return, or a function of the question. Unanswered questions are cancelled. */
@@ -135,6 +137,8 @@ interface CustomEditorProvider { openCustomDocument(uri: Uri, context: unknown, 
 export const host = {
   extensionPath: '',
   language: 'en',
+  /** Lines written to output channels, after the channel's name. */
+  output: [] as string[],
   messages: [] as { kind: 'error' | 'warning' | 'information'; text: string }[],
   questions: [] as Question[],
   commandsRun: [] as { id: string; args: unknown[] }[],
@@ -144,6 +148,12 @@ export const host = {
   editors: new Map<string, CustomEditorProvider>(),
   trees: new Map<string, { id: string; selection: unknown[]; treeDataProvider: TreeProvider }>(),
   panels: [] as FakePanel[],
+  /** The views that are pages of their own, by ID; `openView` shows one. */
+  views: new Map<string, { resolveWebviewView(view: unknown, context: unknown, token: unknown): unknown }>(),
+  openView(id: string): FakePanel {
+    const provider = this.views.get(id); if (!provider) throw new Error(`No view ${id}`);
+    const panel = new FakePanel(id, id); this.panels.push(panel); void provider.resolveWebviewView(panel, {}, new CancellationTokenSource().token); return panel;
+  },
   htmlChanged: new EventEmitter<FakePanel>(),
   toPage: new EventEmitter<{ panel: FakePanel; message: unknown }>(),
   panelClosed: new EventEmitter<FakePanel>(),
@@ -153,7 +163,7 @@ export const host = {
   externalLinks: [] as string[],
   /** The file patterns the extension watches. */
   watched: [] as string[],
-  reset(): void { this.messages.length = 0; this.questions.length = 0; this.commandsRun.length = 0; this.answer = undefined; },
+  reset(): void { this.messages.length = 0; this.output.length = 0; this.questions.length = 0; this.commandsRun.length = 0; this.answer = undefined; },
 };
 
 function ask(question: Question): unknown {
@@ -224,7 +234,8 @@ export const window = {
   createWebviewPanel: (viewType: string, title: string) => { const panel = new FakePanel(viewType, title); host.panels.push(panel); return panel; },
   registerCustomEditorProvider: (viewType: string, provider: CustomEditorProvider) => { host.editors.set(viewType, provider); return new Disposable(() => host.editors.delete(viewType)); },
   createTreeView: (id: string, options: { treeDataProvider: TreeProvider }) => { const view = { id, selection: [] as unknown[], visible: true, treeDataProvider: options.treeDataProvider, onDidChangeSelection: new EventEmitter<unknown>().event, onDidChangeVisibility: new EventEmitter<unknown>().event, onDidExpandElement: new EventEmitter<unknown>().event, onDidCollapseElement: new EventEmitter<unknown>().event, reveal: () => Promise.resolve(), dispose: () => undefined }; host.trees.set(id, view); return view; },
-  createOutputChannel: () => ({ append: () => undefined, appendLine: () => undefined, clear: () => undefined, show: () => undefined, dispose: () => undefined }),
+  registerWebviewViewProvider: (id: string, provider: { resolveWebviewView(view: unknown, context: unknown, token: unknown): unknown }) => { host.views.set(id, provider); return new Disposable(() => host.views.delete(id)); },
+  createOutputChannel: (name?: string) => ({ append: () => undefined, appendLine: (text: string) => { host.output.push(`${name}: ${text}`); }, clear: () => undefined, show: () => undefined, dispose: () => undefined }),
   withProgress: async <T>(_options: unknown, task: (progress: { report(value: unknown): void }, token: unknown) => Promise<T>) => task({ report: () => undefined }, new CancellationTokenSource().token),
   setStatusBarMessage: () => new Disposable(),
   get activeTextEditor() { return undefined; },

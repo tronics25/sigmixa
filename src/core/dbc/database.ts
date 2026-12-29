@@ -1,5 +1,7 @@
 import { createDiagnostic, type Diagnostic } from '../diagnostics/diagnostic';
-import type { DbcAttributes, DbcAttributeValue, DbcNodeAttributes, ManualSignalDefinition } from '../manual/manualDefinition';
+import type { DbcAttributes, DbcAttributeValue, DbcNodeAttributes, ManualFrameDefinition, ManualSignalDefinition } from '../manual/manualDefinition';
+import { limitTags, withTags } from '../frame/frameTags';
+import { dbcDiagnostic, tagsLimitMessage } from './dbcText';
 
 export type { DbcAttributes, DbcAttributeValue, DbcNodeAttributes } from '../manual/manualDefinition';
 
@@ -96,6 +98,16 @@ export function isEmptyDbcDatabase(database: DbcDatabase | undefined): boolean {
 export function compactDbcDatabase(database: DbcDatabase): DbcDatabase | undefined {
   const result = Object.fromEntries(Object.entries(database).filter(([, value]) => value !== undefined && value !== '' && !(Array.isArray(value) && !value.length) && !(typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length)));
   return Object.keys(result).length ? result as DbcDatabase : undefined;
+}
+
+/**
+ * A Frame of a DBC in the place of an existing one: it takes over the ID and keeps the user's tags, followed by those of
+ * the DBC. Tags beyond the limit are left out from the DBC's and reported.
+ */
+export function replaceDbcFrame(existing: ManualFrameDefinition, imported: ManualFrameDefinition, sourceId = 'database.dbc'): { readonly frame: ManualFrameDefinition; readonly diagnostics: readonly Diagnostic[] } {
+  const { tags, dropped } = limitTags([...(existing.tags ?? []), ...(imported.tags ?? [])]);
+  return { frame: withTags({ ...imported, id: existing.id }, tags),
+    diagnostics: dropped.length ? [dbcDiagnostic(sourceId, undefined, 'DBC_FRAME_TAGS_LIMIT', tagsLimitMessage(imported.name, dropped), 'warning')] : [] };
 }
 
 export type DbcMergeMode = 'replace' | 'skip';
