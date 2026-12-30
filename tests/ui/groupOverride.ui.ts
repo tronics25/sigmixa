@@ -151,3 +151,25 @@ test('an override is duplicated for another ID and deleted to stop overriding, o
     assert.ok(savedProject(harness).frames.some((frame) => frame.id === 'eec1'), 'the one above stays');
   });
 });
+
+for (const kind of ['PGN', 'CAN ID'] as const) test(`a ${kind} in use is red only while it is: not while another one is typed, nor once the other Frame or the SA has changed`, async () => {
+  const pgn = kind === 'PGN'; const [taken, own, free, later] = pgn ? ['F006', 'F010', 'F011', 'F012'] : ['7A0', '7A1', '7A2', '7A3']; const saved = (text: string, source = '03') => pgn ? `18${text}${source}` : text;
+  const frame = (frameId: string, text: string) => ({ id: frameId, canId: saved(text), name: frameId, frameLength: 8, ...(pgn ? { j1939: true } : {}), signals: [], derivedSignals: [] });
+  await withGroup([frame('Other', taken), frame('Mine', own)], async (harness, group) => {
+    const page = await editorAfter(harness, () => group.getByRole('button', { name: 'Mine', exact: true }).click()); const canId = (frameId = 'Mine') => groupFrames(harness).find((item) => item.id === frameId)!.canId;
+    const red = async () => [await id(page).getAttribute('aria-invalid'), pgn ? await page.locator('.menu-select').getAttribute('aria-invalid') : null, await page.locator('.diagnostics li').count()]; const wrong = ['true', pgn ? 'true' : null, 1]; const right = [null, null, 0];
+    const shows = async (state: unknown[], what: string) => { let now: unknown[] = []; await until(async () => { now = await red(); return JSON.stringify(now) === JSON.stringify(state); }, `${what}: ${JSON.stringify(state)}`); };
+    const enter = async (on: Page, text: string) => { await id(on).fill(text); await id(on).press('Tab'); };
+    await enter(page, taken); await shows(wrong, 'in use'); await picture(page, `in-use-${pgn ? 'pgn' : 'can-id'}`);
+    // Typed over: right at once; the same value typed again is red again, though nothing was entered.
+    await id(page).fill(free); await shows(right, 'typing'); await id(page).fill(taken); await shows(wrong, 'typed back'); await id(page).fill(free); await id(page).press('Tab'); await harness.waitFor(() => canId() === saved(free), 'saved'); await shows(right, 'entered');
+    // The other Frame leaves the ID: what was waiting is saved.
+    await enter(page, taken); await shows(wrong, 'in use again'); assert.equal(canId(), saved(free)); const other = await editorAfter(harness, () => group.getByRole('button', { name: 'Other', exact: true }).click());
+    await nameField(other).fill('Other 2'); await nameField(other).press('Tab'); await harness.settle(700); await shows(wrong, 'still in use'); assert.match(await page.locator('.diagnostics li').innerText(), /Other 2/);
+    await enter(other, later); await harness.waitFor(() => canId('Other') === saved(later) && canId() === saved(taken), 'both saved'); await shows(right, 'the other one left');
+    if (!pgn) return;
+    // Another SA is as good as another PGN.
+    await enter(page, later); await shows(wrong, 'in use by its SA'); const sender = page.locator('.menu-select'); await sender.click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('05'); await page.keyboard.press('Enter'); await harness.settle(100); await page.keyboard.press('Escape');
+    await sender.click(); await page.getByRole('menuitemcheckbox', { name: /03/ }).click(); await page.keyboard.press('Escape'); await harness.waitFor(() => canId() === saved(later, '05'), 'saved from 05'); await shows(right, 'another SA');
+  });
+});

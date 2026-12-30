@@ -34,6 +34,8 @@ export type FrameEditorToWebview =
   | { readonly type: 'canId'; readonly from: number; readonly to: number; readonly sources?: { readonly from?: readonly FrameSource[]; readonly to?: readonly FrameSource[] } }
   /** The Frame above that this one overrides now, if any: the ID, the network and the name are fixed while there is one. */
   | { readonly type: 'override'; readonly name?: string }
+  /** Definitions changed after a save was refused: what the page has may be fine now. */
+  | { readonly type: 'checkAgain' }
   /** The Frame as saved now: as an override, its ID, network and name followed the Frame above. */
   | { readonly type: 'followed'; readonly frame: ManualFrameDefinition }
   /** The Frame above is not to be overridden: the ID goes back to that of the Frame as saved. */

@@ -626,7 +626,7 @@ function identityField(pluginOwned: boolean): HTMLElement | undefined {
     const canId = inputField('CAN ID', formatCanId(current.canId, current.extended), (value) => {
       const parsed = parseCanId(value); updateFrame(parsed ?? { canId: Number.NaN, extended: false });
     }, { width: '108px', disabled: pluginOwned || overrides !== undefined });
-    const input = canId.querySelector('input')!; input.dataset.identityInput = '';
+    const input = canId.querySelector('input')!; watchIdentity(input);
     if (!Number.isInteger(current.canId) || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE'])) input.setAttribute('aria-invalid', 'true');
     // Standard or Extended beside the caption: what the ID as written makes of the Frame.
     const name = document.createElement('span'); name.className = 'frame-kind-name'; name.id = 'frame-kind-name'; canId.querySelector('span')!.append(name);
@@ -642,7 +642,7 @@ function identityField(pluginOwned: boolean): HTMLElement | undefined {
     const base = frame!.canId; const known = Number.isInteger(base) && frame!.extended;
     updateFrame({ extended: true, canId: j1939CanId(known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY, parsed, known ? j1939SourceAddress(base) : nodeSource(), known ? base : undefined) });
   }, { width: '72px', disabled: pluginOwned || overrides !== undefined });
-  const pgnInput = pgn.querySelector('input')!; pgnInput.dataset.identityInput = '';
+  const pgnInput = pgn.querySelector('input')!; watchIdentity(pgnInput);
   if (!valid || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'])) pgnInput.setAttribute('aria-invalid', 'true');
   return pgn;
 }
@@ -1456,17 +1456,23 @@ function validationDiagnostics(): readonly Diagnostic[] {
   return [...new Map([...signalDiagnostics(frame), ...serverDiagnostics].map((item) => [`${item.code}:${item.details?.signalId ?? ''}:${item.message}`, item])).values()];
 }
 
+/** What is wrong with the ID a Frame has: its field is red. */
+const ID_ERRORS: readonly string[] = ['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'];
+/** Another ID is being typed: what was wrong with the last one is not said of it. */
+function typingIdentity(): boolean { const input = content.querySelector<HTMLInputElement>('[data-identity-input]'); return !!input && input.value !== input.dataset.shown; }
+function watchIdentity(input: HTMLInputElement): void { input.dataset.identityInput = ''; input.dataset.shown = input.value; input.addEventListener('input', refreshValidation); }
 function refreshValidation(): void {
-  const diagnostics = validationDiagnostics();
+  const typing = typingIdentity(); const diagnostics = validationDiagnostics().filter((item) => !typing || !ID_ERRORS.includes(item.code));
   content.querySelector('.diagnostics')?.remove();
   for (const row of Array.from(content.querySelectorAll<HTMLElement>('[data-signal-id]'))) {
     const errors = diagnostics.filter((item) => item.details?.signalId === row.dataset.signalId);
     row.classList.toggle('invalid-row', errors.length > 0); row.title = errors.map((item) => diagnosticText(item.message, document.documentElement.lang)).join('\n');
   }
   if (diagnostics.length) content.appendChild(buildDiagnostics(diagnostics));
-  // An ID another Frame already has, as the save reports it: its field turns red too.
+  // An ID another Frame already has, as the save reports it: its field is red for as long as that is so.
   const codes = new Set(diagnostics.map((item) => item.code));
-  if (['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'].some((code) => codes.has(code))) content.querySelector('[data-identity-input]')?.setAttribute('aria-invalid', 'true');
+  const identity = content.querySelector('[data-identity-input]');
+  if (!typing && (!Number.isInteger(frame?.canId) || ID_ERRORS.some((code) => codes.has(code)))) identity?.setAttribute('aria-invalid', 'true'); else identity?.removeAttribute('aria-invalid');
   sendingNode.markInvalid(codes.has('FRAME_PGN_DUPLICATE'));
 }
 
@@ -1505,6 +1511,8 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
   } else if (message.type === 'signalIds' && frame) {
     const own = (item: ManualFrameDefinition): ManualFrameDefinition => mapSignalIds(item, (id) => message.ids[id] ?? id);
     frame = own(frame); history.map(own); render();
+  } else if (message.type === 'checkAgain') {
+    if (!saveTimer) saveFrame();
   } else if (message.type === 'focusSignal') {
     focusSignalRow(message.id);
   } else if (message.type === 'identityChanged' && frame) {

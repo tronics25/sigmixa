@@ -42,6 +42,8 @@ interface ShownFrame {
   signalIds: readonly string[];
   /** What the Frame is matched by while it waits for another source address than that of the Frame above. */
   otherSources?: string;
+  /** The last save was refused for its definition: checked again as other definitions change. */
+  refused?: boolean;
   /** Counts the times the page was given its Frame anew: a save it sent before that is of the earlier state, and left out. */
   loaded: number;
 }
@@ -90,6 +92,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       if (followed !== item.followed && (item.override ?? override) !== undefined) { panel.title = frame.name; void this.send(panel, { type: 'followed', frame }); }
       item.followed = followed;
       if (override !== item.override) { item.override = override; void this.send(panel, { type: 'override', name: override }); }
+      if (item.refused) { item.refused = false; void this.send(panel, { type: 'checkAgain' }); }
       const ids = signalIdsOf(frame); const now = new Set(ids);
       const separated = item.signalIds.filter((id) => !now.has(id) && now.has(ownSignalId(id, frame.id))); item.signalIds = ids;
       if (separated.length) void this.send(panel, { type: 'signalIds', ids: Object.fromEntries(separated.map((id) => [id, ownSignalId(id, frame.id)])) });
@@ -292,6 +295,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         frame = normalizeFrameDefinition({ ...currentIdentity(), id: frameId, origin: current.origin }); diagnostics = check();
       }
     }
+    if (shown) shown.refused = diagnostics.length > 0;
     if (diagnostics.length) { await this.send(panel, { type: 'saveResult', revision, saved: false, diagnostics }); return; }
     try {
       const nodesOf = (item: ManualFrameDefinition) => [item.transmitter, ...(item.extraTransmitters ?? []), ...item.signals.flatMap(signal => signal.receivers ?? [])];
