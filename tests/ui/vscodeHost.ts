@@ -82,7 +82,7 @@ export class CancellationTokenSource { readonly token = { isCancellationRequeste
 export const QuickPickItemKind = { Separator: -1, Default: 0 };
 
 /** One question VS Code would put to the user, as the extension asked it. */
-export interface Question { readonly kind: 'quickPick' | 'saveDialog' | 'openDialog' | 'inputBox' | 'warning' | 'information' | 'error'; readonly title?: string; readonly items?: readonly unknown[]; readonly message?: string }
+export interface Question { readonly kind: 'quickPick' | 'saveDialog' | 'openDialog' | 'inputBox' | 'warning' | 'information' | 'error'; readonly title?: string; readonly items?: readonly unknown[]; readonly message?: string; /** An openDialog that asks for a folder, not a file. */ readonly folder?: boolean }
 /** How a test answers a question: a value to return, or a function of the question. Unanswered questions are cancelled. */
 export type Answer = (question: Question) => unknown;
 
@@ -228,7 +228,7 @@ export const window = {
   showInformationMessage: (text: string, ...rest: unknown[]) => show('information', text, rest),
   showQuickPick: async (items: unknown, options?: { title?: string; placeHolder?: string; canPickMany?: boolean }) => ask({ kind: 'quickPick', title: options?.title ?? options?.placeHolder, items: await items as unknown[] }),
   showSaveDialog: async (options?: { title?: string; defaultUri?: Uri }) => ask({ kind: 'saveDialog', title: options?.title, items: options?.defaultUri ? [options.defaultUri] : [] }),
-  showOpenDialog: async (options?: { title?: string }) => ask({ kind: 'openDialog', title: options?.title }),
+  showOpenDialog: async (options?: { title?: string; canSelectFiles?: boolean; canSelectFolders?: boolean }) => ask({ kind: 'openDialog', title: options?.title, folder: options?.canSelectFolders === true && options.canSelectFiles === false }),
   showInputBox: async (options?: { title?: string; prompt?: string; value?: string }) => ask({ kind: 'inputBox', title: options?.title ?? options?.prompt, items: options?.value !== undefined ? [options.value] : [] }),
   showTextDocument: async (document: unknown) => document,
   createWebviewPanel: (viewType: string, title: string) => { const panel = new FakePanel(viewType, title); host.panels.push(panel); return panel; },

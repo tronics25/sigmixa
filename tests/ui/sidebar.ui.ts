@@ -36,7 +36,7 @@ test('every sidebar command does something on every kind of row, without an erro
           if (question.kind === 'quickPick') return question.items?.[0];
           if (question.kind === 'inputBox') return `${(question.items?.[0] as string | undefined) ?? 'UI test'} 2`;
           if (question.kind === 'saveDialog') return Uri.file(path.join(harness.workspacePath, '.ui-out', `${++saved}-${entry.command}.dbc`));
-          if (question.kind === 'openDialog') return entry.command.includes('Dbc') ? [Uri.file(harness.file('basic/sigmixa-basic.dbc'))] : entry.command.includes('Plugin') ? [Uri.file(plugin)] : [Uri.file(harness.file('city-drive/drive.asc'))];
+          if (question.kind === 'openDialog') return entry.command.includes('Dbc') ? [Uri.file(question.folder ? path.join(harness.workspacePath, '.ui-out') : harness.file('basic/sigmixa-basic.dbc'))] : entry.command.includes('Plugin') ? [Uri.file(plugin)] : [Uri.file(harness.file('city-drive/drive.asc'))];
           if (question.kind === 'warning') return question.items?.[0]; // Confirmed: the workspace is a copy.
           return undefined;
         };
