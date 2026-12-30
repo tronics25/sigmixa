@@ -124,7 +124,7 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
 
     // An ID that cannot be is red on the card of either colour, and is not saved.
     const red = () => id.evaluate((item) => [item.getAttribute('aria-invalid'), getComputedStyle(item).boxShadow !== 'none']);
-    const right = async () => { await id.fill('18FF1234'); await id.press('Enter'); await until(async () => (await red())[0] === null, 'a right ID is not red'); };
+    const right = async () => { await id.fill('18FF1234'); await id.press('Enter'); await until(async () => (await red())[0] === null && await id.getAttribute('data-shown') === '18FF1234', 'a right ID is not red, and the page is drawn with it'); };
     await id.fill('1B0'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'a used ID is red'); assert.deepEqual(await red(), ['true', true]); await picture(page, 'header-error-standard');
     await right(); await id.fill('18FF50E5'); await id.press('Enter'); await until(async () => (await state()).card === 'extended' && (await red())[0] === 'true', 'a used extended ID is red'); assert.deepEqual(await red(), ['true', true]); await picture(page, 'header-error-extended');
     await right(); await id.fill('FFFFFFFFF'); await id.press('Enter'); await until(async () => (await red())[0] === 'true', 'an impossible ID is red'); assert.equal(saved(), '18FF1234');
@@ -137,7 +137,7 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
     fills.push(await fill()); assert.equal(new Set(fills).size, 3, `three colours: ${fills}`); await picture(page, 'header-pgn');
     const pgn = page.getByRole('textbox', { name: 'PGN', exact: true }); await page.getByRole('button', { name: /^送信ノード:/ }).click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('00'); await page.keyboard.press('Enter'); await page.keyboard.press('Escape'); await pgn.fill('F004'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === 'true', 'a used PGN is red'); await picture(page, 'header-error-pgn');
     await pgn.fill('zz'); await pgn.press('Enter'); await until(async () => await pgn.inputValue() === '', 'not a PGN'); assert.equal((await state()).card, 'pgn', 'still a PGN while the number is wrong');
-    await pgn.fill('FF12'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === null, 'a free PGN');
+    await pgn.fill('FF12'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === null && await pgn.getAttribute('data-shown') === 'FF12', 'a free PGN, and the page is drawn with it');
 
     // Wide, Multiplexing ends the row; narrow, the fields wrap inside the card.
     const edges = () => card.evaluate((item) => { const own = item.getBoundingClientRect(); const fields = [...item.querySelectorAll(':scope>:not(.frame-comment-field)')].map((field) => field.getBoundingClientRect()); return { right: own.right - fields.at(-1)!.right, inside: fields.every((field) => field.left >= own.left && field.right <= own.right && field.bottom <= own.bottom), lines: new Set(fields.map((field) => Math.round(field.bottom))).size, heights: [...item.querySelectorAll('input:not([type=checkbox]),select')].map((control) => control.getBoundingClientRect().height) }; });
