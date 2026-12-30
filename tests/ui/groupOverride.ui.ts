@@ -13,14 +13,15 @@ interface Saved { id: string; name: string; canId: string; j1939?: boolean; sign
 const GROUP = 'city-drive';
 const groupFrames = (harness: Harness): Saved[] => (JSON.parse(readFileSync(harness.file(`${GROUP}/.sigmixa/project.json`), 'utf8')) as { frames: Saved[] }).frames;
 const signal = (id: string, name: string, byteOffset: number) => ({ id, name, unit: '', byteOffset, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'little', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } });
-/** The workspace with EEC1 (F004 from 00) and Pair (F005 from 00 and 01), and the group with Frames of its own. */
+/** The workspace with EEC1 (F004 from 00), Pair (F005 from 00 and 01) and Every (F007 from any source), and the group with Frames of its own. */
 async function withGroup(own: object[], run: (harness: Harness, group: Page) => Promise<void>): Promise<void> {
   const harness = await start('ja');
   try {
     // Written as VS Code sees it, so the extension reads the files again.
     const add = async (file: string, frames: object[]) => { const value = JSON.parse(readFileSync(file, 'utf8')) as { frames: object[] }; value.frames.push(...frames); await workspace.fs.writeFile(Uri.file(file), new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`)); };
     await add(harness.file('.sigmixa/project.json'), [{ id: 'eec1', canId: '18F00400', name: 'EEC1', frameLength: 8, j1939: true, signals: [signal('sig-speed', 'EngineSpeed', 0)], derivedSignals: [] },
-      { id: 'pair', canId: '18F00500', name: 'Pair', frameLength: 8, j1939: true, sourceAddresses: [{ address: 0 }, { address: 1 }], signals: [signal('sig-gear', 'Gear', 0)], derivedSignals: [] }]);
+      { id: 'pair', canId: '18F00500', name: 'Pair', frameLength: 8, j1939: true, sourceAddresses: [{ address: 0 }, { address: 1 }], signals: [signal('sig-gear', 'Gear', 0)], derivedSignals: [] },
+      { id: 'every', canId: '18F007FE', name: 'Every', frameLength: 8, j1939: true, signals: [signal('sig-every', 'Every_S', 0)], derivedSignals: [] }]);
     await add(harness.file(`${GROUP}/.sigmixa/project.json`), own);
     await harness.execute('sigmixa.openGroupDefinitions', { kind: 'group', folder: GROUP });
     const screen = await harness.waitFor(() => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.groupDefinitions'), 'the group page'); await screen.page.locator('#add').waitFor(); if (own.length) await screen.page.getByRole('button', { name: (own[0] as { name: string }).name, exact: true }).waitFor();
@@ -91,6 +92,41 @@ test('a PGN is asked about once its source addresses are the same too; a Frame w
     const { page: raw } = await harness.openLog(`${GROUP}/sa.asc`); await openView(harness, raw, 'raw-view'); const text = () => raw.locator('.content-line').allInnerTexts();
     const plain = '11 22 33 44 55 66 77 88';
     await until(async () => JSON.stringify(await text()) === JSON.stringify(['Mine_S = 34', 'Mine_S = 34', plain, 'Part_S = 34', 'Gear = 17', plain]), 'each source address by its own Frame'); await picture(raw, 'raw-log');
+  });
+});
+
+test('the same PGN from another source address is a Frame of its own, whichever is entered first', async () => {
+  const from = (frameId: string, canId: string) => ({ id: frameId, canId, name: frameId, frameLength: 8, j1939: true, signals: [], derivedSignals: [] });
+  await withGroup([from('Any', '18F006FE'), from('Mine', '18F010FE')], async (harness, group) => {
+    const page = await editorAfter(harness, () => group.getByRole('button', { name: 'Mine', exact: true }).click()); const now = () => groupFrames(harness).find((frame) => frame.id === 'Mine')!; const sender = page.locator('.menu-select'); const errors = page.locator('.diagnostics li');
+    const source = async (address: string) => { await sender.click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill(address); await page.keyboard.press('Enter'); await harness.settle(100); await page.keyboard.press('Escape'); };
+    const drop = async (address: string) => { await sender.click(); await page.getByRole('menuitemcheckbox', { name: new RegExp(address) }).click(); await harness.settle(100); await page.keyboard.press('Escape'); };
+    // In one level: red until the source address is another one, and it says so.
+    await id(page).fill('F006'); await id(page).press('Tab'); await errors.waitFor(); assert.match(await errors.innerText(), /PGN F006 は「Any」と SA が重なっています。/); assert.equal(await sender.getAttribute('aria-invalid'), 'true'); assert.equal(now().canId, '18F010FE');
+    await source('03'); await harness.waitFor(() => now().canId === '18F00603', 'saved from 03'); await until(async () => await errors.count() === 0, 'no error');
+    // Below a Frame above: the PGN stays on the page and is saved with the other source address; asked once.
+    await drop('03'); await id(page).fill('F010'); await id(page).press('Tab'); await harness.waitFor(() => now().canId === '18F010FE', 'any source again');
+    await source('00'); await harness.waitFor(() => now().canId === '18F01000', 'from 00'); assert.equal(asked().length, 0); host.answer = (question) => question.kind === 'warning' ? 'SA を変更' : undefined;
+    await id(page).fill('F004'); await id(page).press('Tab'); await errors.waitFor(); assert.match(await errors.innerText(), /PGN F004 は上位の「EEC1」と SA が同じです。/); assert.deepEqual([await id(page).inputValue(), now().canId, await sender.getAttribute('aria-invalid'), await sender.isDisabled()], ['F004', '18F01000', 'true', false]); await picture(page, 'other-sa');
+    await nameField(page).fill('Mine 2'); await nameField(page).press('Tab'); await harness.settle(700); assert.equal(asked().length, 1); assert.equal(now().name, 'Mine');
+    await source('03'); await harness.settle(700); assert.equal(asked().length, 1, 'a part of the addresses is not asked about'); await drop('00'); await harness.waitFor(() => now().canId === '18F00403' && !now().sourceAddresses, 'saved from 03'); await until(async () => await errors.count() === 0, 'no error'); assert.equal(now().name, 'Mine 2'); assert.equal(await id(page).isDisabled(), false); assert.equal(await relation(group, 'Mine 2'), 'このグループのみ');
+    // Back to the address of the one above: asked again, and Cancel puts it back.
+    host.answer = undefined; await source('00'); await drop('03'); await harness.waitFor(() => asked().length === 2, 'asked again'); await harness.settle(600); assert.equal(now().canId === '18F00400' && !now().sourceAddresses, false); assert.equal(await id(page).isDisabled(), false);
+  });
+});
+
+test('a new Frame gets its PGN first, then its SA, where the one above has any source; a copy of an override gets its PGN back with another SA', async () => {
+  await withGroup([{ id: 'over', canId: '18F00400', name: 'EEC1', frameLength: 8, j1939: true, signals: [signal('sig-speed', 'EngineSpeed', 0)], derivedSignals: [] }], async (harness, group) => {
+    const source = async (page: Page, address: string) => { await page.locator('.menu-select').click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill(address); await page.keyboard.press('Enter'); await harness.settle(100); await page.keyboard.press('Escape'); };
+    host.answer = (question) => question.kind === 'warning' ? 'SA を変更' : undefined; const page = await editorAfter(harness, () => group.locator('#add').click()); const mine = await harness.waitFor(() => groupFrames(harness).find((frame) => frame.name === 'New Frame'), 'the new Frame'); const now = () => groupFrames(harness).find((frame) => frame.id === mine.id)!;
+    await page.getByRole('button', { name: 'J1939 PGN', exact: true }).click(); await harness.waitFor(() => now().j1939, 'a PGN'); await id(page).fill('F007'); await id(page).press('Tab'); await page.locator('.diagnostics li').waitFor(); assert.equal(asked().length, 1); assert.match(await page.locator('.diagnostics li').innerText(), /上位の「Every」と SA が同じです。/);
+    await source(page, '03'); await harness.waitFor(() => now().canId === '18F00703', 'saved'); await until(async () => await page.locator('.diagnostics').count() === 0, 'no error'); assert.deepEqual([now().name, now().signals.length, asked().length], ['New Frame', 0, 1]);
+
+    // The copy, back on F004: the override of the group has that SA already, so it is red, not asked about.
+    await rowOf(group, 'EEC1').locator('.frame-check').check(); const copy = await editorAfter(harness, () => group.locator('#duplicate').click()); const copied = await harness.waitFor(() => groupFrames(harness).find((frame) => frame.name === 'EEC1_2'), 'the copy'); const saved = () => groupFrames(harness).find((frame) => frame.id === copied.id)!;
+    await id(copy).fill('F004'); await id(copy).press('Tab'); await copy.locator('.diagnostics li').waitFor(); assert.match(await copy.locator('.diagnostics li').innerText(), /PGN F004 は「EEC1」と SA が重なっています。/); assert.equal(await copy.locator('.menu-select').getAttribute('aria-invalid'), 'true'); assert.equal(saved().canId, copied.canId); await picture(copy, 'copy-same-sa');
+    await source(copy, '05'); await copy.locator('.menu-select').click(); await copy.getByRole('menuitemcheckbox', { name: /00/ }).click(); await harness.waitFor(() => saved().canId === '18F00405' && !saved().sourceAddresses, 'the copy saved from 05'); await until(async () => await copy.locator('.diagnostics').count() === 0, 'no error');
+    assert.equal(asked().length, 1); assert.equal(await relation(group, 'EEC1_2'), 'このグループのみ'); assert.equal(await relation(group, 'EEC1'), 'EEC1 を上書き');
   });
 });
 

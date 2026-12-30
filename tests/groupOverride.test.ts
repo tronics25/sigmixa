@@ -31,6 +31,12 @@ test('a group\'s Frame is an override by its CAN ID, or by its PGN and source ad
   assert.equal(overrideTemplate(value, 'g', 0x0cf00400, true, 'n')?.name, 'EEC1'); assert.equal(overrideTemplate(value, 'g', 0x0cf00401, true, 'n'), undefined);
 });
 
+test('one PGN from different source addresses is several Frames: in one level and below the one above', () => {
+  const level = (...sources: number[][]) => project(sources.map((list, index) => pgn(`f${index}`, 0x18f00400 | (list[0] ?? 0xfe), list)), { frames: [] }); const none = project([], { frames: [] });
+  assert.equal(newFrameConflicts(none, level([0], [3], [1, 2], [])).length, 0); assert.equal(newFrameConflicts(none, level([0], [0])).length, 1); assert.equal(newFrameConflicts(none, level([], [])).length, 1); assert.ok(newFrameConflicts(none, level([0], [3, 0])).length);
+  for (const sources of [[0], []]) { const value = project([pgn('above', 0x18f00400 | (sources[0] ?? 0xfe), sources)], { frames: [pgn('own', 0x18f00403, [3])] }); assert.equal(overrideAbove(value, 'g', value.analysisGroups![0].frames[0]), undefined); assert.equal(newFrameConflicts(none, value).length, 0); assert.deepEqual(matched(value, 'g', [0x18f00403, 0x18f00400]), ['own', 'above']); }
+});
+
 test('it is worked out from the definitions as they are: defined above later, moved away or deleted there', () => {
   const own = frame('own', 0x100, ['mine']); const alone = project([], { frames: [own] });
   assert.equal(overrideAbove(alone, 'g', own), undefined);

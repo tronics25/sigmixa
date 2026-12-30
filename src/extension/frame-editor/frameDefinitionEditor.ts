@@ -8,7 +8,8 @@ import { t } from '../i18n';
 import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
-import { followedText, withFollowedOf } from '../../core/frame/frameIdentity';
+import { frameIdText } from '../../core/frame/frameTags';
+import { followedText, identityText, withFollowedOf } from '../../core/frame/frameIdentity';
 import { mergeTags, usedTags, withTags } from '../../core/frame/frameTags';
 import { claimedSources } from '../../core/frame/frameSenders';
 import { j1939Pgn, matchesByPgn } from '../../core/frame/j1939';
@@ -39,6 +40,8 @@ interface ShownFrame {
   /** What an override has from the Frame above, as saved. */
   followed: string;
   signalIds: readonly string[];
+  /** What the Frame is matched by while it waits for another source address than that of the Frame above. */
+  otherSources?: string;
   /** Counts the times the page was given its Frame anew: a save it sent before that is of the earlier state, and left out. */
   loaded: number;
 }
@@ -222,9 +225,11 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   private queueSave(panel: vscode.WebviewPanel, frameId: string, message: Extract<FrameEditorToExtension, { type: 'save' }>, groupId?: string): void {
     this.saves.set(panel, (this.saves.get(panel) ?? Promise.resolve()).then(() => this.save(panel, frameId, message, groupId)).catch((error: unknown) => { void vscode.window.showErrorMessage((error as Error).message); }));
   }
-  private async askOverride(above: ManualFrameDefinition): Promise<boolean> {
-    const yes = t('Override', '上書き');
-    return await vscode.window.showWarningMessage(t(`Override the Frame “${above.name}” above?`, `上位フレーム ${above.name} を上書きしますか？`), { modal: true }, yes) === yes;
+  /** A PGN is often typed before its source address: `sources` keeps it on the page, so that another one can be chosen. */
+  private async askOverride(above: ManualFrameDefinition, pgn: boolean): Promise<'override' | 'sources' | undefined> {
+    const yes = t('Override', '上書き'); const sources = t('Change SA', 'SA を変更');
+    const answer = await vscode.window.showWarningMessage(t(`Override the Frame “${above.name}” above?`, `上位フレーム ${above.name} を上書きしますか？`), { modal: true }, yes, ...(pgn ? [sources] : []));
+    return answer === yes ? 'override' : answer === sources ? 'sources' : undefined;
   }
 
   private async save(panel: vscode.WebviewPanel, frameId: string, message: Extract<FrameEditorToExtension, { type: 'save' }>, groupId?: string): Promise<void> {
@@ -254,9 +259,10 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const found = [...mine(frameConflicts(next)).filter((item) => item.place === groupId), ...newFrameConflicts(this.store.current, next)][0];
         if (found) {
           const other = found.frames.find((item) => item.id !== frameId) ?? found.frames[0]; const here = found.place === groupId && found.networks[0].id === found.networks[1].id;
-          if (found.kind === 'canId') diagnostics.push({ id: `definition:FRAME_CAN_ID_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_CAN_ID_DUPLICATE', severity: 'error', message: here ? `CAN ID is already registered as “${other.name}”.` : conflictText(found, (id) => this.store.placeLabel(id) ?? id) });
+          const byPgn = found.frames.every(matchesByPgn);
+          if (found.kind === 'canId' && !(here && byPgn)) diagnostics.push({ id: `definition:FRAME_CAN_ID_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_CAN_ID_DUPLICATE', severity: 'error', message: here ? `CAN ID is already registered as “${other.name}”.` : conflictText(found, (id) => this.store.placeLabel(id) ?? id) });
           // Two J1939 definitions of one PGN need different sources (one of them may match any source).
-          else diagnostics.push({ id: `definition:FRAME_PGN_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_PGN_DUPLICATE', severity: 'error', message: !here ? conflictText(found, (id) => this.store.placeLabel(id) ?? id) : t(`PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} from this source is already registered as “${other.name}”.`, `この送信元の PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} は「${other.name}」として登録済みです。`) });
+          else diagnostics.push({ id: `definition:FRAME_PGN_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_PGN_DUPLICATE', severity: 'error', message: !here ? conflictText(found, (id) => this.store.placeLabel(id) ?? id) : t(`PGN ${frameIdText(frame)}: the SA overlaps that of “${other.name}”.`, `PGN ${frameIdText(frame)} は「${other.name}」と SA が重なっています。`) });
         }
         const place = networkOf(projectNetworks(next), frame); const misfit = networkMisfit(frame, place); const before = networkMisfit(current, networkOf(projectNetworks(this.store.current), current));
         if (misfit && misfit !== before) diagnostics.push({ id: `definition:FRAME_NETWORK:${frameId}`, source: 'definition', code: 'FRAME_NETWORK', severity: 'error',
@@ -269,13 +275,19 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     let diagnostics = check();
     // An ID of a Frame above makes this one its override: asked before anything is saved.
     const above = !diagnostics.length && groupId && !fixed ? overrideAbove(this.store.current, groupId, frame) : undefined;
+    const identity = identityText(frame); if (shown && shown.otherSources !== identity) shown.otherSources = undefined;
     if (above) {
-      if (!await this.askOverride(above)) {
+      const answer = shown?.otherSources ? 'sources' : await this.askOverride(above, matchesByPgn(frame));
+      if (answer === 'sources') {
+        // Not saved until the source address is another one, and not asked again meanwhile.
+        if (shown) shown.otherSources = identity;
+        diagnostics = [{ id: `definition:FRAME_PGN_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_PGN_DUPLICATE', severity: 'error', message: t(`PGN ${frameIdText(frame)}: the SA is that of “${above.name}” above.`, `PGN ${frameIdText(frame)} は上位の「${above.name}」と SA が同じです。`) }];
+      } else if (!answer) {
         // The page puts its ID back and saves whatever else was changed.
         if (shown) { shown.loaded++; await this.send(panel, { type: 'identityRefused', loaded: shown.loaded, refused: message.frame, frame: this.frames(groupId).find((item) => item.id === frameId) ?? current }); }
         return;
       }
-      if (!candidate.signals.length && !candidate.derivedSignals?.length) {
+      if (answer === 'override' && !candidate.signals.length && !candidate.derivedSignals?.length) {
         candidate = copyForOverride(this.store.current, above, frameId); copied = true;
         frame = normalizeFrameDefinition({ ...currentIdentity(), id: frameId, origin: current.origin }); diagnostics = check();
       }
