@@ -9,6 +9,7 @@ import { logSpan } from '../../core/timeline/timeline';
 import { conditionCandidates, ConditionFrameMatcher } from '../../core/condition/conditionFrames';
 import { conditionSignalNames } from './conditionNames';
 import { decodedExplanation } from '../../core/manual/decodedExplanation';
+import { changedBytes } from '../../core/frame/changedBytes';
 import { TraceIndex, type TraceSnapshot } from '../../core/frame/traceIndex';
 import type { LastFrameDto } from './rawLogProtocol';
 import type { DistributionRowDto, FrameIntervalsDto, FrameTimingRowDto, StateRowDto } from './rawLogProtocol';
@@ -321,7 +322,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     if (page.complete === false) this.continueSearch();
     const found = find ? this.findTests(find) : undefined;
     return { offset: page.offset, total: page.total, events: page.events, generation: page.generation, ...(page.complete === undefined ? {} : { complete: page.complete }), rows: page.items.map((item) => {
-      const row = 'frame' in item ? this.toRow(item.frame) : this.toEventRow(item.event, item.index);
+      const row = 'frame' in item ? this.withChanges(this.toRow(item.frame), item.frame) : this.toEventRow(item.event, item.index);
       return found && ('frame' in item ? found.frame(item.frame) : found.event(item.index)) ? { ...row, found: true } : row;
     }) };
   }
@@ -587,7 +588,7 @@ export class RawLogDocument implements vscode.CustomDocument {
     const toTraceRow = (item: TraceSnapshot): LastFrameDto => {
       const { canId, extended, channel, direction } = item.identity;
       const definition = this.definitions.get(`${extended ? 'e' : 's'}:${canId}`);
-      const row = item.frame ? this.toRow(item.frame) : this.unreceivedRow(canId, extended, channel, direction, definition);
+      const row = item.frame ? this.withChanges(this.toRow(item.frame), item.frame) : this.unreceivedRow(canId, extended, channel, direction, definition);
       const selectorId = item.multiplexer ? definition?.signals.find((signal) => signal.multiplexing?.type === 'multiplexer')?.id : undefined;
       const declared = [...(definition?.signals ?? []).filter((signal) => !item.multiplexer || (signal.id !== selectorId && isSignalActive(signal, item.multiplexer.value))),
         ...(definition?.derivedSignals ?? []).filter((signal) => !item.multiplexer || item.signals.has(signal.id))];
@@ -1636,6 +1637,13 @@ export class RawLogDocument implements vscode.CustomDocument {
     for (const [group, series] of groups) store.appendSeriesRows(`mdf:${group}`, series);
   }
 
+
+  /** A row with its bytes that differ from the frame before in the log, whatever the filter or Clip shows. */
+  private withChanges(row: RawRowDto, frame: CanFrame): RawRowDto {
+    const ordinal = this.store.ordinalOf(frame); const previous = ordinal === undefined ? undefined : this.store.previousOrdinal(ordinal);
+    const changed = previous === undefined ? undefined : changedBytes(frame.data, this.store.payloadAt(previous)?.data);
+    return changed ? { ...row, changedBytes: changed } : row;
+  }
 
   private toRow(frame: CanFrame): RawRowDto {
     const display = this.display(frame); const e2e = this.e2eIssue(frame);

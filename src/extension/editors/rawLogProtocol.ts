@@ -231,6 +231,8 @@ export interface RawRowDto {
   readonly dlc: number;
   readonly length: number;
   readonly rawContent: string;
+  /** Places of the bytes that differ from the frame before with the same CAN ID, channel and direction. */
+  readonly changedBytes?: readonly number[];
   readonly decodedContent: string;
   readonly decodedSignals?: readonly DecodedExplanation[];
   readonly canIdValue: number;

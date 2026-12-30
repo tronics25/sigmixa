@@ -93,6 +93,8 @@ class OrdinalIndex {
 
 const bytesToHex = (data: Uint8Array): string => Array.from(data, (byte) => byte.toString(16).padStart(2, '0')).join(' ');
 
+/** How many frames of a CAN ID are looked through for the one before on the same channel and direction, before that ID is indexed by them. */
+const ROUTE_WALK = 256;
 /** How long a page request may read frames for a filter; the rest is read in the background. */
 const QUERY_SCAN_MS = 40;
 const HEX_PAIRS = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'));
@@ -215,6 +217,8 @@ export class ChunkedFrameStore implements FrameStore {
   private readonly directionIndexes = new Map<CanFrame['direction'], OrdinalIndex>();
   /** Whether `channelIndexes` and `directionIndexes` are made yet (`indexRoutes`). */
   private routeIndexed = false;
+  /** The frames of a CAN ID by channel and direction, for the first `indexed` of them; only for IDs `previousOrdinal` needed it for. */
+  private readonly canRouteIndexes = new Map<string, { indexed: number; readonly routes: Map<number, OrdinalIndex> }>();
   private cachedMatches = new OrdinalIndex();
   private cachedSearchPattern: RegExp | null | undefined;
   /** The filter being applied to frames below `scanLimit` (those there when it was set); undefined once done. */
@@ -634,7 +638,7 @@ export class ChunkedFrameStore implements FrameStore {
     this.cachedContext = undefined;
     this.cachedMatches = new OrdinalIndex();
     this.cachedSearchPattern = undefined; this.scan = undefined; this.appendedMatches = new OrdinalIndex();
-    this.canRefIndexes.clear(); this.channelIndexes.clear(); this.directionIndexes.clear(); this.routeIndexed = false;
+    this.canRefIndexes.clear(); this.canRouteIndexes.clear(); this.channelIndexes.clear(); this.directionIndexes.clear(); this.routeIndexed = false;
     this.timestampCacheGeneration = -1;
     this.timestampCache = new Float64Array();
     this.idPrefixes.length = 0; this.prefixIndex.clear(); this.otherIds.clear(); this.prefixOffsets = []; this.idOrdinals = undefined; this.lastPrefix = undefined;
@@ -645,6 +649,30 @@ export class ChunkedFrameStore implements FrameStore {
     if (ordinal < 0 || ordinal >= this.count) return undefined;
     const chunk = this.chunks[Math.floor(ordinal / this.chunkSize)]; const at = ordinal % this.chunkSize; const offset = chunk.dataOffsets[at];
     return { data: chunk.data.subarray(offset, offset + chunk.payloadLength(at)), channel: chunk.channels[at], timestamp: chunk.timestamps[at] };
+  }
+
+  /**
+   * The frame before `ordinal` with the same CAN ID (standard and extended apart), channel and direction. Usually a few
+   * steps back in the ID's frames. When another channel or direction fills more than `ROUTE_WALK` of them, that ID's
+   * frames are read once and kept by channel and direction (4 bytes a frame), so later calls only search.
+   */
+  previousOrdinal(ordinal: number): number | undefined {
+    if (ordinal < 0 || ordinal >= this.count) return undefined;
+    const chunk = this.chunks[Math.floor(ordinal / this.chunkSize)]; const at = ordinal % this.chunkSize;
+    const key = canKey(chunk.canIds[at], (chunk.flags[at] & FLAG_EXTENDED) !== 0); const index = this.canRefIndexes.get(key)!;
+    const route = this.routeOf(ordinal); const place = rankOf(index, ordinal);
+    for (let back = place - 1; back >= Math.max(0, place - ROUTE_WALK); back--) { const candidate = index.at(back)!; if (this.routeOf(candidate) === route) return candidate; }
+    if (place <= ROUTE_WALK) return undefined;
+    let known = this.canRouteIndexes.get(key); if (!known) { known = { indexed: 0, routes: new Map() }; this.canRouteIndexes.set(key, known); }
+    for (; known.indexed < index.length; known.indexed++) { const next = index.at(known.indexed)!; appendIndex(known.routes, this.routeOf(next), next); }
+    const same = known.routes.get(route)!;
+    return same.at(rankOf(same, ordinal) - 1);
+  }
+
+  /** Channel and direction of a frame as one number. */
+  private routeOf(ordinal: number): number {
+    const chunk = this.chunks[Math.floor(ordinal / this.chunkSize)]; const at = ordinal % this.chunkSize;
+    return chunk.channels[at] * 2 + (chunk.flags[at] & FLAG_TX ? 1 : 0);
   }
 
   private frameAt(ordinal: number): CanFrame | undefined {
@@ -759,6 +787,8 @@ export function frameMatcher(filter: FrameFilter | undefined, context?: FrameQue
 
 function compileSearchPattern(filter: FrameFilter | undefined): RegExp | null | undefined { if (!filter?.searchRegex || !filter.search?.trim()) return undefined; try { return new RegExp(filter.search, 'i'); } catch { return null; } }
 function canKey(canId: number, extended: boolean): string { return `${extended ? 'e' : 's'}:${canId}`; }
+/** How many entries of an index come before `ordinal`. */
+function rankOf(index: OrdinalIndex, ordinal: number): number { let low = 0; let high = index.length; while (low < high) { const middle = (low + high) >>> 1; if (index.at(middle)! < ordinal) low = middle + 1; else high = middle; } return low; }
 function appendIndex<K>(map: Map<K, OrdinalIndex>, key: K, ordinal: number): void { let index = map.get(key); if (!index) { index = new OrdinalIndex(); map.set(key, index); } index.push(ordinal); }
 function* arrayValues(values: ArrayLike<number>): IterableIterator<number> { for (let index = 0; index < values.length; index++) yield values[index]; }
 function* allOrdinals(count: number): IterableIterator<number> { for (let index = 0; index < count; index++) yield index; }

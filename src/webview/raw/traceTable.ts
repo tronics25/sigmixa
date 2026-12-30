@@ -4,6 +4,7 @@ import { FRAME_TABLE_LABELS, measureTableText, appendTableValue } from '../share
 import { autoFitColumns } from '../shared/columnSizing';
 import type { LastFrameDto, ToExtensionMessage, TraceColumn, TraceDisplaySettings, TraceSort } from '../../extension/editors/rawLogProtocol';
 import type { ViewContextAction } from '../shared/viewContextAction';
+import { appendRawBytes } from './rawBytes';
 import { traceMilliseconds } from './traceNumbers';
 import { onTimeDisplayChange, timeCellText, timeCopyText, timeLabel, timeMode } from '../shared/timeDisplay';
 import { compareTraceRows, traceCanIdKey } from './traceSort';
@@ -324,7 +325,7 @@ export class TraceTableView {
       const rowCells = new Map<ColumnId, HTMLTableCellElement>([['pin', pinCell], ['canId', canId], ['name', name]]);
       const content = document.createElement('td'); content.className = 'trace-values'; content.dataset.columnId = 'content';
       const raw = this.modeFor(item) === 'raw';
-      if (raw) { content.textContent = item.count ? item.row.rawContent : NO_DATA; }
+      if (raw) { if (item.count) appendRawBytes(content, item.row.rawContent, item.row.changedBytes); else content.textContent = NO_DATA; }
       else {
         const signals = document.createElement('div'); signals.className = 'trace-signals';
         for (const signal of item.signals) {
