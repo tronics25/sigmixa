@@ -350,7 +350,7 @@ export type ToWebviewMessage =
   | { readonly type: 'page'; readonly requestId: number; readonly offset: number; readonly total: number; readonly events?: number; readonly generation: number; readonly rows: readonly RawRowDto[]; readonly complete?: boolean }
   | { readonly type: 'progress'; readonly frames: number; readonly bytesRead: number; readonly totalBytes: number; readonly channels: readonly number[] }
   /** `timeEnd` (also in `init`): the log's last timestamp, by which a condition's time of day past midnight is read. */
-  | { readonly type: 'parseComplete'; readonly cancelled: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[]; readonly timeEnd?: number }
+  | { readonly type: 'parseComplete'; readonly cancelled: boolean; /** The log could not be read. */ readonly failed?: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[]; readonly timeEnd?: number }
   | { readonly type: 'sourceDiagnostics'; readonly groups: readonly DiagnosticGroup[]; readonly total: number }
   | { readonly type: 'analysisDiagnostics'; readonly groups: readonly DiagnosticGroup[]; readonly total: number }
   | { readonly type: 'autoFitSample'; readonly requestId: number; readonly rows: readonly RawRowDto[] }

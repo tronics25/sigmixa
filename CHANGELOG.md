@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- While a log loads, a thin line along the top of its screen shows how far it has been read, in RAW Log, Table and Visualize alike.
+
 ## 2.7.0 - 2026-12-13
 
 - Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.
