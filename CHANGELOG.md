@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- Fixed logs of 16 MB or more never loading in a VS Code window started with a debugger (extension development).
+
 ## 2.7.0 - 2026-12-13
 
 - Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.
