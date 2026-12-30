@@ -100,7 +100,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       else if (update.type === 'e2e') void send({ type: 'e2eChanged' });
       else if (update.type === 'busEvents') void send({ type: 'busEvents', ...document.busEventList() });
       else {
-        void send({ type: 'parseComplete', cancelled: update.summary.cancelled, frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues, timeEnd: document.timeEnd });
+        void send({ type: 'parseComplete', cancelled: update.summary.cancelled, ...(document.readError ? { failed: true } : {}), frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues, timeEnd: document.timeEnd });
         void send({ type: 'definitionsChanged' });
       }
     });

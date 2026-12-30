@@ -5,6 +5,7 @@
 - While a log loads, the state timeline, trajectory, distribution, frame timing and receive interval views now draw what has been read so far and grow until loading ends, as time series graphs do. Only views on screen are updated, less often when they take long to calculate. Zoom, a selected time range and a trajectory's camera set meanwhile stay, and image exports wait for the whole log.
 - Fixed the state timeline, frame timing and receive interval views of a large log sometimes showing only the time span read when they were opened, after loading had ended.
 - Fixed logs of 16 MB or more never loading in a VS Code window started with a debugger (extension development).
+- While a log loads, a thin line along the top of its screen shows how far it has been read, in RAW Log, Table and Visualize alike.
 
 ## 2.7.0 - 2026-12-13
 
