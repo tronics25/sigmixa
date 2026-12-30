@@ -10,7 +10,7 @@ import { geoReference, geoToLocal, gnssAxisMaps, localToGeo, trajectoryCoordinat
 import type { TrajectoryColorSettings, TrajectoryData } from '../../core/trajectory/trajectoryData';
 import { OsmTileLayer, backgroundMapLabel, groundMapFrame, MAP_LINE_EDGE, MAP_LINE_EDGE_WIDTH, osmAttributionBox, osmAttributionLink, paintOsmAttribution, paintScaleBar, placeOsmAttribution, receiveMapConsent, requestMapConsent } from '../shared/osmTileLayer';
 import { clipTrajectoryEdges, trajectoryDisconnected, trajectorySceneFrame, measureTrajectory, presetTrajectoryView, projectPoint3d, trajectoryViewFrom, trailAt, trajectoryAxisCorner, trajectoryAxisEndpoints, trajectorySeriesColor as trackColor, type TrajectoryPoint as CoreTrajectoryPoint, type TrajectoryCoordinateSystem, type TrajectoryViewTransform } from '../../core/trajectory/trajectory';
-import { TrajectoryCamera, fitTrajectoryPlot, fitTrajectoryScene, trajectoryPitchLimits, trajectorySceneScale } from '../../core/trajectory/trajectoryCamera';
+import { TrajectoryCamera, fitTrajectoryPlot, fitTrajectoryScene, reframeTrajectoryPlot, reframeTrajectoryScene, trajectoryPitchLimits, trajectorySceneScale } from '../../core/trajectory/trajectoryCamera';
 import type { TrajectorySeriesDefinition as TrackDefinition, LogViewState, SignalGroupDto, ToExtensionMessage, ToWebviewMessage } from '../../extension/editors/rawLogProtocol';
 import type { SignalDefinition } from '../../core/signal/signal';
 import type { TimelineController } from '../shared/timelineController';
@@ -58,6 +58,17 @@ export class TrajectoryView {
   private listed(id: string): boolean { return !this.measured || this.measured.has(id) || (this.unmeasuredOption && this.showUnmeasured); }
   private visible = false; private catalogRequest = 0; private seriesRequest = 0; private counter = 300_000; private current?: number;
   private loading = false;
+  /** The points shown are only those read so far: drawn, but not exported. Stays set until the points of the whole log are here. */
+  private partial = false;
+  /** The log has ended: the next answer brings the whole trajectory, in place of what was read so far. */
+  private finishing = false;
+  /**
+   * While the log loads and the user has zoomed or moved: the points the zoom and pan were made on. The camera stays measured
+   * from these, so the points added later do not move what is on screen.
+   */
+  private heldPoints?: readonly TrajectoryPoint[];
+  /** A saved zoom and pan belong to the whole trajectory: kept here while a part of it is shown fitted. */
+  private savedCamera?: TrajectoryViewTransform;
   private projectedPoints: readonly ProjectedTrajectoryPoint[] = []; private hoverTimestamp?: number; private canvasDragMoved = false;
   /** The on-screen 2D plot's centre (canvas pixels) and pixels per unit at zoom 1, where zoom and pan are measured from. */
   private plot2d?: { readonly x: number; readonly y: number; readonly pixelsPerUnit: number };
@@ -150,13 +161,18 @@ export class TrajectoryView {
     items.push(null, action('.trajectory-zoom-in', t('Zoom in', '拡大')), action('.trajectory-zoom-out', t('Zoom out', '縮小')), ...(this.is3d() ? (['x', 'y', 'z'] as const).map((axis) => action(`.preset-${axis}`)) : []), action('.preset-reset'));
     items.push(action('.save-trajectory-image')); return items;
   }
-  show(): void { const wasVisible = this.visible; this.visible = true; if (!this.catalogRequest) { this.catalogRequest = ++this.counter; this.post({ type: 'signalCatalogRequest', requestId: this.catalogRequest, view: 'trajectory' }); } else if (!wasVisible) this.request(); this.draw(); }
+  show(): void { const wasVisible = this.visible; this.visible = true; if (!this.catalogRequest) { this.catalogRequest = ++this.counter; this.post({ type: 'signalCatalogRequest', requestId: this.catalogRequest, view: 'trajectory' }); } else if (!wasVisible) this.request(this.partial); this.draw(); }
   hide(): void { this.visible = false; this.tiles.stop(); }
   handle(message: ToWebviewMessage): void {
     if (this.tiles.receive(message) || receiveMapConsent(message)) return;
-    if (message.type === 'signalCatalog' && message.requestId === this.catalogRequest) { this.measured = message.measuredIds ? new Set(message.measuredIds) : undefined; this.unmeasuredOption = message.unmeasuredOption === true; this.setCatalog(message.definitions, message.groups); this.request(); }
-    else if (message.type === 'trajectoryData' && message.requestId === this.seriesRequest) { this.loading = false; this.data = message.tracks; this.rebuildPoints(); }
-    else if (message.type === 'definitionsChanged') { this.catalogRequest = 0; this.seriesRequest = 0; this.data = []; this.analysisPoints = []; this.points = []; if (this.visible) this.show(); }
+    if (message.type === 'signalCatalog' && message.requestId === this.catalogRequest) { this.measured = message.measuredIds ? new Set(message.measuredIds) : undefined; this.unmeasuredOption = message.unmeasuredOption === true; this.setCatalog(message.definitions, message.groups); this.request(this.partial); }
+    else if (message.type === 'trajectoryData' && message.requestId === this.seriesRequest) { this.loading = false; this.takeData(message.tracks); }
+    else if (message.type === 'parseComplete') { this.finishing = this.partial; }
+    else if (message.type === 'definitionsChanged') {
+      this.catalogRequest = 0; this.seriesRequest = 0;
+      // What was read so far stays until the whole trajectory replaces it.
+      if (!this.finishing) this.clearPoints(); if (this.visible) this.show();
+    }
   }
 
   private bind(): void {
@@ -182,7 +198,7 @@ export class TrajectoryView {
     coordinates.addEventListener('change', () => {
       const next = trajectoryCoordinatesFrom(coordinates.value); if (next === this.coordinates) return;
       // Metres on the ground and the Signals' own units do not share a zoom: the new kind starts fitted.
-      this.storeActiveTrack(); this.coordinates = next; this.loadActiveTrack(); this.measurementTimestamps = []; this.camera.setPitchLimits(trajectoryPitchLimits(next)); this.camera.reset(fitTrajectoryPlot(this.camera.view));
+      this.storeActiveTrack(); this.coordinates = next; this.loadActiveTrack(); this.measurementTimestamps = []; this.camera.setPitchLimits(trajectoryPitchLimits(next)); this.savedCamera = undefined; this.camera.reset(fitTrajectoryPlot(this.camera.view));
       this.renderTrackControls(); this.updateMeasurementControls(); this.persist(); this.request();
     });
     (this.elements.querySelector('.trail-mode') as HTMLSelectElement).addEventListener('change', (event) => { this.trail = (event.target as HTMLSelectElement).value as typeof this.trail; this.applyControls(); this.persist(); this.draw(); });
@@ -197,7 +213,7 @@ export class TrajectoryView {
     }
     for (const axis of ['x', 'y', 'z'] as const) textIconButton(this.elements.querySelector<HTMLButtonElement>(`.preset-${axis}`)!, axis.toUpperCase(), viewAlongLabel(axis));
     (this.elements.querySelector('.trajectory-coordinate-system') as HTMLSelectElement).addEventListener('change', (event) => { this.coordinateSystem = (event.target as HTMLSelectElement).value === 'left' ? 'left' : 'right'; this.persist(); this.draw(); });
-    for (const preset of ['x', 'y', 'z', 'reset'] as const) this.elements.querySelector(`.preset-${preset}`)!.addEventListener('click', () => { this.camera.reset(preset === 'reset' && !this.is3d() ? fitTrajectoryPlot(this.camera.view) : presetTrajectoryView(preset)); this.persist(); this.draw(); });
+    for (const preset of ['x', 'y', 'z', 'reset'] as const) this.elements.querySelector(`.preset-${preset}`)!.addEventListener('click', () => { this.savedCamera = undefined; this.camera.reset(preset === 'reset' && !this.is3d() ? fitTrajectoryPlot(this.camera.view) : presetTrajectoryView(preset)); this.persist(); this.draw(); });
     this.elements.querySelector('.trajectory-measure-toggle')!.addEventListener('click', () => { this.measurementMode = !this.measurementMode; /* Leaving measurement removes A and B, so no half-made selection is left on screen. */ if (!this.measurementMode) { this.measurementTimestamps = []; this.draw(); } this.updateMeasurementControls(); });
     this.elements.querySelector('.trajectory-measure-clear')!.addEventListener('click', () => { this.measurementTimestamps = []; this.updateMeasurementControls(); this.draw(); });
     this.elements.querySelector('.save-trajectory-image')!.addEventListener('click', () => this.saveImage());
@@ -207,7 +223,7 @@ export class TrajectoryView {
     this.canvas.addEventListener('mouseleave', () => { if (!this.camera.dragging && this.hoverTimestamp !== undefined) { this.hoverTimestamp = undefined; this.timeline.set(undefined, this.timelineSource); this.canvas.classList.remove('point-hover'); this.draw(); } });
     this.canvas.addEventListener('click', () => { if (this.canvasDragMoved) { this.canvasDragMoved = false; return; } if (this.hoverTimestamp === undefined) return; if (this.measurementMode) { this.measurementTimestamps = this.measurementTimestamps.length === 1 && this.measurementTimestamps[0] !== this.hoverTimestamp ? [this.measurementTimestamps[0], this.hoverTimestamp] : [this.hoverTimestamp]; this.updateMeasurementControls(); this.draw(); } else this.seek(this.hoverTimestamp); });
     this.listenWindow('mousemove', (event) => { if (!this.camera.dragging || !this.camera.dragTo(event.clientX, event.clientY, { pixelsPerUnit: this.is3d() ? this.sceneScale(this.canvas.clientWidth, this.canvas.clientHeight) : this.plot2d?.pixelsPerUnit ?? 1, height: this.canvas.clientHeight, coordinateSystem: this.handedness })) return; this.hoverTimestamp = undefined; this.draw(); });
-    this.listenWindow('mouseup', () => { const drag = this.camera.endDrag(); if (drag) { this.canvasDragMoved = drag.moved; this.persist(); } this.canvas.classList.remove('dragging'); });
+    this.listenWindow('mouseup', () => { const drag = this.camera.endDrag(); if (drag?.changed) this.savedCamera = undefined; if (drag) { this.canvasDragMoved = drag.moved; this.persist(); } this.canvas.classList.remove('dragging'); });
     this.canvas.addEventListener('wheel', (event) => {
       const gesture = chartWheelGesture(event, this.canvas.clientHeight);
       if (gesture.kind !== 'zoom') return;
@@ -223,7 +239,7 @@ export class TrajectoryView {
     // 3D zooms about the canvas centre; 2D about the plot's centre, in the plot's own pixels per unit.
     const frame = this.is3d() ? { x: width / 2, y: height / 2, pixelsPerUnit: this.sceneScale(width, height) } : this.plot2d;
     if (!frame) return;
-    this.camera.zoom(factor, anchor && { dx: anchor.x - frame.x, dy: anchor.y - frame.y, pixelsPerUnit: frame.pixelsPerUnit }); this.persist(); this.draw();
+    this.savedCamera = undefined; this.camera.zoom(factor, anchor && { dx: anchor.x - frame.x, dy: anchor.y - frame.y, pixelsPerUnit: frame.pixelsPerUnit }); this.persist(); this.draw();
   }
   /** The view zoomed and moved so every point of the trajectory (all series, not only the trail) fills a scene of this size. */
   private fitView(view: TrajectoryViewTransform, width: number, height: number): TrajectoryViewTransform {
@@ -231,9 +247,11 @@ export class TrajectoryView {
     return fitTrajectoryScene(view, this.stretched(this.analysisPoints.length ? this.analysisPoints : this.points), this.sceneCenters(), this.sceneScale(width, height), width, height, this.handedness);
   }
   /** The scene point drawn at the canvas centre before panning: the middle of the data. */
-  private sceneCenters(): readonly [number, number, number] { return trajectorySceneFrame(this.stretched(this.points)).center; }
+  private sceneCenters(): readonly [number, number, number] { return trajectorySceneFrame(this.stretched(this.framePoints)).center; }
+  /** The points the camera is measured from: those shown, or while the log loads those the user zoomed or moved on. */
+  private get framePoints(): readonly TrajectoryPoint[] { return (!this.camera.fitted && this.heldPoints) || this.points; }
   /** Screen pixels per data unit at zoom 1: the widest extent of the data spans 68% of the shorter canvas side. */
-  private sceneScale(width: number, height: number): number { return trajectorySceneScale(trajectorySceneFrame(this.stretched(this.points)).span, width, height); }
+  private sceneScale(width: number, height: number): number { return trajectorySceneScale(trajectorySceneFrame(this.stretched(this.framePoints)).span, width, height); }
   /** GNSS is always right-handed: east, north and up. */
   private get handedness(): TrajectoryCoordinateSystem { return this.coordinates === 'gnss' ? 'right' : this.coordinateSystem; }
   /**
@@ -242,7 +260,7 @@ export class TrajectoryView {
    */
   private zStretch(): number {
     if (this.coordinates !== 'gnss' || this.equalAspect || !this.is3d()) return 1;
-    const extent = (axis: 'x' | 'y' | 'z') => { let minimum = Infinity; let maximum = -Infinity; for (const point of this.points) { const value = point[axis] ?? 0; if (value < minimum) minimum = value; if (value > maximum) maximum = value; } return maximum - minimum; };
+    const extent = (axis: 'x' | 'y' | 'z') => { let minimum = Infinity; let maximum = -Infinity; for (const point of this.framePoints) { const value = point[axis] ?? 0; if (value < minimum) minimum = value; if (value > maximum) maximum = value; } return maximum - minimum; };
     const height = extent('z'); const width = Math.max(extent('x'), extent('y'));
     return height > 0 && width > 0 ? width / height : 1;
   }
@@ -413,25 +431,54 @@ export class TrajectoryView {
    * nearest point outside the Clip and the first/last point in it. These two points are not measured data, so they stay marked `carried`.
    */
   private clipEdges(points: readonly CoreTrajectoryPoint[]): readonly CoreTrajectoryPoint[] { return clipTrajectoryEdges(points, this.timeline.bounds); }
-  private request(): void {
+  /** Asks for what has been read so far while the log loads; false when there is nothing to ask or an answer is awaited. */
+  refresh(): boolean { if (!this.visible || this.loading || !this.definitions.size || !this.isConfigured) return false; this.request(true); return true; }
+  private clearPoints(): void { this.data = []; this.points = []; this.analysisPoints = []; this.heldPoints = undefined; this.partial = false; this.finishing = false; this.restoreCamera(); }
+  /** Puts back the saved camera set aside while a part of the trajectory was shown. */
+  private restoreCamera(): void { if (this.savedCamera) this.camera.restore(this.savedCamera, false); this.savedCamera = undefined; }
+  /** The points of the log, or those read so far. What the user zoomed to or moved to meanwhile stays where it is. */
+  private takeData(tracks: readonly TrajectoryData[]): void {
+    const shown = this.partial && this.points.length > 0; const growing = this.timeline.loading; const moved = shown && !this.camera.fitted;
+    if (growing) {
+      this.data = tracks; this.partial = true;
+      if (moved) this.heldPoints ??= this.points;
+      else { this.heldPoints = undefined; if (!this.camera.fitted) { this.savedCamera = this.camera.view; this.camera.reset(this.is3d() ? this.camera.view : fitTrajectoryPlot(this.camera.view)); } }
+      this.rebuildPoints(true); return;
+    }
+    const width = Math.max(1, this.canvas.parentElement!.clientWidth); const height = Math.max(1, this.canvas.parentElement!.clientHeight);
+    const measured = () => ({ plot: this.plotFrame(width, height), center: this.sceneCenters(), pixelsPerUnit: this.sceneScale(width, height), stretch: this.zStretch(), geo: this.geo });
+    const from = moved ? measured() : undefined;
+    this.data = tracks; this.heldPoints = undefined; this.partial = false; this.finishing = false; this.restoreCamera();
+    this.rebuildPoints(false, () => {
+      if (!from || !this.points.length) return; const to = measured();
+      // GNSS metres are counted from the middle of the positions, which the later ones moved.
+      const place = (x: number, y: number) => { if (!from.geo || !to.geo) return { x, y }; const at = localToGeo(x, y, from.geo); return geoToLocal(at.latitude, at.longitude, to.geo); };
+      if (this.is3d()) { const { x, y } = place(from.center[0], from.center[1]); this.camera.restore(reframeTrajectoryScene(this.camera.view, { center: [x, y, from.center[2] / from.stretch * to.stretch], pixelsPerUnit: from.pixelsPerUnit }, to, this.handedness), false); }
+      else this.camera.restore(reframeTrajectoryPlot(this.camera.view, { ...from.plot, ...place(from.plot.x, from.plot.y) }, to.plot), false);
+      this.persist();
+    });
+  }
+  /** `keep`: the points shown stay until the answer replaces them, as they are of the same Signals. */
+  private request(keep = false): void {
     this.seriesRequest = ++this.counter;
     if (!this.visible || !this.tracks.some((track) => this.drawable(track))) {
-      this.loading = false; this.data = []; this.rebuildPoints(); return;
+      this.loading = false; if (!this.visible && this.partial) return; this.clearPoints(); this.rebuildPoints(); return;
     }
     this.loading = true;
-    this.elements.querySelector('.trajectory-status')!.textContent = t('Loading trajectory…', '軌跡を読み込み中…');
+    if (!keep) this.elements.querySelector('.trajectory-status')!.textContent = t('Loading trajectory…', '軌跡を読み込み中…');
     this.storeActiveTrack();
     const axes = this.tracks.flatMap(track => {
       const x = this.trackAxis(track, 'x'); const y = this.trackAxis(track, 'y'); const z = this.trackAxis(track, 'z');
       return x && y ? [{ id: track.id, x, y, z }] : [];
     });
     this.coordinateDisplayUnit = this.coordinates === 'gnss' ? undefined : commonDisplayUnit(this.tracks.flatMap(track => this.trackIds(track)).map(id => this.definitions.get(id)?.unit));
-    this.data = []; this.points = []; this.analysisPoints = []; this.draw();
-    this.post({ type: 'trajectoryRequest', requestId: this.seriesRequest, viewId: this.timelineSource, request: { axes, coordinates: this.coordinates, color: this.colorSettings, unit: this.coordinateDisplayUnit?.unit } });
+    if (!keep) { this.clearPoints(); this.draw(); }
+    this.post({ type: 'trajectoryRequest', requestId: this.seriesRequest, live: this.timeline.loading || undefined, viewId: this.timelineSource, request: { axes, coordinates: this.coordinates, color: this.colorSettings, unit: this.coordinateDisplayUnit?.unit } });
   }
-  private rebuildPoints(): void {
-    const gnss = this.coordinates === 'gnss';
-    this.geo = gnss ? geoReference(this.data.flatMap(track => track.points.flatMap(point =>
+  /** `hold`: the camera stays measured from the points it was set on, and so do GNSS metres; `placed` runs before the new points are drawn. */
+  private rebuildPoints(hold = false, placed?: () => void): void {
+    const gnss = this.coordinates === 'gnss'; if (!hold) this.heldPoints = undefined;
+    if (!this.heldPoints || !gnss) this.geo = gnss ? geoReference(this.data.flatMap(track => track.points.flatMap(point =>
       point.carried ? [] : [{ latitude: point.y, longitude: point.x }]))) : undefined;
     this.outOfRange = new Map(this.data.filter(track => track.outOfRange).map(track => [track.id, track.outOfRange]));
     const geo = this.geo;
@@ -447,13 +494,17 @@ export class TrajectoryView {
     this.colors = trajectoryColors(this.colorSettings, tracks, this.definitions.get(this.colorSettings?.signalId ?? ''), velocityUnit);
     this.analysisPoints = tracks.flatMap(track => track.points).sort((a, b) => a.timestamp - b.timestamp);
     this.points = tracks.flatMap(track => downsampleExtremes(track.points, 4000, point => [point.x, point.y, point.z ?? 0, point.colorValue ?? 0])).sort((a, b) => a.timestamp - b.timestamp);
+    // A measured point stays also when the points added later thin it out.
+    const kept = this.analysisPoints.filter((point) => this.measurementTimestamps.includes(point.timestamp) && !this.points.includes(point));
+    if (kept.length) this.points = [...this.points, ...kept].sort((a, b) => a.timestamp - b.timestamp);
     this.measurementTimestamps = this.measurementTimestamps.filter((timestamp) => this.points.some((point) => point.timestamp === timestamp));
     if (this.points.length) { this.current = this.timeline.position ?? this.points[0].timestamp; } else this.current = undefined;
     // A series with positions outside the latitude/longitude range carries a ⚠ in the legend, saying how many were left out.
     const warnings = JSON.stringify([...this.outOfRange]); if (warnings !== this.legendWarnings) { this.legendWarnings = warnings; this.renderLegend(); }
-    this.updateMode(); this.updateMeasurementControls(); this.draw();
+    this.updateMode(); placed?.(); this.updateMeasurementControls(); this.draw();
   }
-  private updateMode(): void { const is3d = this.is3d(); this.elements.querySelector('.trajectory-mode')!.textContent = is3d ? '3D' : '2D'; for (const axis of ['x', 'y', 'z'] as const) this.elements.querySelector<HTMLElement>(`.preset-${axis}`)!.hidden = !is3d; if (this.drawnIn3d !== undefined && this.drawnIn3d !== is3d) this.camera.reset(fitTrajectoryPlot(this.camera.view)); this.drawnIn3d = is3d; (this.elements.querySelector('.invert-z-label') as HTMLElement).hidden = !is3d || this.coordinates === 'gnss';
+  private resetCamera(view: TrajectoryViewTransform): void { this.savedCamera = undefined; this.camera.reset(view); }
+  private updateMode(): void { const is3d = this.is3d(); this.elements.querySelector('.trajectory-mode')!.textContent = is3d ? '3D' : '2D'; for (const axis of ['x', 'y', 'z'] as const) this.elements.querySelector<HTMLElement>(`.preset-${axis}`)!.hidden = !is3d; if (this.drawnIn3d !== undefined && this.drawnIn3d !== is3d) this.resetCamera(fitTrajectoryPlot(this.camera.view)); this.drawnIn3d = is3d; (this.elements.querySelector('.invert-z-label') as HTMLElement).hidden = !is3d || this.coordinates === 'gnss';
     // GNSS: north up, east right, altitude up and right-handed, so inversion and the coordinate system are not offered; its 2D is always
     // to scale, while in 3D equal aspect says whether heights are true or stretched to the box.
     const gnss = this.coordinates === 'gnss';
@@ -466,12 +517,12 @@ export class TrajectoryView {
   private seek(timestamp: number | undefined): void { if (timestamp !== undefined) this.timeline.setPosition(timestamp, this.timelineSource); }
   private draw(): void {
     if (!this.visible) return; const wrap = this.canvas.parentElement!; const width = Math.max(1, wrap.clientWidth); const height = Math.max(1, wrap.clientHeight); const ratio = devicePixelRatio || 1; this.canvas.width = width * ratio; this.canvas.height = height * ratio; this.canvas.style.width = `${width}px`; this.canvas.style.height = `${height}px`; const context = this.canvas.getContext('2d')!; context.scale(ratio, ratio); context.clearRect(0, 0, width, height);
-    const saveButton = this.elements.querySelector<HTMLButtonElement>('.save-trajectory-image')!; saveButton.disabled = !this.points.length || this.current === undefined;
+    const saveButton = this.elements.querySelector<HTMLButtonElement>('.save-trajectory-image')!; saveButton.disabled = this.partial || !this.points.length || this.current === undefined;
     if (!this.points.length || this.current === undefined) {
       this.projectedPoints = []; this.hoverTimestamp = undefined; this.timeline.set(undefined, this.timelineSource);
       this.canvas.classList.remove('point-hover'); this.tiles.stop(); placeOsmAttribution(this.attribution, undefined, width, height);
       context.fillStyle = css('--vscode-descriptionForeground', '#888');
-      const text = this.loading ? t('Loading trajectory…', '軌跡を読み込み中…') :
+      const text = this.loading || (this.timeline.loading && this.isConfigured) ? t('Loading trajectory…', '軌跡を読み込み中…') :
         this.isConfigured ? t('No valid trajectory points.', '有効な軌跡点がありません。') : this.coordinates === 'gnss'
           ? t('Choose latitude and longitude Signals from the same frame.', '同じフレームの緯度と経度のシグナルを選択してください。')
           : t('Choose synchronized X and Y Signals.', '時刻が同期したXとYのシグナルを選択してください。');
@@ -488,22 +539,25 @@ export class TrajectoryView {
   private axisScale(axis: 'x' | 'y' | 'z', values: readonly number[] = this.points.map((point) => point[axis] ?? 0)): TrajectoryMappedScale { return trajectoryMappedAxisScale(values, this.axisMap(axis)); }
   /** True when the 2D background map is drawn (on screen or in an export). */
   private get mapShown(): boolean { return this.coordinates === 'gnss' && this.showMap && !!this.geo; }
-  private draw2d(context: ChartContext, points: readonly TrajectoryPoint[], width: number, height: number): void {
+  /** The 2D plot at zoom 1: its axes, their pixels per data unit and the data at its centre. */
+  private plotFrame(width: number, height: number) {
     // GNSS is drawn to scale, as a map is: equal aspect always.
-    const equal = this.coordinates === 'gnss' || this.equalAspect;
-    const mapShown = this.mapShown;
-    const pad = { left: 72, right: 32, top: 32, bottom: 56 };
-    const xScale = this.axisScale('x'); const yScale = this.axisScale('y');
+    const equal = this.coordinates === 'gnss' || this.equalAspect; const points = this.framePoints;
+    const xScale = this.axisScale('x', points.map((point) => point.x)); const yScale = this.axisScale('y', points.map((point) => point.y));
     const spanX = xScale.maximum - xScale.minimum; const spanY = yScale.maximum - yScale.minimum;
-    const plotW = Math.max(1, width - pad.left - pad.right); const plotH = Math.max(1, height - pad.top - pad.bottom);
+    const plotW = Math.max(1, width - PLOT_PAD.left - PLOT_PAD.right); const plotH = Math.max(1, height - PLOT_PAD.top - PLOT_PAD.bottom);
     const sx = plotW / spanX; const sy = plotH / spanY; const scale = Math.min(sx, sy);
-    const kx = equal ? scale : sx; const ky = equal ? scale : sy;
+    return { xScale, yScale, spanX, spanY, plotW, plotH, kx: equal ? scale : sx, ky: equal ? scale : sy, x: (xScale.minimum + xScale.maximum) / 2, y: (yScale.minimum + yScale.maximum) / 2 };
+  }
+  private draw2d(context: ChartContext, points: readonly TrajectoryPoint[], width: number, height: number): void {
+    const mapShown = this.mapShown; const pad = PLOT_PAD;
+    const { xScale, yScale, spanX, spanY, plotW, plotH, kx, ky, x: midX, y: midY } = this.plotFrame(width, height);
     // The route fits at the same scale, and the surrounding map fills the plot.
     const usedW = mapShown ? plotW : spanX * kx; const usedH = mapShown ? plotH : spanY * ky;
     const left = pad.left + (plotW - usedW) / 2; const top = pad.top + (plotH - usedH) / 2;
     // Zoom and pan as in 3D: a fitted camera shows the whole plot at zoom 1. Pan is in units of the plot's pixels per unit at zoom 1, so a drag follows the pointer on both axes also without equal aspect.
     const view = this.camera.frame(fitTrajectoryPlot, !this.exporting);
-    const pixelsPerUnit = Math.min(kx, ky); const centerX = left + usedW / 2; const centerY = top + usedH / 2; const midX = (xScale.minimum + xScale.maximum) / 2; const midY = (yScale.minimum + yScale.maximum) / 2;
+    const pixelsPerUnit = Math.min(kx, ky); const centerX = left + usedW / 2; const centerY = top + usedH / 2;
     const zx = kx * view.zoom; const zy = ky * view.zoom; const offsetX = view.panX * pixelsPerUnit * view.zoom; const offsetY = view.panY * pixelsPerUnit * view.zoom;
     const px = (value: number) => centerX + (value - midX) * zx + offsetX; const py = (value: number) => centerY - (value - midY) * zy - offsetY;
     const right = left + usedW; const bottom = top + usedH;
@@ -773,7 +827,7 @@ export class TrajectoryView {
   private saveImage(): void { const image = this.renderImage(); if (image) this.post({ type: 'saveTrajectoryImage', ...withBrandMark(image, css('--vscode-foreground', '#ddd')) }); }
   /** This trajectory as an export image; `heading` is the title written on it. */
   renderImage(heading = 'SigMixa · Trajectory', width = 1600): SheetImage | undefined {
-    if (!this.points.length || this.current === undefined) return undefined;
+    if (this.partial || !this.points.length || this.current === undefined) return undefined;
  const canvas = document.createElement('canvas'); canvas.width = width;
     const context = canvas.getContext('2d'); if (!context) return undefined;
     const legendHeight = this.paintExportLegend(context, width); const sceneTop = 60 + legendHeight; const height = Math.max(Math.round(width * .625), sceneTop + 400); const sceneHeight = height - sceneTop;
@@ -790,7 +844,7 @@ export class TrajectoryView {
     this.draw(); return { canvas, pngDataUrl: canvas.toDataURL('image/png'), svg: vector.toSvg(), width, height };
   }
   private paintExportHeader(context: ChartContext, width: number, height: number, summary: string, heading: string): void { context.fillStyle = css('--vscode-editor-background', '#1e1e1e'); context.fillRect(0, 0, width, height); context.fillStyle = css('--vscode-foreground', '#ddd'); context.font = '600 22px sans-serif'; context.fillText(heading, 24, 34); context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#999'); context.fillText(summary, width - context.measureText(summary).width - 24, 32); }
-  private persist(): void { this.storeActiveTrack(); this.renderLegend(); const active = this.tracks[this.activeTrack]; this.save({ trajectorySeries: this.tracks, trajectoryXId: active.xId, trajectoryYId: active.yId, trajectoryZId: active.zId, trajectoryCoordinates: this.coordinates, trajectoryShowMap: this.showMap, trajectoryInvert: this.invert, trajectoryEqualAspect: this.equalAspect, trajectoryConnectGaps: this.connectGaps, trajectoryShowGrid: this.showGrid, trajectoryShowPoints: this.showPoints, trajectoryShowLine: this.showLine, trajectoryColor: this.colorSettings, trajectoryTrail: this.trail, trajectoryTrailSeconds: this.trailSeconds, trajectoryView: this.camera.view, trajectoryViewFit: this.camera.fitted, trajectoryCoordinateSystem: this.coordinateSystem }); }
+  private persist(): void { this.storeActiveTrack(); this.renderLegend(); const active = this.tracks[this.activeTrack]; this.save({ trajectorySeries: this.tracks, trajectoryXId: active.xId, trajectoryYId: active.yId, trajectoryZId: active.zId, trajectoryCoordinates: this.coordinates, trajectoryShowMap: this.showMap, trajectoryInvert: this.invert, trajectoryEqualAspect: this.equalAspect, trajectoryConnectGaps: this.connectGaps, trajectoryShowGrid: this.showGrid, trajectoryShowPoints: this.showPoints, trajectoryShowLine: this.showLine, trajectoryColor: this.colorSettings, trajectoryTrail: this.trail, trajectoryTrailSeconds: this.trailSeconds, trajectoryView: this.savedCamera ?? this.camera.view, trajectoryViewFit: !this.savedCamera && this.camera.fitted, trajectoryCoordinateSystem: this.coordinateSystem }); }
 }
 
 /** The X/Y/Z camera buttons' name, also used by their context-menu items. */
@@ -821,6 +875,9 @@ function clamp(value: number, min: number, max: number): number { return Math.ma
 function fmt(value: number): string { return Number(value.toPrecision(7)).toString(); }
 /** A tick value: round already, so shown in full (a tick a few metres apart in degrees needs more than seven digits). */
 /** The lowest Z of the points (a loop: a long path holds more points than one call takes as arguments). */
+/** The space around the 2D plot for its axis titles and values. */
+const PLOT_PAD = { left: 72, right: 32, top: 32, bottom: 56 } as const;
+
 function lowest(points: readonly { readonly z?: number }[]): number { let minimum = Infinity; for (const point of points) { const value = point.z ?? 0; if (value < minimum) minimum = value; } return Number.isFinite(minimum) ? minimum : 0; }
 function fmtTick(value: number): string { return Number(value.toPrecision(12)).toString(); }
 /** Latitude and longitude to a tenth of a micro-degree (about 1 cm), as GNSS receivers report them. */

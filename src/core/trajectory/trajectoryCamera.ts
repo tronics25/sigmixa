@@ -1,4 +1,4 @@
-import { TRAJECTORY_FIT_MARGIN, TRAJECTORY_ZOOM_LIMITS, defaultTrajectoryView, fitTrajectoryView, type TrajectoryCoordinateSystem, type TrajectoryViewTransform } from './trajectory';
+import { TRAJECTORY_FIT_MARGIN, TRAJECTORY_ZOOM_LIMITS, defaultTrajectoryView, fitTrajectoryView, projectPoint3d, type TrajectoryCoordinateSystem, type TrajectoryViewTransform } from './trajectory';
 
 /**
  * The trajectory camera shared by the Visualize trajectory and the comparison trajectory card: the angle, zoom and pan,
@@ -86,6 +86,25 @@ export function trajectorySceneScale(span: number, width: number, height: number
 export function fitTrajectoryScene(view: TrajectoryViewTransform, points: readonly { readonly x: number; readonly y: number; readonly z?: number }[], center: readonly [number, number, number], pixelsPerUnit: number, width: number, height: number, coordinateSystem: TrajectoryCoordinateSystem): TrajectoryViewTransform {
   const scene = points.map((point) => ({ x: point.x - center[0], y: point.y - center[1], z: (point.z ?? 0) - center[2] }));
   return fitTrajectoryView(view, scene, Math.max(1, width - 2 * TRAJECTORY_FIT_MARGIN) / pixelsPerUnit, Math.max(1, height - 2 * TRAJECTORY_FIT_MARGIN) / pixelsPerUnit, coordinateSystem);
+}
+
+/** What a camera's zoom and pan are measured from: the scene point at the drawing's centre before panning, and pixels per data unit at zoom 1. */
+export interface TrajectoryFrame { readonly center: readonly [number, number, number]; readonly pixelsPerUnit: number }
+
+/** `view` of a 3D scene measured from `from`, as it reads measured from `to`: the drawing stays where it is. */
+export function reframeTrajectoryScene(view: TrajectoryViewTransform, from: TrajectoryFrame, to: TrajectoryFrame, coordinateSystem: TrajectoryCoordinateSystem): TrajectoryViewTransform {
+  const moved = projectPoint3d({ x: to.center[0] - from.center[0], y: to.center[1] - from.center[1], z: to.center[2] - from.center[2] }, { ...view, zoom: 1, panX: 0, panY: 0 }, coordinateSystem);
+  return { ...view, zoom: clamp(view.zoom * from.pixelsPerUnit / to.pixelsPerUnit, TRAJECTORY_ZOOM_LIMITS.minimum, TRAJECTORY_ZOOM_LIMITS.maximum), panX: view.panX + moved.x, panY: view.panY + moved.y };
+}
+
+/** What a 2D camera is measured from: the data at the plot's centre, and each axis's pixels per data unit at zoom 1. */
+export interface TrajectoryPlotFrame { readonly x: number; readonly y: number; readonly kx: number; readonly ky: number }
+
+/** `view` of a 2D plot measured from `from`, as it reads measured from `to`: the same point stays at the centre, at the same scale (their mean when the axes' ratio changed). */
+export function reframeTrajectoryPlot(view: TrajectoryViewTransform, from: TrajectoryPlotFrame, to: TrajectoryPlotFrame): TrajectoryViewTransform {
+  const before = Math.min(from.kx, from.ky); const after = Math.min(to.kx, to.ky);
+  const pan = (axis: 'x' | 'y', pan: number, k: 'kx' | 'ky') => (to[axis] - (from[axis] - pan * before / from[k])) * to[k] / after;
+  return { ...view, zoom: clamp(view.zoom * Math.sqrt(from.kx * from.ky / (to.kx * to.ky)), TRAJECTORY_ZOOM_LIMITS.minimum, TRAJECTORY_ZOOM_LIMITS.maximum), panX: pan('x', view.panX, 'kx'), panY: pan('y', view.panY, 'ky') };
 }
 
 /** The fitted 2D camera: the whole plot at zoom 1 and no pan. The angle is kept for the 3D scene a Z axis would bring. */

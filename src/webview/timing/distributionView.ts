@@ -40,6 +40,10 @@ export class DistributionView {
   private pending = 0;
   private stale = false;
   private loaded = false;
+  /** What is shown is only what had been read so far: it is drawn, but not exported, and nothing found in it is not "none". */
+  private partial = false;
+  /** The Signals were chosen for a new view while the log was still being read. */
+  private provisional = false;
   private drawScheduled = false;
   private legendLead?: HTMLElement;
   /** True when the rows were counted over the selected time range, not the span shown. */
@@ -71,6 +75,8 @@ export class DistributionView {
   dispose(): void { this.hide(); this.tip.remove(); this.lifetime.abort(); this.resizeObserver?.disconnect(); for (const stop of this.unsubscribe) stop(); }
   show(): void { this.visible = true; if (!this.catalogRequest) this.requestCatalog(); else this.request(); this.followCursor(); this.draw(); }
   hide(): void { this.visible = false; this.tip.hidden = true; this.cursorValues.update([]); }
+  /** Asks for what has been read so far while the log loads; false when there is nothing to ask or an answer is awaited. */
+  refresh(): boolean { if (!this.visible || this.pending || this.ids?.length === 0) return false; if (this.ids === undefined) this.requestCatalog(); else this.request(); return true; }
   isPlotTarget(event: MouseEvent): boolean { return event.target === this.canvas; }
   revealOption(id: string): void { this.selector?.reveal(id); }
   setLegendLead(lead: HTMLElement): void { this.legendLead = lead; this.renderLegend(); }
@@ -80,11 +86,13 @@ export class DistributionView {
     if (message.type === 'signalCatalog') {
       if (message.requestId !== this.catalogRequest) return;
       // A new view shows the first Signals of this log that are measured values, not states.
-      if (this.ids === undefined) { const measured = new Set(message.measuredIds ?? message.definitions.map((definition) => definition.id)); this.ids = message.definitions.filter((definition) => !definition.hasValueLabels && measured.has(definition.id)).slice(0, DEFAULT_SIGNALS).map((definition) => definition.id); for (const id of this.ids) this.selected.add(id); }
+      if (this.ids === undefined || this.provisional) { const measured = new Set(message.measuredIds ?? message.definitions.map((definition) => definition.id)); const ids = message.definitions.filter((definition) => !definition.hasValueLabels && measured.has(definition.id)).slice(0, DEFAULT_SIGNALS).map((definition) => definition.id);
+        // Chosen from what has been read so far: chosen again from the whole log.
+        this.provisional = this.timeline.loading; for (const id of this.ids ?? []) this.selected.delete(id); this.ids = this.provisional && !ids.length ? undefined : ids; for (const id of ids) this.selected.add(id); }
       this.selector?.setCatalog(message.definitions, message.groups, { measuredIds: message.measuredIds, unmeasuredOption: message.unmeasuredOption }); this.request();
     } else if (message.type === 'distribution') {
       if (message.requestId !== this.pending) return;
-      this.pending = 0; this.loaded = true; this.rows = message.rows; this.fullRange = message.fullRange; this.dataRange = this.pendingRange ?? message.fullRange; this.dataSelected = this.pendingSelected;
+      this.pending = 0; this.loaded = true; this.partial = this.timeline.loading; this.rows = message.rows; this.fullRange = message.fullRange; this.dataRange = this.pendingRange ?? message.fullRange; this.dataSelected = this.pendingSelected;
       this.renderLegend(); this.draw();
       if (this.stale) this.request();
     } else if (message.type === 'measuredSignals') this.cursorValues.receive(message.requestId, message.samples);
@@ -100,9 +108,9 @@ export class DistributionView {
     if (this.pending) { this.stale = true; return; }
     const selected = this.timeline.range; const span = selected ? { start: Math.min(selected.start, selected.end), end: Math.max(selected.start, selected.end) } : this.timeline.viewRange;
     this.stale = false; this.pending = ++this.counter; this.pendingRange = span && { ...span }; this.pendingSelected = !!selected;
-    this.post({ type: 'distributionRequest', requestId: this.pending, selectedIds: this.ids, range: this.pendingRange, bins: DISTRIBUTION_BINS });
+    this.post({ type: 'distributionRequest', requestId: this.pending, live: this.timeline.loading || undefined, selectedIds: this.ids, range: this.pendingRange, bins: DISTRIBUTION_BINS });
   }
-  private setIds(ids: string[]): void { this.ids = ids; this.save({ distributionIds: ids }); this.request(); this.followCursor(); this.renderLegend(); }
+  private setIds(ids: string[]): void { this.provisional = false; this.ids = ids; this.save({ distributionIds: ids }); this.request(); this.followCursor(); this.renderLegend(); }
   /** Asks for the values at the time under the pointer, else at the Trace position; the marks drawn stay until those arrive. */
   private followCursor(): void {
     const hover = this.timeline.timestamp; const time = hover ?? (this.timeline.positionVisible ? this.timeline.position : undefined);
@@ -123,7 +131,7 @@ export class DistributionView {
     const span = this.dataRange ?? this.fullRange; if (span && this.rows.length) { const range = document.createElement('span'); range.className = 'frame-timing-summary muted'; range.textContent = `${this.dataSelected ? `${t('Selected range', '選択範囲')} ` : ''}${timeRangeLabel(span.start, span.end)}`; this.legend.append(range); }
     if (editing) { lead!.focus(); if (caret?.[0] !== null && caret?.[0] !== undefined) lead!.setSelectionRange(caret[0], caret[1]); }
     // Signals are chosen but the log has none of them: the card shrinks to one line, as a graph does.
-    const noData = this.loaded && !!this.ids?.length && !this.rows.length; this.onCardState?.({ inlineTitle: !!lead && !noData, noData });
+    const noData = this.loaded && !this.partial && !!this.ids?.length && !this.rows.length; this.onCardState?.({ inlineTitle: !!lead && !noData, noData });
   }
   private scheduleDraw(): void { if (this.drawScheduled) return; this.drawScheduled = true; requestAnimationFrame(() => { this.drawScheduled = false; if (this.visible) this.draw(); }); }
   private draw(): void {
@@ -131,13 +139,13 @@ export class DistributionView {
     if (this.canvas.width !== Math.round(width * ratio) || this.canvas.height !== Math.round(height * ratio)) { this.canvas.width = Math.round(width * ratio); this.canvas.height = Math.round(height * ratio); this.canvas.style.width = `${width}px`; this.canvas.style.height = `${height}px`; }
     const context = this.canvas.getContext('2d'); if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, width, height);
-    if (!this.rows.length) { context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.textBaseline = 'middle'; context.fillText(!this.loaded ? t('Loading…', '読み込み中…') : this.ids?.length ? t('None of its Signals are in this log.', '該当するシグナルはありません。') : t('Select Signals in Graph settings.', 'グラフ設定でシグナルを選択してください。'), 24, 40); return; }
+    if (!this.rows.length) { context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.textBaseline = 'middle'; context.fillText(!this.loaded || (this.partial && this.ids?.length !== 0) ? t('Loading…', '読み込み中…') : this.ids?.length ? t('None of its Signals are in this log.', '該当するシグナルはありません。') : t('Select Signals in Graph settings.', 'グラフ設定でシグナルを選択してください。'), 24, 40); return; }
     paintDistribution(context, width, this.rows, this.markStyle);
   }
 
   /** This view as an export image; `heading` is the title written on it. */
   renderImage(heading = 'SigMixa · Distribution', width = 1600): SheetImage | undefined {
-    if (!this.rows.length) return undefined;
+    if (this.partial || !this.rows.length) return undefined;
     const header = 44; const height = header + distributionHeight(this.rows.length) + 8; const span = this.dataRange ?? this.fullRange; const title = span ? `${heading} · ${timeRangeLabel(span.start, span.end)}` : heading;
     const paintAll = (context: ChartContext) => {
       context.fillStyle = css('--vscode-editor-background', '#1e1e1e'); context.fillRect(0, 0, width, height);

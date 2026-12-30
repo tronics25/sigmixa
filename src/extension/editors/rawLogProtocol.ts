@@ -315,12 +315,12 @@ export type ToExtensionMessage =
   | { readonly type: 'signalTableSampleRequest'; readonly requestId: number; readonly selectedIds: readonly string[] }
   | { readonly type: 'signalTableRowsRequest'; readonly action: 'copy' | 'open'; readonly ranges: readonly { readonly start: number; readonly end: number }[]; readonly selectedIds: readonly string[]; readonly timeDisplay?: TimeDisplayMode }
   /** `joined`: the axes of a trajectory, put together by their times, so they are thinned together. */
-  | { readonly type: 'frameTimingRequest'; readonly requestId: number; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number; readonly maxTimes: number }
-  | { readonly type: 'frameIntervalRequest'; readonly requestId: number; readonly key?: string; readonly keys?: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly buckets: number; readonly maxPoints: number }
-  | { readonly type: 'distributionRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number }
-  | { readonly type: 'stateTimelineRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number; readonly maxRuns: number }
+  | { readonly type: 'frameTimingRequest'; readonly requestId: number; readonly live?: boolean; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number; readonly maxTimes: number }
+  | { readonly type: 'frameIntervalRequest'; readonly requestId: number; readonly live?: boolean; readonly key?: string; readonly keys?: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly buckets: number; readonly maxPoints: number }
+  | { readonly type: 'distributionRequest'; readonly requestId: number; readonly live?: boolean; readonly selectedIds: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number }
+  | { readonly type: 'stateTimelineRequest'; readonly requestId: number; readonly live?: boolean; readonly selectedIds: readonly string[]; readonly range?: { readonly start: number; readonly end: number }; readonly bins: number; readonly maxRuns: number }
   | { readonly type: 'signalSeriesRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly joined?: boolean; readonly range?: { readonly start: number; readonly end: number }; readonly maxPoints: number }
-  | { readonly type: 'trajectoryRequest'; readonly requestId: number; readonly viewId: string; readonly request: TrajectoryDataRequest }
+  | { readonly type: 'trajectoryRequest'; readonly requestId: number; readonly live?: boolean; readonly viewId: string; readonly request: TrajectoryDataRequest }
   | { readonly type: 'timelineRangeRequest'; readonly requestId: number }
   | { readonly type: 'measuredSignalsRequest'; readonly requestId: number; readonly selectedIds: readonly string[]; readonly timestamp: number }
   | { readonly type: 'cancelAnalysis' }
@@ -352,7 +352,7 @@ export type ToWebviewMessage =
   | { readonly type: 'page'; readonly requestId: number; readonly offset: number; readonly total: number; readonly events?: number; readonly generation: number; readonly rows: readonly RawRowDto[]; readonly complete?: boolean }
   | { readonly type: 'progress'; readonly frames: number; readonly bytesRead: number; readonly totalBytes: number; readonly channels: readonly number[] }
   /** `timeEnd` (also in `init`): the log's last timestamp, by which a condition's time of day past midnight is read. */
-  | { readonly type: 'parseComplete'; readonly cancelled: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[]; readonly timeEnd?: number }
+  | { readonly type: 'parseComplete'; readonly cancelled: boolean; /** The log could not be read. */ readonly failed?: boolean; readonly frames: number; readonly diagnostics: number; readonly channels: readonly number[]; readonly timeEnd?: number }
   | { readonly type: 'sourceDiagnostics'; readonly groups: readonly DiagnosticGroup[]; readonly total: number }
   | { readonly type: 'analysisDiagnostics'; readonly groups: readonly DiagnosticGroup[]; readonly total: number }
   | { readonly type: 'autoFitSample'; readonly requestId: number; readonly rows: readonly RawRowDto[] }
@@ -384,9 +384,9 @@ export type ToWebviewMessage =
   | { readonly type: 'signalCatalog'; readonly requestId: number; readonly definitions: readonly SignalDefinition[]; readonly groups: readonly SignalGroupDto[]; /** The Signals this log has samples of. Lists show only these (and what is already chosen). */ readonly measuredIds?: readonly string[]; /** True when the view settings are shared in a group (the workspace root included), where Signals another log has may be wanted too. */ readonly unmeasuredOption?: boolean }
   | { readonly type: 'signalTablePage'; readonly requestId: number; readonly offset: number; readonly total: number; readonly generation: number; readonly rows: readonly SignalTableRowDto[]; /** Every row's count, while a condition shows only some. */ readonly unfiltered?: number }
   | { readonly type: 'signalTableSample'; readonly requestId: number; readonly rows: readonly SignalTableRowDto[] }
-  | { readonly type: 'frameTiming'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly FrameTimingRowDto[] }
-  | { readonly type: 'frameIntervals'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly data: FrameIntervalsDto; readonly items: readonly FrameIntervalsDto[] }
-  | { readonly type: 'distribution'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly DistributionRowDto[] }
-  | { readonly type: 'stateTimeline'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly StateRowDto[] }
+  | { readonly type: 'frameTiming'; readonly requestId: number; readonly elapsedMs?: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly FrameTimingRowDto[] }
+  | { readonly type: 'frameIntervals'; readonly requestId: number; readonly elapsedMs?: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly data: FrameIntervalsDto; readonly items: readonly FrameIntervalsDto[] }
+  | { readonly type: 'distribution'; readonly requestId: number; readonly elapsedMs?: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly DistributionRowDto[] }
+  | { readonly type: 'stateTimeline'; readonly requestId: number; readonly elapsedMs?: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly rows: readonly StateRowDto[] }
   | { readonly type: 'signalSeries'; readonly requestId: number; readonly fullRange?: { readonly start: number; readonly end: number }; readonly series: readonly SignalSeriesDto[] }
-  | { readonly type: 'trajectoryData'; readonly requestId: number; readonly tracks: readonly TrajectoryData[] };
+  | { readonly type: 'trajectoryData'; readonly requestId: number; readonly elapsedMs?: number; readonly tracks: readonly TrajectoryData[] };

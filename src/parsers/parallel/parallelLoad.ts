@@ -107,7 +107,8 @@ class LogWorkerPool {
   }
 
   private spawn(): Slot {
-    const worker = new Worker(parallelLoadSettings.workerScript);
+    // Without the extension host's own options: a debugger starts it with --inspect-brk, which would keep each worker waiting.
+    const worker = new Worker(parallelLoadSettings.workerScript, { execArgv: [] });
     const slot: Slot = { worker, busy: 0, jobs: new Set() };
     worker.unref();
     worker.on('message', (message: { id: number; result?: unknown; error?: string; partial?: unknown }) => {

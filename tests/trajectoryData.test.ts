@@ -122,6 +122,10 @@ test('received frames with omitted multiplexed values separate GNSS segments and
     const axis = { id: 'drive', x: id('Longitude'), y: id('Latitude') };
     const colorId = id('AngularRateZ');
     const request: TrajectoryDataRequest = { axes: [axis], coordinates: 'gnss', color: { mode: 'state', signalId: colorId } };
+    // While the log is read, a screen gets the points so far; they are not kept as the log's.
+    const inner = document as unknown as { parsing: boolean; trajectoryCache?: unknown; servedMs: number }; inner.parsing = true; inner.servedMs = 0; const cost = { elapsedMs: 0 };
+    assert.ok(await document.trajectoryData(request, undefined, undefined, { whileLoading: true, cost }));
+    assert.equal(inner.trajectoryCache, undefined); assert.ok(cost.elapsedMs > 0); assert.equal(inner.servedMs, 0, 'progress for the other views is not held back'); inner.parsing = false;
     const result = await document.trajectoryData(request); assert.ok(result);
     const [track] = result;
     assert.deepEqual(track.points.map(point => point.colorValue), [-2, -2, undefined, 3, 3]);

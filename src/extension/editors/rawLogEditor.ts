@@ -34,6 +34,9 @@ class ReopenDocument implements vscode.CustomDocument {
   dispose(): void { /* nothing was read */ }
 }
 
+/** Collects what an update asked for while the log loads takes to calculate; the answer tells it, so the screen can ask less often. */
+function liveCost(live: boolean | undefined): { elapsedMs: number } | undefined { return live ? { elapsedMs: 0 } : undefined; }
+
 export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider<RawLogDocument | ReopenDocument> {
   private readonly warnedPlugins = new Set<string>();
   constructor(
@@ -97,7 +100,7 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       else if (update.type === 'e2e') void send({ type: 'e2eChanged' });
       else if (update.type === 'busEvents') void send({ type: 'busEvents', ...document.busEventList() });
       else {
-        void send({ type: 'parseComplete', cancelled: update.summary.cancelled, frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues, timeEnd: document.timeEnd });
+        void send({ type: 'parseComplete', cancelled: update.summary.cancelled, ...(document.readError ? { failed: true } : {}), frames: update.summary.framesParsed, diagnostics: update.summary.diagnostics, channels: document.channelValues, timeEnd: document.timeEnd });
         void send({ type: 'definitionsChanged' });
       }
     });
@@ -261,30 +264,31 @@ export class RawLogEditorProvider implements vscode.CustomReadonlyEditorProvider
       } else if (message.type === 'timelineRangeRequest') {
         void send({ type: 'timelineRange', requestId: message.requestId, range: document.timelineRange });
       } else if (message.type === 'frameTimingRequest') {
-        const result = document.frameTiming(message.range, message.bins, message.maxTimes);
-        void send({ type: 'frameTiming', requestId: message.requestId, fullRange: result.range, rows: result.rows });
+        const cost = liveCost(message.live); const result = document.frameTiming(message.range, message.bins, message.maxTimes, cost);
+        void send({ type: 'frameTiming', requestId: message.requestId, ...cost, fullRange: result.range, rows: result.rows });
       } else if (message.type === 'frameIntervalRequest') {
         // One answer per CAN ID asked for; a new view (no CAN ID yet) gets the one the log suggests. An unknown CAN ID falls back to that one too.
         // A view whose CAN IDs were all taken off shows none, but still lists what there is to choose.
-        const none = message.keys?.length === 0; const results = (none ? [undefined] : message.keys ?? [message.key]).map((key) => document.frameIntervals(key, message.range, message.buckets, message.maxPoints));
+        const cost = liveCost(message.live); const none = message.keys?.length === 0; const results = (none ? [undefined] : message.keys ?? [message.key]).map((key) => document.frameIntervals(key, message.range, message.buckets, message.maxPoints, cost));
         const items = none ? [] : results.map((result) => result.data).filter((item, index, all) => item.key !== undefined && all.findIndex((other) => other.key === item.key) === index);
-        void send({ type: 'frameIntervals', requestId: message.requestId, fullRange: results[0].range, data: results[0].data, items });
+        void send({ type: 'frameIntervals', requestId: message.requestId, ...cost, fullRange: results[0].range, data: results[0].data, items });
       } else if (message.type === 'distributionRequest') {
-        const result = document.distribution(message.selectedIds, message.range, message.bins);
-        void send({ type: 'distribution', requestId: message.requestId, fullRange: result.range, rows: result.rows });
+        const cost = liveCost(message.live); const result = document.distribution(message.selectedIds, message.range, message.bins, cost);
+        void send({ type: 'distribution', requestId: message.requestId, ...cost, fullRange: result.range, rows: result.rows });
       } else if (message.type === 'stateTimelineRequest') {
-        const result = document.stateTimeline(message.selectedIds, message.range, message.bins, message.maxRuns);
-        void send({ type: 'stateTimeline', requestId: message.requestId, fullRange: result.range, rows: result.rows });
+        const cost = liveCost(message.live); const result = document.stateTimeline(message.selectedIds, message.range, message.bins, message.maxRuns, cost);
+        void send({ type: 'stateTimeline', requestId: message.requestId, ...cost, fullRange: result.range, rows: result.rows });
       } else if (message.type === 'signalSeriesRequest') {
         const result = document.signalSeries(message.selectedIds, message.range, message.maxPoints, message.joined === true);
         void send({ type: 'signalSeries', requestId: message.requestId, fullRange: result.range, series: result.series.map((series) => ({ ...series, events: series.events ?? [] })) });
       } else if (message.type === 'trajectoryRequest') {
         trajectoryRequests.set(message.viewId, message.requestId);
         const stopped = () => panelDisposed || trajectoryRequests.get(message.viewId) !== message.requestId;
-        void document.trajectoryData(message.request, undefined, stopped).then(tracks => {
+        const cost = liveCost(message.live);
+        void document.trajectoryData(message.request, undefined, stopped, { whileLoading: true, cost }).then(tracks => {
           if (stopped()) return;
           trajectoryRequests.delete(message.viewId);
-          if (tracks) void send({ type: 'trajectoryData', requestId: message.requestId, tracks });
+          if (tracks) void send({ type: 'trajectoryData', requestId: message.requestId, ...cost, tracks });
         });
       } else if (message.type === 'cancelAnalysis') {
         document.cancelAnalysis();

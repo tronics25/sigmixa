@@ -43,6 +43,8 @@ export class FrameTimingView {
   private pending = 0;
   private stale = false;
   private loaded = false;
+  /** What is shown is only what had been read so far: it is drawn, but not exported, and nothing found in it is not "none". */
+  private partial = false;
   private drawScheduled = false;
   private gapCursor = -1;
   private e2eCursor = -1;
@@ -75,6 +77,8 @@ export class FrameTimingView {
   dispose(): void { this.hide(); this.tip.remove(); this.lifetime.abort(); this.resizeObserver?.disconnect(); for (const stop of this.unsubscribe) stop(); }
   show(): void { this.visible = true; this.request(); this.draw(); }
   hide(): void { this.visible = false; this.tip.hidden = true; }
+  /** Asks for what has been read so far while the log loads; false when there is nothing to ask or an answer is awaited. */
+  refresh(): boolean { if (!this.visible || this.pending) return false; this.request(); return true; }
   isPlotTarget(event: MouseEvent): boolean { return event.target === this.canvas; }
   revealOption(): void { /* The settings list every CAN ID; there is nothing to scroll to. */ }
   setLegendLead(lead: HTMLElement): void { this.legendLead = lead; this.renderLegend(); }
@@ -87,8 +91,8 @@ export class FrameTimingView {
     if (this.selection.handle(message)) return;
     if (message.type === 'frameTiming') {
       if (message.requestId !== this.pending) return;
-      this.pending = 0; this.loaded = true; this.rows = message.rows; this.fullRange = message.fullRange; this.dataRange = this.pendingRange ?? message.fullRange;
-      this.viewRange = clampRange(this.timeline.viewRange ?? this.viewRange, this.fullRange) ?? this.fullRange;
+      this.pending = 0; this.loaded = true; this.partial = this.timeline.loading; this.rows = message.rows; this.fullRange = message.fullRange; this.dataRange = this.pendingRange ?? message.fullRange;
+      this.viewRange = clampRange(this.timeline.viewRange, this.fullRange) ?? this.fullRange;
       this.renderLegend(); this.renderOptions(); this.draw();
       if (this.stale) this.request();
     } else if (message.type === 'parseComplete' || message.type === 'analysisComplete' || message.type === 'e2eChanged') { if (this.visible) this.request(); }
@@ -106,7 +110,7 @@ export class FrameTimingView {
     if (this.pending) { this.stale = true; return; }
     this.stale = false; const { plotWidth } = this.geometry(Math.max(1, this.canvas.parentElement!.clientWidth));
     this.pending = ++this.counter; this.pendingRange = this.timeline.viewRange && { ...this.timeline.viewRange };
-    this.post({ type: 'frameTimingRequest', requestId: this.pending, range: this.pendingRange, bins: Math.ceil(plotWidth / SLICE_WIDTH), maxTimes: Math.floor(plotWidth / LINE_SPACING) });
+    this.post({ type: 'frameTimingRequest', requestId: this.pending, live: this.timeline.loading || undefined, range: this.pendingRange, bins: Math.ceil(plotWidth / SLICE_WIDTH), maxTimes: Math.floor(plotWidth / LINE_SPACING) });
   }
   /** Shows a span at once from what is held, and asks for its own frames behind. */
   private showSpan(range: Range | undefined): void { this.viewRange = range && { ...range }; this.scheduleDraw(); this.request(); }
@@ -175,7 +179,7 @@ export class FrameTimingView {
     const lead = this.legendLead as HTMLInputElement | undefined; const editing = !!lead && document.activeElement === lead; const caret = editing ? [lead!.selectionStart, lead!.selectionEnd] as const : undefined;
     this.legend.replaceChildren(); if (lead) this.legend.append(lead);
     const rows = this.shownRows(); const gapCount = rows.reduce((sum, row) => sum + row.gapCount, 0);
-    if (this.loaded) {
+    if (this.loaded && !(this.partial && !this.rows.length)) {
       const summary = document.createElement('span'); summary.className = 'frame-timing-summary muted'; summary.textContent = t(`${rows.length} CAN ID(s)`, `CAN ID ${rows.length}件`); this.legend.append(summary);
     }
     if (gapCount) {
@@ -192,7 +196,7 @@ export class FrameTimingView {
     if (editing) { lead!.focus(); if (caret?.[0] !== null && caret?.[0] !== undefined) lead!.setSelectionRange(caret[0], caret[1]); }
     this.onCardState?.({ inlineTitle: !!lead, noData: false });
   }
-  private renderOptions(): void { this.canIds?.setIds(this.rows.map((row) => ({ key: row.key, canId: row.canId, name: row.name }))); }
+  private renderOptions(): void { const ids = this.rows.map((row) => ({ key: row.key, canId: row.canId, name: row.name })); if (this.partial) this.canIds?.growIds(ids); else this.canIds?.setIds(ids); }
   private scheduleDraw(): void { if (this.drawScheduled) return; this.drawScheduled = true; requestAnimationFrame(() => { this.drawScheduled = false; if (this.visible) this.draw(); }); }
   private draw(): void {
     if (!this.visible) return; const width = Math.max(1, this.canvas.parentElement!.clientWidth); const rows = this.shownRows();
@@ -200,7 +204,7 @@ export class FrameTimingView {
     if (this.canvas.width !== Math.round(width * ratio) || this.canvas.height !== Math.round(height * ratio)) { this.canvas.width = Math.round(width * ratio); this.canvas.height = Math.round(height * ratio); this.canvas.style.width = `${width}px`; this.canvas.style.height = `${height}px`; }
     const context = this.canvas.getContext('2d'); if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, width, height);
-    if (!rows.length || !this.viewRange) { context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.textBaseline = 'middle'; context.fillText(this.loaded ? t('This log has no CAN frames.', 'このログにCANフレームはありません。') : t('Loading…', '読み込み中…'), 24, TOP + ROW_HEIGHT / 2); return; }
+    if (!rows.length || !this.viewRange) { context.font = '12px sans-serif'; context.fillStyle = css('--vscode-descriptionForeground', '#888'); context.textBaseline = 'middle'; context.fillText(this.loaded && !(this.partial && !this.rows.length) ? t('This log has no CAN frames.', 'このログにCANフレームはありません。') : t('Loading…', '読み込み中…'), 24, TOP + ROW_HEIGHT / 2); return; }
     this.paint(context, width, rows, true);
   }
 
@@ -213,7 +217,7 @@ export class FrameTimingView {
 
   /** This view as an export image; `heading` is the title written on it. */
   renderImage(heading = 'SigMixa · Frame timing', width = 1600): SheetImage | undefined {
-    const rows = this.shownRows(); if (!rows.length || !this.viewRange) return undefined;
+    const rows = this.shownRows(); if (this.partial || !rows.length || !this.viewRange) return undefined;
     const header = 44; const height = header + timingHeight(rows.length, timingRowHeight(rows)) + 8;
     const paintAll = (context: ChartContext) => {
       context.fillStyle = css('--vscode-editor-background', '#1e1e1e'); context.fillRect(0, 0, width, height);
