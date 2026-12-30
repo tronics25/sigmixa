@@ -31,3 +31,14 @@ export function withFreeId(frame: ManualFrameDefinition, others: readonly Manual
   for (let step = 1; step < count; step++) { const canId = (frame.canId + step) % count; if (!ids.has(canId)) return { ...frame, canId }; }
   return undefined;
 }
+
+/** Besides what it is matched by, the settings of an override that are those of the Frame above: fixed in the group, and following it. */
+const FOLLOWED_FIELDS = ['name'] as const satisfies readonly (keyof ManualFrameDefinition)[];
+/** Everything an override has from the Frame above, to tell whether it changed. */
+export function followedText(frame: ManualFrameDefinition): string { return JSON.stringify([identityText(frame), ...FOLLOWED_FIELDS.map((field) => frame[field] ?? null)]); }
+/** The Frame with what an override has from the Frame above as `from` has it; with `before`, only what differs from that. */
+export function withFollowedOf(frame: ManualFrameDefinition, from: ManualFrameDefinition, before?: ManualFrameDefinition): ManualFrameDefinition {
+  const next = before && identityText(before) === identityText(from) ? frame : withIdentityOf(frame, from);
+  const fields = FOLLOWED_FIELDS.filter((field) => (!before || JSON.stringify(before[field]) !== JSON.stringify(from[field])) && next[field] !== from[field]);
+  return fields.length ? { ...next, ...Object.fromEntries(fields.map((field) => [field, from[field]])) } : next;
+}

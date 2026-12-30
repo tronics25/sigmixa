@@ -5,6 +5,9 @@ import { CURRENT_PROJECT_SCHEMA_VERSION, emptyProject, migrateProject, parseProj
 import { clipViewKey, composeWorkspace, addedLogsOf, isAddedOnlyLogFileName, GROUP_VIEW_KEY, LEVEL_DIRECTORY, LEVEL_FILE, locationLevel, logViewKey, parseLogViewKey, splitWorkspace, type LevelFile, type WorkspaceLog } from '../../core/project/folderLevels';
 import { findClip, type ClipRef, type LogMove } from '../../core/project/clipIdentity';
 import { separateSharedSignals } from '../../core/project/analysisGroups';
+import { newFrameConflicts } from '../../core/project/networkConflicts';
+import { followOverrides } from '../../core/project/overrideFollow';
+import { conflictText } from '../frame-editor/networkText';
 import { projectNetworks } from '../../core/project/networks';
 import { decodeProjection } from '../../core/manual/manualDefinition';
 import { sourceSignature } from '../../core/project/analysisDelta';
@@ -111,8 +114,11 @@ export class ProjectStore implements vscode.Disposable {
       // A level file changed on disk since it was read (another window, a sync, a script) is read again first, so the
       // change is applied on top of it instead of overwriting it.
       const root = this.root(); if (root && await this.changedOnDisk()) await this.read(root);
+      const changed = migrateProject(mutator(this.project)); const followed = followOverrides(this.project, changed);
+      // The pages check this first; a change from elsewhere (a DBC) is refused here, before anything is written.
+      const [conflict] = followed === changed ? [] : newFrameConflicts(changed, followed); if (conflict) throw new Error(conflictText(conflict, (id) => this.placeLabel(id) ?? id));
       // Two Frames that apply in one group never write into one Signal, whatever was changed.
-      result = separateSharedSignals(migrateProject(mutator(this.project)));
+      result = separateSharedSignals(followed);
       await this.write(result);
       this.setCurrent(result);
     });

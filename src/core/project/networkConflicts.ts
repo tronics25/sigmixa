@@ -2,6 +2,7 @@ import { frameIdText } from '../frame/frameTags';
 import { j1939Pgn, j1939Sources, matchesByPgn, nodeAddresses, sourcesOverlap } from '../frame/j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 import { frameKey, groupChain, resolveGroupProject } from './analysisGroups';
+import { followOverrides } from './overrideFollow';
 import { networkOf, networksMeet, projectNetworks, type ProjectNetwork } from './networks';
 import type { SigMixaProject } from './schema';
 
@@ -47,9 +48,9 @@ export function frameConflicts(project: SigMixaProject): FrameConflict[] {
 
 /** What a conflict is told by in the project before and after a change. */
 export const conflictKey = (conflict: FrameConflict) => JSON.stringify([conflict.kind, conflict.place, ...conflict.frames.map((frame) => frame.id).sort()]);
-/** The conflicts a change makes: those already there are left to be put right one by one. */
+/** The conflicts a change makes, also through the overrides that follow it: those already there are left to be put right one by one. */
 export function newFrameConflicts(before: SigMixaProject, after: SigMixaProject): FrameConflict[] {
-  const next = frameConflicts(after); if (!next.length) return next;
+  const next = frameConflicts(followOverrides(before, after)); if (!next.length) return next;
   const known = new Set(frameConflicts(before).map(conflictKey)); return next.filter((conflict) => !known.has(conflictKey(conflict)));
 }
 

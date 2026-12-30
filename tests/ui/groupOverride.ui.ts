@@ -60,13 +60,17 @@ test('the ID of a Frame above is asked about before anything is saved: No puts t
     const field = page.locator('.signal-row').nth(1).getByRole('textbox').first(); await field.fill('Pedal_Local'); await field.press('Tab'); await harness.waitFor(() => now().signals.some((item) => item.name === 'Pedal_Local'), 'the Signal renamed');
     assert.equal(await relation(group, above.name), `${above.name} を上書き`); assert.equal(savedProject(harness).frames.find((frame) => frame.id === above.id)!.signals[1].name, above.signals[1].name);
 
-    // The one above moves to another ID: the group's Frame stays, is free again, and has Signals of its own.
-    const parent = await editorAfter(harness, () => harness.execute('sigmixa.openFrame', above.id)); await id(parent).fill('3F1'); await id(parent).press('Tab');
-    await harness.waitFor(() => savedProject(harness).frames.find((frame) => frame.id === above.id)?.canId === 0x3f1, 'the Frame above saved'); await until(async () => !(await id(page).isDisabled()), 'free again');
-    const parentIds = new Set(savedProject(harness).frames.find((frame) => frame.id === above.id)!.signals.map((item) => item.id)); assert.equal(now().signals.some((item) => parentIds.has(item.id)), false); assert.equal(await parent.locator('.diagnostics').count(), 0);
-    const kept = now().signals.map((item) => item.id); await nameField(page).fill('Own name'); await nameField(page).press('Tab'); await harness.waitFor(() => now().name === 'Own name', 'its name edited'); assert.deepEqual(now().signals.map((item) => item.id), kept);
-    // Back above: an override again, without a question.
-    const count = asked().length; await id(parent).fill('300'); await id(parent).press('Tab'); await until(() => id(page).isDisabled(), 'fixed again'); assert.equal(asked().length, count); assert.equal(now().name, 'Own name');
+    // The one above gets another ID and name: the override goes with it, in the open page too, and keeps its Signals.
+    const parent = await editorAfter(harness, () => harness.execute('sigmixa.openFrame', above.id)); const saved = () => savedProject(harness).frames.find((frame) => frame.id === above.id); const kept = now().signals; const count = asked().length;
+    await id(parent).fill('3F1'); await id(parent).press('Tab'); await until(async () => await id(page).inputValue() === '3F1', 'the ID followed'); assert.equal(saved()?.canId, 0x3f1); assert.equal(now().canId, '3F1'); assert.equal(await id(page).isDisabled(), true); assert.deepEqual(now().signals, kept);
+    await nameField(parent).fill('Brake 2'); await nameField(parent).press('Tab'); await until(async () => await nameField(page).inputValue() === 'Brake 2', 'the name followed'); assert.equal(await relation(group, 'Brake 2'), 'Brake 2 を上書き'); assert.equal(now().signals.some((item) => item.name === 'Pedal_Local'), true); await picture(page, 'followed');
+    // Undone above, step by step: the override goes back too.
+    await parent.locator('.definition-page-title').click(); await parent.keyboard.press('ControlOrMeta+z'); await until(async () => await nameField(page).inputValue() === above.name, 'the name back'); await parent.keyboard.press('ControlOrMeta+z'); await until(async () => await id(page).inputValue() === '300', 'the ID back'); await harness.waitFor(() => now().canId === '300' && now().name === above.name, 'both saved'); assert.deepEqual(now().signals, kept);
+    // An ID the group has already: the change above is not saved, and the reason names the group.
+    await id(parent).fill('2B0'); await id(parent).press('Tab'); await parent.locator('.diagnostics').waitFor(); assert.match(await parent.locator('.diagnostics').innerText(), /city-drive.*2B0.*Drive Status/); assert.equal(await id(parent).getAttribute('aria-invalid'), 'true'); await harness.settle(500); assert.deepEqual([saved()?.canId, now().canId], [0x300, '300']); await picture(parent, 'followed-conflict');
+    await id(parent).fill('300'); await id(parent).press('Tab'); await until(async () => await parent.locator('.diagnostics').count() === 0, 'saved again');
+    // Deleted above: nothing to follow any more, so the Frame is free.
+    host.answer = (question) => question.kind === 'warning' ? '削除' : undefined; await harness.execute('sigmixa.deleteFrame', above.id); await until(async () => !(await id(page).isDisabled()), 'free'); await nameField(page).fill('Own name'); await nameField(page).press('Tab'); await harness.waitFor(() => now().name === 'Own name', 'its name edited'); assert.deepEqual([saved(), now().canId, now().signals], [undefined, '300', kept]); assert.equal(asked().length, count);
   });
 });
 

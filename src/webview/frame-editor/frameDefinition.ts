@@ -33,7 +33,7 @@ import { bindColumnHover, bindDefinitionHeading, widthToFit } from '../shared/ta
 import { DESIGN_TOKENS } from '../shared/designTokens';
 import { iconButton as styleIconButton } from '../shared/iconButton';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
-import { identityText, withIdentityOf } from '../../core/frame/frameIdentity';
+import { followedText, identityText, withIdentityOf, withFollowedOf } from '../../core/frame/frameIdentity';
 import {
   mapSignalIds,
   createManualSignal,
@@ -1499,6 +1499,9 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
   } else if (message.type === 'identityRefused' && frame) {
     const refused = identityText(message.refused); const back = (item: ManualFrameDefinition): ManualFrameDefinition => identityText(item) === refused ? withIdentityOf(item, message.frame) : item;
     loaded = message.loaded; baseTags = savedTags; frame = back(frame); history.map(back); changed(false); render();
+  } else if (message.type === 'followed' && frame) {
+    const follow = (item: ManualFrameDefinition): ManualFrameDefinition => withFollowedOf(item, message.frame);
+    baseNetwork = message.frame.networkId; frame = follow(frame); history.map(follow); render();
   } else if (message.type === 'signalIds' && frame) {
     const own = (item: ManualFrameDefinition): ManualFrameDefinition => mapSignalIds(item, (id) => message.ids[id] ?? id);
     frame = own(frame); history.map(own); render();
@@ -1542,7 +1545,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
   }
   else if (message.type === 'saveResult') { if (!message.saved) baseTags = savedTags; if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
-      const held = !!frame && (identityText(frame) !== identityText(message.frame) || overrides !== undefined && frame.name !== message.frame.name);
+      const held = !!frame && (overrides === undefined ? identityText(frame) !== identityText(message.frame) : followedText(frame) !== followedText(message.frame));
       frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame); tagField.show(frame.tags ?? []); sendingNode.show(); if (held) render();
     } refreshValidation(); }
 });

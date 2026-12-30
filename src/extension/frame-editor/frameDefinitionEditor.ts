@@ -8,7 +8,7 @@ import { t } from '../i18n';
 import { randomUUID } from 'crypto';
 import * as vscode from 'vscode';
 import type { Diagnostic } from '../../core/diagnostics/diagnostic';
-import { withIdentityOf } from '../../core/frame/frameIdentity';
+import { followedText, withFollowedOf } from '../../core/frame/frameIdentity';
 import { mergeTags, usedTags, withTags } from '../../core/frame/frameTags';
 import { claimedSources } from '../../core/frame/frameSenders';
 import { j1939Pgn, matchesByPgn } from '../../core/frame/j1939';
@@ -36,6 +36,8 @@ interface ShownFrame {
   readonly frameId: string; readonly groupId?: string; tags: string; network?: string;
   /** The name of the Frame above that this one overrides: its ID, network and name are fixed. */
   override?: string;
+  /** What an override has from the Frame above, as saved. */
+  followed: string;
   signalIds: readonly string[];
   /** Counts the times the page was given its Frame anew: a save it sent before that is of the earlier state, and left out. */
   loaded: number;
@@ -80,6 +82,9 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       if (moved && this.frames(item.groupId).some((entry) => entry.id === moved)) { panel.dispose(); this.open(moved, undefined, item.groupId, true); continue; }
       const frame = this.awaitingReady.has(panel) ? undefined : this.frames(item.groupId).find((entry) => entry.id === item.frameId); if (!frame) continue;
       if (frame.networkId !== item.network) { item.network = frame.networkId; void this.send(panel, { type: 'network', networkId: frame.networkId }); }
+      // An override cannot be given another ID or name on its page: it followed the Frame above.
+      const followed = followedText(frame); if (followed !== item.followed && item.override !== undefined) { panel.title = frame.name; void this.send(panel, { type: 'followed', frame }); }
+      item.followed = followed;
       const override = this.overriddenName(frame, item.groupId); if (override !== item.override) { item.override = override; void this.send(panel, { type: 'override', name: override }); }
       const ids = signalIdsOf(frame); const now = new Set(ids);
       const separated = item.signalIds.filter((id) => !now.has(id) && now.has(ownSignalId(id, frame.id))); item.signalIds = ids;
@@ -91,7 +96,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
 
   private overriddenName(frame: ManualFrameDefinition, groupId: string | undefined): string | undefined { return groupId ? overrideAbove(this.store.current, groupId, frame)?.name : undefined; }
   private initial(panel: vscode.WebviewPanel, frame: ManualFrameDefinition, groupId: string | undefined): Extract<FrameEditorToWebview, { type: 'init' }> {
-    const item = this.shown.get(panel)!; item.loaded++; item.override = this.overriddenName(frame, groupId); item.signalIds = signalIdsOf(frame);
+    const item = this.shown.get(panel)!; item.loaded++; item.override = this.overriddenName(frame, groupId); item.signalIds = signalIdsOf(frame); item.followed = followedText(frame);
     return { type: 'init', ...this.properties(), loaded: item.loaded, override: item.override, knownTags: this.knownTags(), frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() };
   }
 
@@ -181,7 +186,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', frame.name, { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
-    this.awaitingReady.add(panel); this.shown.set(panel, { frameId, groupId, tags: '', network: frame.networkId, signalIds: signalIdsOf(frame), loaded: 0 });
+    this.awaitingReady.add(panel); this.shown.set(panel, { frameId, groupId, tags: '', network: frame.networkId, signalIds: signalIdsOf(frame), followed: followedText(frame), loaded: 0 });
     panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); this.shown.delete(panel); });
     panel.onDidChangeViewState(({ webviewPanel }) => {
       if (webviewPanel.active) void this.send(webviewPanel, { type: 'sortSignals', ...this.properties() });
@@ -229,7 +234,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     if (!current) return;
     // An override keeps the ID and the name it has: they say what it overrides.
     const fixed = !!groupId && !!overrideAbove(this.store.current, groupId, current);
-    const hold = (item: ManualFrameDefinition, stored: ManualFrameDefinition) => fixed ? { ...withIdentityOf(item, stored), name: stored.name } : item;
+    const hold = (item: ManualFrameDefinition, stored: ManualFrameDefinition) => fixed ? withFollowedOf(item, stored) : item;
     let copied = false;
     const currentIdentity = () => this.identityChanges.slice(identityRevision ?? 0).reduce(updateFrameIdentity, candidate);
     let frame = normalizeFrameDefinition({ ...hold(currentIdentity(), current), id: frameId, origin: current.origin });
@@ -244,13 +249,13 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       const diagnostics: Diagnostic[] = [...validateFrameDefinition(frame).diagnostics];
       if (Number.isInteger(frame.canId)) {
         const next = apply(this.store.current); const mine = (items: ReturnType<typeof frameConflicts>) => items.filter((item) => item.frames.some((entry) => entry.id === frameId));
-        // At its own level any double definition is refused; elsewhere only one that this change makes.
-        const found = [...mine(frameConflicts(next)).filter((item) => item.place === groupId), ...mine(newFrameConflicts(this.store.current, next))][0];
+        // At its own level any double definition is refused; elsewhere only one that this change makes, also through the overrides that follow it.
+        const found = [...mine(frameConflicts(next)).filter((item) => item.place === groupId), ...newFrameConflicts(this.store.current, next)][0];
         if (found) {
-          const other = found.frames.find((item) => item.id !== frameId) ?? found.frames[0]; const sameNetwork = found.networks[0].id === found.networks[1].id;
-          if (found.kind === 'canId') diagnostics.push({ id: `definition:FRAME_CAN_ID_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_CAN_ID_DUPLICATE', severity: 'error', message: sameNetwork ? `CAN ID is already registered as “${other.name}”.` : conflictText(found, (id) => this.store.placeLabel(id) ?? id) });
+          const other = found.frames.find((item) => item.id !== frameId) ?? found.frames[0]; const here = found.place === groupId && found.networks[0].id === found.networks[1].id;
+          if (found.kind === 'canId') diagnostics.push({ id: `definition:FRAME_CAN_ID_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_CAN_ID_DUPLICATE', severity: 'error', message: here ? `CAN ID is already registered as “${other.name}”.` : conflictText(found, (id) => this.store.placeLabel(id) ?? id) });
           // Two J1939 definitions of one PGN need different sources (one of them may match any source).
-          else diagnostics.push({ id: `definition:FRAME_PGN_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_PGN_DUPLICATE', severity: 'error', message: !sameNetwork ? conflictText(found, (id) => this.store.placeLabel(id) ?? id) : t(`PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} from this source is already registered as “${other.name}”.`, `この送信元の PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} は「${other.name}」として登録済みです。`) });
+          else diagnostics.push({ id: `definition:FRAME_PGN_DUPLICATE:${frameId}`, source: 'definition', code: 'FRAME_PGN_DUPLICATE', severity: 'error', message: !here ? conflictText(found, (id) => this.store.placeLabel(id) ?? id) : t(`PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} from this source is already registered as “${other.name}”.`, `この送信元の PGN ${j1939Pgn(frame.canId).toString(16).toUpperCase()} は「${other.name}」として登録済みです。`) });
         }
         const place = networkOf(projectNetworks(next), frame); const misfit = networkMisfit(frame, place); const before = networkMisfit(current, networkOf(projectNetworks(this.store.current), current));
         if (misfit && misfit !== before) diagnostics.push({ id: `definition:FRAME_NETWORK:${frameId}`, source: 'definition', code: 'FRAME_NETWORK', severity: 'error',

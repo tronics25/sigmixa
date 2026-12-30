@@ -3,6 +3,7 @@ import { DBC_SOURCE_ENCODINGS } from '../dbc/database';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 import { j1939Pgn, matchesByPgn } from '../frame/j1939';
 import { frameKey } from './analysisGroups';
+import { followOverrides } from './overrideFollow';
 import { conflictKey, frameConflicts, newFrameConflicts, type FrameConflict } from './networkConflicts';
 import { compactNetwork, networkFrames, networkMisfit, networkNameKey, networkOf, projectNetworks, withFrameNetwork, withNetworks, type NetworkMisfit, type ProjectNetwork } from './networks';
 import type { SigMixaProject } from './schema';
@@ -75,7 +76,7 @@ export function networkMoves(project: SigMixaProject, frameIds: ReadonlySet<stri
     const misfits = { pgn: 0, fd: 0 }; for (const frame of chosen) { const misfit = networkMisfit(frame, network); if (misfit) misfits[misfit]++; }
     // Nothing moves.
     if (chosen.every((frame) => networkOf(networks, frame) === network)) return { id: network.id, misfits, conflicts: 0 };
-    const moved = moveFramesToNetwork(related, frameIds, network.id); const met = new Set<string>();
+    const moved = followOverrides(related, moveFramesToNetwork(related, frameIds, network.id)); const met = new Set<string>();
     for (const conflict of frameConflicts(moved)) if (!knownConflicts.has(conflictKey(conflict))) met.add(conflict.frames.find((frame) => frameIds.has(frame.id))?.id ?? conflict.frames[0].id);
     return { id: network.id, misfits, conflicts: met.size };
   });

@@ -24,7 +24,7 @@ async function rows(project: SigMixaProject, groupId: string, file: string, cond
   } finally { doc.dispose(); }
 }
 
-test('a log of the group: the override decodes it, names and Signal IDs are found as before, and nothing mixes once the Frame above has another ID', async () => {
+test('a log of the group: the override decodes it, names and Signal IDs are found as before, and its ID follows the Frame above', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-override-')); const file = path.join(root, 'A/run.asc');
   const frame = (id: string, lsb: number) => ({ id, canId: '300', name: 'Brake', frameLength: 8, signals: [{ id: 'sig-pressure', name: 'Pressure', unit: '', byteOffset: 0, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'little', conversion: { type: 'scale-offset', lsb, lsbText: String(lsb), offset: 0 } }],
     derivedSignals: [{ id: 'sig-double', name: 'Double', unit: '', operation: { type: 'expression', expression: '[Pressure] * 2' } }] });
@@ -36,11 +36,22 @@ test('a log of the group: the override decodes it, names and Signal IDs are foun
     const all = await rows(project, groupId, file); assert.match(all[0], /Pressure=20\b.*Double=40\b/); assert.doesNotMatch(all[1], /Pressure/); assert.match(all[2], /Pressure=50\b.*Double=100\b/);
     assert.equal((await rows(project, groupId, file, '[Pressure] > 30')).length, 1); assert.equal((await rows(project, groupId, file, '[Double] == 40')).length, 1);
 
-    await store.update((current) => ({ ...current, frames: current.frames.map((item) => ({ ...item, canId: 0x301 })) }));
-    const next = store.current; const both = resolveGroupProject(next, groupId).frames; assert.equal(new Set(both.flatMap((item) => [...item.signals, ...item.derivedSignals!].map((signal) => signal.id))).size, 4, 'no ID in two Frames');
-    assert.equal(next.frames[0].signals[0].id, 'sig-pressure', 'the one above keeps its own');
+    // The ID above changes: the override follows, still found by the same Signal IDs, and both files are written.
+    const above = project.frames[0]; const change = (canId: number, name: string) => store.update((current) => ({ ...current, frames: current.frames.map((item) => ({ ...item, canId, name })) }));
+    await change(0x301, 'Brake 2'); const own = resolveGroupProject(store.current, groupId).frames; assert.deepEqual(own.map((item) => [item.id, item.canId, item.name, item.signals[0].id]), [['mine', 0x301, 'Brake 2', 'sig-pressure']]);
+    const moved = await rows(store.current, groupId, file); assert.doesNotMatch(moved[0], /Pressure/); assert.match(moved[1], /Pressure=30\b.*Double=60\b/); assert.equal((await rows(store.current, groupId, file, '[Pressure] == 30')).length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'A/.sigmixa/project.json'), 'utf8')).frames[0].canId, '301');
+    await change(above.canId, above.name); const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value)); assert.deepEqual(plain(resolveGroupProject(store.current, groupId).frames), plain(resolveGroupProject(project, groupId).frames), 'and back');
+
+    // Changed into an ID the group has already: refused as a whole, nothing is written.
+    await store.update((current) => ({ ...current, analysisGroups: current.analysisGroups!.map((group) => ({ ...group, frames: [...group.frames, { ...group.frames[0], id: 'other', name: 'Other', canId: 0x305, signals: [], derivedSignals: [] }] })) }));
+    const stored = fs.readFileSync(path.join(root, '.sigmixa/project.json'), 'utf8'); await assert.rejects(change(0x305, 'Brake'), /A.*305.*Other/); assert.equal(fs.readFileSync(path.join(root, '.sigmixa/project.json'), 'utf8'), stored); assert.equal(store.current.frames[0].canId, 0x300);
+
+    // Two Frames that apply together never share a Signal ID: a part of the group's definitions made elsewhere.
+    fs.writeFileSync(path.join(root, '.sigmixa/project.json'), stored.replace('"canId": "300"', '"canId": "301"')); await store.load();
+    const next = store.current; const both = resolveGroupProject(next, groupId).frames.filter((item) => item.signals.length); assert.equal(new Set(both.flatMap((item) => [...item.signals, ...item.derivedSignals!].map((signal) => signal.id))).size, 4, 'no ID in two Frames');
     const split = await rows(next, groupId, file); assert.match(split[0], /Pressure=20\b.*Double=40\b/); assert.match(split[1], /Pressure=3\b.*Double=6\b/); assert.match(split[2], /Pressure=50\b.*Double=100\b/);
-    const again = await open(root).load(); assert.deepEqual(resolveGroupProject(again, groupId).frames, both, 'the same after a restart');
+    const again = await open(root).load(); assert.deepEqual(resolveGroupProject(again, groupId).frames.filter((item) => item.signals.length), both, 'the same after a restart');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
