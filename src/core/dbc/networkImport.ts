@@ -1,8 +1,8 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
 import { claimedSources, otherClaims, withDefaultSources } from '../frame/frameSenders';
-import { chosenSources, j1939Pgn, j1939SourceAddress, j1939Sources, matchesByPgn, nodeAddresses, usesJ1939 } from '../frame/j1939';
+import { chosenSources, j1939MatchKey, j1939SourceAddress, j1939Sources, matchesByPgn, nodeAddresses, usesJ1939 } from '../frame/j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
-import { overrideKey } from '../project/analysisGroups';
+import { placeKey } from '../project/analysisGroups';
 import { newFrameConflicts } from '../project/networkConflicts';
 import { changedCanIds, followNodeAddresses } from '../project/nodeSources';
 import { busTypeAllowsFd, busTypeOf, compactNetwork, freeNetworkName, isFdFrame, isInitialNetwork, networkFrames, networkMisfit, networkOf, networkValues, projectNetworks, protocolAllowsPgn, protocolOf, splitDatabase, withFrameNetwork, withNetworks, type ProjectNetwork, type SharedDatabase } from '../project/networks';
@@ -56,11 +56,11 @@ export interface DbcImportPlan {
 /** The Frames of a DBC with the source addresses they are matched by, beside `there`, the Frames of the network they are added to. */
 function importedSources(frames: readonly ManualFrameDefinition[], there: readonly ManualFrameDefinition[], nodes: SharedDatabase['nodes']): ManualFrameDefinition[] {
   const own = otherClaims(frames, nodes); const addresses = nodeAddresses(nodes);
-  const byPgn = new Map<number, ManualFrameDefinition[]>(); for (const frame of there) if (matchesByPgn(frame)) byPgn.set(j1939Pgn(frame.canId), [...byPgn.get(j1939Pgn(frame.canId)) ?? [], frame]);
+  const byPgn = new Map<number, ManualFrameDefinition[]>(); for (const frame of there) if (matchesByPgn(frame)) byPgn.set(j1939MatchKey(frame), [...byPgn.get(j1939MatchKey(frame)) ?? [], frame]);
   return frames.map((frame) => {
     if (!matchesByPgn(frame) || chosenSources(frame)) return frame;
     // One that is matched by the imported CAN ID itself is the same Frame: replaced by it, or staying in its place.
-    const others = (byPgn.get(j1939Pgn(frame.canId)) ?? []).filter((item) => !j1939Sources(item, addresses)?.includes(j1939SourceAddress(frame.canId)));
+    const others = (byPgn.get(j1939MatchKey(frame)) ?? []).filter((item) => !j1939Sources(item, addresses)?.includes(j1939SourceAddress(frame.canId)));
     return withDefaultSources(frame, [...own(frame), ...others.flatMap((item) => claimedSources(item, nodes))], nodes);
   });
 }
@@ -122,7 +122,7 @@ const NETWORK_DEFINITION = /^dbc-merge:attribute definition:(?:DBName|BusType|Pr
  * those Frames get IDs with a number (`dbc-n2-s-100`).
  */
 export function withFreeIds(project: SigMixaProject, frames: readonly ManualFrameDefinition[]): ManualFrameDefinition[] {
-  const key = overrideKey(project); const owners = new Map<string, Set<string>>();
+  const key = placeKey(project); const owners = new Map<string, Set<string>>();
   const idsOf = (frame: ManualFrameDefinition) => [frame.id, ...[...frame.signals, ...(frame.derivedSignals ?? [])].map((signal) => signal.id)];
   const own = (frame: ManualFrameDefinition) => { for (const id of idsOf(frame)) owners.set(id, (owners.get(id) ?? new Set()).add(key(frame))); };
   for (const frame of [...project.frames, ...(project.analysisGroups ?? []).flatMap((group) => group.frames)]) own(frame);

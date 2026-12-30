@@ -4,11 +4,9 @@ import { frameSenders, parseSourceAddress, sameSender, senderText, toggleSender,
 import { nodeAddresses, transmittersOf, usesJ1939 } from '../../core/frame/j1939';
 import type { ManualFrameDefinition } from '../../core/manual/manualDefinition';
 import { showActionMenu } from '../shared/contextMenu';
-import { field } from '../shared/definitionField';
-import { setGlyph } from '../shared/glyph';
 import { t } from '../shared/i18n';
 import type { ViewContextAction } from '../shared/viewContextAction';
-import { button, el } from './valueLabelGrid';
+import { menuField } from './menuField';
 
 export interface SenderField {
   readonly element: HTMLElement;
@@ -23,9 +21,7 @@ export interface SenderField {
  */
 export function senderField(frame: () => ManualFrameDefinition | undefined, nodes: () => readonly DbcNode[] | undefined, update: (patch: SenderPatch) => void, fixed: () => boolean = () => false): SenderField {
   const caption = t('Sending node', '送信ノード'); const none = t('Not specified', '指定なし');
-  const open = button('', () => { if (open.getAttribute('aria-expanded') === 'true') return; menu(); }); open.className = 'menu-select'; open.dataset.controlKey = 'frame:senders'; open.setAttribute('aria-haspopup', 'menu'); open.setAttribute('aria-expanded', 'false');
-  const text = el('span'); const arrow = el('span'); setGlyph(arrow, 'chevron-down'); arrow.setAttribute('aria-hidden', 'true'); open.append(text, arrow);
-  const element = field(caption, open); element.classList.add('frame-sender-field');
+  const { element, open, text } = menuField(caption, 'frame:senders', menu); element.classList.add('frame-sender-field');
 
   function show(): void {
     const value = frame(); if (!value) return;
@@ -67,6 +63,5 @@ export function senderField(frame: () => ManualFrameDefinition | undefined, node
     const box = open.getBoundingClientRect();
     showActionMenu([], caption, box.left, box.bottom + 2, open, { trigger: open, section: { title: caption, items, last } });
   }
-  open.addEventListener('keydown', (event) => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open.click(); } });
   return { element, show, markInvalid(invalid) { if (invalid) open.setAttribute('aria-invalid', 'true'); else open.removeAttribute('aria-invalid'); } };
 }

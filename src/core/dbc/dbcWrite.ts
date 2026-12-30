@@ -1,12 +1,12 @@
 import type { Diagnostic } from '../diagnostics/diagnostic';
 import { frameSenders, otherClaims, sameSender, withDefaultSources } from '../frame/frameSenders';
-import { chosenSources, matchesByPgn, sourceAddressText } from '../frame/j1939';
+import { chosenSources, J1939_ANY_SOURCE_ADDRESS, j1939Destination, matchesByPgn, sourceAddressText } from '../frame/j1939';
 import { parseValueLabelRaw, validateFrameDefinition, type DbcAttributes, type DbcAttributeValue, type ManualFrameDefinition, type ManualSignalDefinition } from '../manual/manualDefinition';
 import type { DbcAttributeDefinition, DbcAttributeObjectType, DbcDatabase } from './database';
 import { busTypeAllowsFd } from '../project/networks';
 import { activationModel } from '../manual/frameActivation';
 import {
-  DBC_NAME_LIMIT, FRAME_FORMATS, FRAME_TAGS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_SOURCE, J1939_SOURCES, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
+  DBC_NAME_LIMIT, FRAME_FORMATS, FRAME_TAGS, INDEPENDENT_SIGNALS_ID, INDEPENDENT_SIGNALS_NAME, J1939_DESTINATION, J1939_SOURCE, J1939_SOURCES, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SEND_TYPES, SIGNAL_ACTIVE_WHEN, dbcFrameFormat, dbcDiagnostic, manualStartToDbc, numberText, quoteDbc, sendModeOfDbc, slug,
 } from './dbcText';
 
 export interface DbcExportResult {
@@ -36,7 +36,7 @@ export function frameTables(frame: ManualFrameDefinition): string[] { return fra
 type Definition = { -readonly [K in keyof DbcAttributeDefinition]: DbcAttributeDefinition[K] } & { values?: string[] };
 const SOURCE = 'export.dbc';
 /** Attributes kept as Frame fields; written from those fields. */
-const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE, J1939_SOURCES, FRAME_TAGS]);
+const FRAME_FIELD_ATTRIBUTES = new Set(['GenMsgCycleTime', 'GenMsgSendType', 'VFrameFormat', LONG_SYMBOL.frame, ORIGINAL_NAME, J1939_SOURCE, J1939_SOURCES, J1939_DESTINATION, FRAME_TAGS]);
 const NODE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.node, ORIGINAL_NAME]);
 const SIGNAL_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.signal, ORIGINAL_NAME]);
 const VARIABLE_NAME_ATTRIBUTES = new Set([LONG_SYMBOL.environmentVariable, ORIGINAL_NAME]);
@@ -58,7 +58,10 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
   // Names that are already identifiers keep them: a converted name never takes one of theirs.
   const namer = (names: readonly string[]) => { const reserved = new Set(names.map((name) => name.trim()).filter(isDbcIdentifier)); const fullNames = new Set<string>(); const shortNames = new Set<string>(); return (value: string, fallback: string) => dbcName(value, fullNames, shortNames, fallback, reserved); };
   const frameName = namer(frames.map((frame) => frame.name));
-  for (const frame of frames) {
+  // A DBC has each CAN ID once: beside a Frame of destination 00, one of its PGN for any destination is written with the null address.
+  const forNode00 = new Set(frames.flatMap((frame) => matchesByPgn(frame) && j1939Destination(frame) === 0 ? [frame.canId] : []));
+  for (const item of frames) {
+    const frame = forNode00.has(item.canId) && matchesByPgn(item) && j1939Destination(item) === undefined ? { ...item, canId: (item.canId | J1939_ANY_SOURCE_ADDRESS << 8) >>> 0 } : item;
     const validation = validateFrameDefinition(frame);
     if (!validation.valid) { diagnostics.push(...validation.diagnostics); continue; }
     const dbcId = frame.extended ? frame.canId + 0x80000000 : frame.canId;
@@ -179,6 +182,7 @@ export function exportDbc(frames: readonly ManualFrameDefinition[], database: Db
     // Not where reading this DBC gives the same.
     const sources = chosenSources(frame); const read = sources && frameSenders(withDefaultSources(frame, claimsOf(frame), database.nodes), database.nodes); const now = sources && frameSenders(frame, database.nodes);
     if (sources && !(read!.length === now!.length && now!.every((sender) => read!.some((item) => sameSender(item, sender))))) attributeLine('BO_', `${dbcId}`, J1939_SOURCES, sources.map(({ address, node }) => sourceAddressText(address) + (node === undefined ? '' : ` ${nodeName(node)}`)).join(','), () => ({ name: J1939_SOURCES, objectType: 'BO_', valueType: 'STRING', default: '' }));
+    if (matchesByPgn(frame) && j1939Destination(frame) === 0) attributeLine('BO_', `${dbcId}`, J1939_DESTINATION, '00', () => ({ name: J1939_DESTINATION, objectType: 'BO_', valueType: 'STRING', default: '' }));
     if (frame.tags?.length) attributeLine('BO_', `${dbcId}`, FRAME_TAGS, frame.tags.join(','), () => ({ name: FRAME_TAGS, objectType: 'BO_', valueType: 'STRING', default: '' }));
     for (const signal of frame.signals) {
       const target = `${dbcId} ${signalNames.get(signal.id)}`;

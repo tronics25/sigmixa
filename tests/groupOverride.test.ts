@@ -136,7 +136,9 @@ test('the ID of a Frame is put back as a whole, and a copy gets the next free on
   // The sending node of a Frame with a CAN ID says nothing about what it matches.
   assert.equal(withIdentityOf({ ...before, canId: 0x101, transmitter: 'B' }, before).transmitter, 'B');
   assert.equal(withFreeId(frame('a', 0x100), [frame('b', 0x101), frame('c', 0x102, [], { extended: true })])?.canId, 0x102); assert.equal(withFreeId(frame('a', 0x7ff), [])?.canId, 0);
-  assert.equal(withFreeId(pgn('a', 0x0cf00403, [3]), [pgn('b', 0x18f00500, [0])])?.canId, 0x0cf00603); assert.equal(withFreeId(pgn('a', 0x18ea2100, [0]), [])?.canId, 0x18eb2100);
+  assert.equal(withFreeId(pgn('a', 0x0cf00403, [3]), [pgn('b', 0x18f00500, [0])])?.canId, 0x0cf00603); 
+  // Below F0 the next free one is the next destination: 1801 after 1800. FE is any, as 1800 is.
+  assert.equal(withFreeId(pgn('a', 0x18180000, [0]), [])?.canId, 0x18180100); assert.equal(withFreeId(pgn('a', 0x18180000, [0]), [pgn('b', 0x181801fe, [])])?.canId, 0x18180200); assert.equal(withFreeId(pgn('a', 0x1818fd00, [0]), [])?.canId, 0x1818ff00);
   assert.equal(withFreeId(frame('a', 1), Array.from({ length: 0x800 }, (_, canId) => frame(`${canId}`, canId))), undefined);
 });
 

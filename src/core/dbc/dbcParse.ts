@@ -5,7 +5,7 @@ import { readDbcStatements, type DbcStatement } from './dbcStatements';
 import { activationModel, isMultiplexer } from '../manual/frameActivation';
 import { limitTags } from '../frame/frameTags';
 import {
-  CONSUMED_FRAME_FORMATS, FRAME_TAGS, tagsLimitMessage, frameFormatName, INDEPENDENT_SIGNALS_ID, J1939_SOURCE, J1939_SOURCES, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN, dbcDiagnostic, dbcStartToManual, decodeDbcMessageId, frameKey, sendModeOfDbc, slug, unescapeDbc,
+  CONSUMED_FRAME_FORMATS, FRAME_TAGS, tagsLimitMessage, frameFormatName, INDEPENDENT_SIGNALS_ID, J1939_DESTINATION, J1939_SOURCE, J1939_SOURCES, LONG_SYMBOL, NO_NODE, ORIGINAL_NAME, SIGNAL_ACTIVE_WHEN, dbcDiagnostic, dbcStartToManual, decodeDbcMessageId, frameKey, sendModeOfDbc, slug, unescapeDbc,
 } from './dbcText';
 
 export interface DbcImportResult {
@@ -324,6 +324,7 @@ export function importDbc(source: string, sourceId = 'database.dbc', options: Db
             const sources = value.split(',').flatMap((item) => { const [, address, node] = /^\s*([0-9a-f]{2})(?:\s+(\S+))?\s*$/i.exec(item) ?? []; return address ? [{ address: Number.parseInt(address, 16), ...(node ? { node } : {}) }] : []; });
             if (sources.length) frame.frame.sourceAddresses = sources; break;
           }
+          if (name === J1939_DESTINATION && typeof value === 'string') { if (value.trim() === '00') frame.frame.destinationAddress = 0; break; }
           if (name === FRAME_TAGS && typeof value === 'string') { const { tags, dropped } = limitTags(value.split(',')); if (dropped.length) report(statement, 'DBC_FRAME_TAGS_LIMIT', tagsLimitMessage(frame.frame.name, dropped)); if (tags.length) frame.frame.tags = tags; else delete frame.frame.tags; break; }
           if (name === 'VFrameFormat') { const format = frameFormatName(value, definition); if (format && CONSUMED_FRAME_FORMATS[format]) { frame.format = format; break; } }
           if (isName(name, LONG_SYMBOL.frame, value)) { frameRenames.push([frame, value, name === ORIGINAL_NAME]); break; }

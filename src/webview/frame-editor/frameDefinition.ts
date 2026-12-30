@@ -5,7 +5,7 @@ import { busTypeAllowsFd, busTypeOf, isFdFrame, networkMisfit, protocolAllowsPgn
 import { renameSignalTable, unlinkSignalTable } from '../../core/dbc/valueTableReferences';
 import { updateFrameIdentity } from '../../core/dbc/definitionIdentity';
 import { withAttribute } from '../../core/dbc/attributeEditing';
-import { J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939Priority, j1939SourceAddress, j1939Sources, nodeAddresses, pgnText, usesJ1939 } from '../../core/frame/j1939';
+import { hasDestination, J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Destination, j1939MatchKey, j1939Pgn, j1939Priority, j1939SourceAddress, j1939Sources, nodeAddresses, pgnText, usesJ1939, withDestination } from '../../core/frame/j1939';
 import { withDefaultSources } from '../../core/frame/frameSenders';
 import { frameIdText, frameKind, mergeTags, withTags, type FrameKind } from '../../core/frame/frameTags';
 import { compileFrameCondition, frameActivation, hasAdvancedActivation, isMultiplexer, renameFrameConditionSignal } from '../../core/manual/frameActivation';
@@ -13,6 +13,7 @@ import { parseHexBytes } from '../../core/manual/framePreview';
 import { bitTile, BIT_TILE_STYLES } from './bitTile';
 import { field, headerFields } from '../shared/definitionField';
 import type { FrameNetwork, PropertyCatalog } from '../../extension/frame-editor/frameDefinitionProtocol';
+import { receiverField } from './receiverField';
 import { senderField } from './senderField';
 import { FRAME_TOP_STYLES, frameTagField, layoutFrameTop } from './frameTagField';
 import type { DbcValueTable } from '../../core/dbc/database';
@@ -135,6 +136,9 @@ const tagField = frameTagField(() => knownTags, (tags) => updateFrame({ tags: ta
 /** The nodes that send the Frame, on its card: the same element through every redraw, as its menu stays open. */
 const sendingNode = senderField(() => frame, () => propertyCatalog.nodes, (patch) => { updateFrame(patch); refreshValidation(); }, () => overrides !== undefined && !!frame && usesJ1939(frame));
 fixedByOverride(sendingNode.element, () => !!frame && usesJ1939(frame));
+/** The node a PGN Frame is sent to: its destination address. */
+const receivingNode = receiverField(() => frame, () => propertyCatalog.nodes, (patch) => { updateFrame(patch); render(); }, () => overrides !== undefined);
+fixedByOverride(receivingNode.element);
 function setValueTables(tables: readonly DbcValueTable[] = []): void {
   if (JSON.stringify(tables) === JSON.stringify(valueTables)) return;
   valueTables = tables;
@@ -640,14 +644,17 @@ function identityField(pluginOwned: boolean): HTMLElement | undefined {
     const parsed = /^[0-9a-f]{1,5}$/i.test(text) ? Number.parseInt(text, 16) : Number.NaN;
     if (!(parsed >= 0 && parsed <= 0x3ffff)) { updateFrame({ canId: Number.NaN }); return; }
     const base = frame!.canId; const known = Number.isInteger(base) && frame!.extended;
-    updateFrame({ extended: true, canId: j1939CanId(known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY, parsed, known ? j1939SourceAddress(base) : nodeSource(), known ? base : undefined) });
+    const priority = known ? j1939Priority(base) : J1939_DEFAULT_PRIORITY; const source = known ? j1939SourceAddress(base) : nodeSource();
+    // Below F0 the low byte is the destination: 1801 is PGN 1800 to 01, and 1800 leaves the destination as it is.
+    const typed = parsed & 0xff; const destination = !hasDestination(parsed) ? undefined : typed || (known ? j1939Destination(frame!) : undefined);
+    const canId = j1939CanId(priority, parsed, source); updateFrame({ extended: true, ...(hasDestination(parsed) ? typed || !known || !hasDestination(base >>> 8) ? withDestination(canId, destination) : { canId: j1939CanId(priority, parsed, source, base) } : { canId, destinationAddress: undefined }) });
   }, { width: '72px', disabled: pluginOwned || overrides !== undefined });
   const pgnInput = pgn.querySelector('input')!; watchIdentity(pgnInput);
   if (!valid || invalid(['FRAME_CAN_ID_RANGE', 'FRAME_CAN_ID_DUPLICATE', 'FRAME_PGN_DUPLICATE', 'FRAME_J1939_ID'])) pgnInput.setAttribute('aria-invalid', 'true');
   return pgn;
 }
 /**
- * CAN ID → J1939 PGN takes the PGN and source from the CAN ID (FE: any source); J1939 PGN → CAN ID keeps the whole
+ * CAN ID → J1939 PGN takes the PGN, destination (00 or FE: any) and source (FE: any) from the CAN ID; J1939 PGN → CAN ID keeps the whole
  * CAN ID. Either way the Frame format follows the kind.
  */
 function switchIdKind(pgn: boolean): void {
@@ -659,7 +666,7 @@ function switchIdKind(pgn: boolean): void {
   // A parameter group is up to 8 bytes only on Classical CAN.
   // As from a DBC: a node's address another Frame of the PGN claims stays that Frame's.
   const { id: frameId, networkId = networks[0]?.id } = frame;
-  const { sourceAddresses } = withDefaultSources({ ...frame, canId, extended: true, j1939: true }, (propertyCatalog.claims ?? []).flatMap((item) => item.frameId !== frameId && item.pgn === j1939Pgn(canId) && item.networkId === networkId ? item.sources : []), propertyCatalog.nodes);
+  const { sourceAddresses } = withDefaultSources({ ...frame, canId, extended: true, j1939: true }, (propertyCatalog.claims ?? []).flatMap((item) => item.frameId !== frameId && item.key === j1939MatchKey({ ...frame, canId }) && item.networkId === networkId ? item.sources : []), propertyCatalog.nodes);
   updateFrame({ ...(frame.frameLength <= 8 ? { canFd: undefined } : {}), canId, extended: true, j1939: true, attributes, sourceAddresses });
 }
 /** The source address a new PGN gets in its CAN ID: its sending node's, else FE (any source). */
@@ -685,7 +692,7 @@ function renderFrameHeader(): void {
   const pluginOwned = frame.origin?.type === 'plugin';
   const nameField = inputField(t('Frame name', 'フレーム名'), frame.name, (value) => updateFrame({ name: value }), { width: '100%', disabled: overrides !== undefined });
   nameField.classList.add('frame-name-field'); fixedByOverride(nameField);
-  fields.append(fixedByOverride(identityField(pluginOwned)!), sendingNode.element, nameField); sendingNode.show();
+  fields.append(fixedByOverride(identityField(pluginOwned)!), ...(usesJ1939(frame) ? [receivingNode.element] : []), sendingNode.element, nameField); sendingNode.show(); receivingNode.show();
   sendingNode.markInvalid(validationDiagnostics().some((item) => item.code === 'FRAME_PGN_DUPLICATE'));
   const lengthField = document.createElement('label'); lengthField.className = 'field'; lengthField.innerHTML = `<span>${t('Frame length', 'フレーム長')}</span>`;
   const length = document.createElement('select');
@@ -1539,7 +1546,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
   } else if (message.type === 'tags') {
     knownTags = message.knownTags; takeTags(message.tags);
   } else if (message.type === 'canId' && frame) {
-    const follow = (item: ManualFrameDefinition): ManualFrameDefinition => item.canId === message.from && (!message.sources || JSON.stringify(item.sourceAddresses) === JSON.stringify(message.sources.from)) ? { ...item, canId: message.to, ...(message.sources ? { sourceAddresses: message.sources.to } : {}) } : item;
+    const follow = (item: ManualFrameDefinition): ManualFrameDefinition => item.canId === message.from && (!message.destination || item.destinationAddress === message.destination.from) && (!message.sources || JSON.stringify(item.sourceAddresses) === JSON.stringify(message.sources.from)) ? { ...item, canId: message.to, ...(message.destination ? { destinationAddress: message.destination.to } : {}), ...(message.sources ? { sourceAddresses: message.sources.to } : {}) } : item;
     frame = follow(frame); history.map(follow); render();
   } else if (message.type === 'network') {
     takeNetwork(message.networkId);
@@ -1554,7 +1561,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
   else if (message.type === 'saveResult') { if (!message.saved) baseTags = savedTags; if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
       const held = !!frame && (overrides === undefined ? identityText(frame) !== identityText(message.frame) : followedText(frame) !== followedText(message.frame));
-      frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame); tagField.show(frame.tags ?? []); sendingNode.show(); if (held) render();
+      frame = structuredClone(message.frame); savedTags = baseTags = frame.tags ?? []; history.replaceCurrent(frame); tagField.show(frame.tags ?? []); sendingNode.show(); receivingNode.show(); if (held) render();
     } refreshValidation(); }
 });
 document.addEventListener('visibilitychange', () => {

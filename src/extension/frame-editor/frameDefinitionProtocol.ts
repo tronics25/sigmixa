@@ -9,8 +9,8 @@ import type { DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 /** A network as a Frame chooses it. */
 export type FrameNetwork = Pick<ProjectNetwork, 'id' | 'name' | 'attributes'>;
 export type PropertyCatalog = Pick<DbcDatabase, 'attributeDefinitions' | 'nodes'> & { readonly claims?: readonly SourceClaim[] };
-/** The source addresses a Frame matched by PGN claims in its network. */
-export interface SourceClaim { readonly frameId: string; readonly networkId: string; readonly pgn: number; readonly sources: readonly number[] }
+/** The source addresses a Frame matched by PGN claims in its network, for its PGN and destination (`j1939MatchKey`). */
+export interface SourceClaim { readonly frameId: string; readonly networkId: string; readonly key: number; readonly sources: readonly number[] }
 
 export type FrameEditorToExtension =
   | { readonly type: 'ready' }
@@ -31,7 +31,7 @@ export type FrameEditorToWebview =
   /** The Frame's network as saved now, when it was changed elsewhere (undefined: the first one). */
   | { readonly type: 'network'; readonly networkId?: string }
   /** The Frame's CAN ID as saved now, when it followed a node's new source address. */
-  | { readonly type: 'canId'; readonly from: number; readonly to: number; readonly sources?: { readonly from?: readonly FrameSource[]; readonly to?: readonly FrameSource[] } }
+  | { readonly type: 'canId'; readonly from: number; readonly to: number; readonly destination?: { readonly from?: 0; readonly to?: 0 }; readonly sources?: { readonly from?: readonly FrameSource[]; readonly to?: readonly FrameSource[] } }
   /** The Frame above that this one overrides now, if any: the ID, the network and the name are fixed while there is one. */
   | { readonly type: 'override'; readonly name?: string }
   /** Definitions changed after a save was refused: what the page has may be fine now. */

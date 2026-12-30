@@ -1,5 +1,5 @@
 import { frameSenders, withSenders } from '../frame/frameSenders';
-import { j1939Pgn, j1939Sources, matchesByPgn, nodeAddresses } from '../frame/j1939';
+import { hasDestination, j1939MatchKey, j1939Sources, matchesByPgn, nodeAddresses } from '../frame/j1939';
 import { mapSignalIds, type ManualFrameDefinition } from '../manual/manualDefinition';
 import { networkOf, projectNetworks, type ProjectNetwork } from './networks';
 import type { AnalysisGroup, PluginRegistration, SigMixaProject } from './schema';
@@ -12,6 +12,10 @@ export function overrideKey(project: Pick<SigMixaProject, 'networks'>): (frame: 
   const networks = projectNetworks(project); if (networks.length === 1) return frameKey;
   return (frame) => `${frameKey(frame)}${networkSuffix(networks, frame)}`;
 }
+/** The same, with destination 00 of a PGN apart from any destination, as both can have one CAN ID. */
+export function placeKey(project: Pick<SigMixaProject, 'networks'>): (frame: ManualFrameDefinition) => string {
+  const key = overrideKey(project); return (frame) => matchesByPgn(frame) && frame.destinationAddress === 0 ? `${key(frame)}>00` : key(frame);
+}
 function networkSuffix(networks: readonly ProjectNetwork[], frame: ManualFrameDefinition): string {
   const network = frame.origin?.type === 'plugin' ? networks[0] : networkOf(networks, frame); return network === networks[0] ? '' : `@${network.id}`;
 }
@@ -19,7 +23,7 @@ function networkSuffix(networks: readonly ProjectNetwork[], frame: ManualFrameDe
 /** A Frame of the levels above that a group's Frame takes the place of. */
 export interface OverriddenFrame {
   readonly frame: ManualFrameDefinition;
-  /** The two are the same Frame: one CAN ID, or one PGN from the same source addresses. Only this is asked about and fixes the group's Frame. */
+  /** The two are the same Frame: one CAN ID, or one PGN for the same destination from the same source addresses. Only this is asked about and fixes the group's Frame. */
   readonly same: boolean;
   /** Only these source addresses of a PGN are taken over, or all it has while the group's Frame has more; absent when `same`. */
   readonly sources?: readonly number[];
@@ -30,12 +34,12 @@ type Place = OverriddenFrame & { readonly index: number };
 
 /**
  * Finds the Frames of `above` a group's Frame takes the place of. By CAN ID: the one with the same CAN ID and network.
- * By PGN: those of the PGN and network with a source address of it, whatever their priority. A PGN from any source and
+ * By PGN: those of the PGN, destination and network with a source address of it, whatever their priority. A PGN from any source and
  * one from some sources stand beside each other, as they do within one level. Reads `above` anew each time.
  */
 function placesAbove(project: Pick<SigMixaProject, 'networks' | 'database'>, above: readonly (ManualFrameDefinition | undefined)[]): (own: ManualFrameDefinition) => Place[] {
   const networks = projectNetworks(project); const key = overrideKey(project); const addresses = nodeAddresses(project.database?.nodes);
-  const pgnKey = (frame: ManualFrameDefinition) => `p:${j1939Pgn(frame.canId)}${networkSuffix(networks, frame)}`;
+  const pgnKey = (frame: ManualFrameDefinition) => `p:${j1939MatchKey(frame)}${networkSuffix(networks, frame)}`;
   const having = new Map<string, number[]>(); const add = (name: string, index: number) => { const list = having.get(name); if (list) list.push(index); else having.set(name, [index]); };
   above.forEach((frame, index) => { if (!frame) return; add(key(frame), index); if (matchesByPgn(frame)) add(pgnKey(frame), index); });
   return (own) => {
@@ -95,7 +99,7 @@ function withoutSources(frame: ManualFrameDefinition, sources: readonly number[]
 /** The Frames above with a group's own over them: each stands where the first one it replaces stood, or at the end. */
 function overlayFrames(project: SigMixaProject, own: readonly ManualFrameDefinition[]): readonly ManualFrameDefinition[] {
   if (!own.length) return project.frames;
-  const frames: (ManualFrameDefinition | undefined)[] = [...project.frames]; const key = overrideKey(project); const find = placesAbove(project, frames);
+  const frames: (ManualFrameDefinition | undefined)[] = [...project.frames]; const key = placeKey(project); const find = placesAbove(project, frames);
   const mine = new Map<string, number>(); const used = new Set<number>();
   for (const frame of own) {
     let place = mine.get(key(frame));
@@ -131,11 +135,12 @@ function overlayGroup(project: SigMixaProject, group: AnalysisGroup): SigMixaPro
 
 /**
  * The definition a new Frame in `groupId` for this CAN ID would override: the one with the same CAN ID and network in the
- * levels above it, else the PGN matched from just its source address.
+ * levels above it, else the PGN matched from just its source address, for its destination or any.
  */
 export function overrideTemplate(project: SigMixaProject, groupId: string, canId: number, extended: boolean, id: string, networkId?: string): ManualFrameDefinition | undefined {
   const wanted: ManualFrameDefinition = { id, name: '', canId, extended, frameLength: 8, signals: [], ...(networkId === undefined ? {} : { networkId }) };
-  const above = overrideAbove(project, groupId, wanted) ?? (extended ? overrideAbove(project, groupId, { ...wanted, j1939: true }) : undefined);
+  const byPgn = (id: number) => overrideAbove(project, groupId, { ...wanted, canId: id, j1939: true });
+  const above = overrideAbove(project, groupId, wanted) ?? (extended ? byPgn(canId) ?? (hasDestination(canId >>> 8) ? byPgn((canId & ~0xff00) >>> 0) : undefined) : undefined);
   return above && copyForOverride(project, above, id);
 }
 /**

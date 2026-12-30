@@ -5,7 +5,7 @@ import type { SignalDefinition } from '../signal/signal';
 import { parseResolution } from './resolution';
 import { compileExpression } from '../calculation/expression';
 import { validateE2E, type E2EConfig } from '../e2e/e2e';
-import { usesJ1939 } from '../frame/j1939';
+import { hasDestination, matchesByPgn, usesJ1939 } from '../frame/j1939';
 import { activationModel, isMultiplexer } from './frameActivation';
 
 export type ByteOrder = 'little' | 'big';
@@ -96,6 +96,8 @@ export interface ManualFrameDefinition {
   readonly extraTransmitters?: readonly string[];
   /** The source addresses a PGN is matched by, where its nodes and its CAN ID do not say them (`j1939Sources`); one of them is in the CAN ID (DBC: the attribute SigMixaJ1939Sources). */
   readonly sourceAddresses?: readonly FrameSource[];
+  /** A PGN taken for destination address 00 alone: 00 in the CAN ID is any destination, every other address is in the CAN ID (`j1939Destination`; DBC: the attribute SigMixaJ1939Destination). */
+  readonly destinationAddress?: 0;
   /** Never stored: the source addresses a group's own Frame has instead, in the definitions as that group's logs use them. */
   readonly overriddenSources?: readonly number[];
   /** DBC: CM_ BO_. */
@@ -211,8 +213,11 @@ export function isSignalActive(signal: ManualSignalDefinition, multiplexerValue:
 }
 
 export function normalizeFrameDefinition(frame: ManualFrameDefinition): ManualFrameDefinition {
+  const { destinationAddress, ...rest } = frame;
   return {
-    ...frame,
+    ...rest,
+    // Only where the CAN ID leaves it open: another one says the destination itself, or has none.
+    ...(destinationAddress === 0 && matchesByPgn(frame) && hasDestination(frame.canId >>> 8) && !((frame.canId >>> 8) & 0xff) ? { destinationAddress } : {}),
     name: frame.name.trim(),
     origin: frame.origin ?? { type: 'manual' },
     signals: frame.signals.map((signal) => ({

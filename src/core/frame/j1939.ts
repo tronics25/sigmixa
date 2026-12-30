@@ -10,6 +10,32 @@ export function j1939Pgn(canId: number): number {
   const pgn = (canId >>> 8) & 0x3ffff;
   return (pgn & 0xff00) < 0xf000 ? pgn & 0x3ff00 : pgn;
 }
+/** The destination address of a parameter group sent to every node. */
+export const J1939_GLOBAL_ADDRESS = 0xff;
+/** Whether frames of a PGN carry a destination address (PDU1: PF below F0). From F0 the low byte belongs to the PGN. */
+export function hasDestination(pgn: number): boolean { return (pgn & 0xff00) < 0xf000; }
+type Addressed = Pick<ManualFrameDefinition, 'canId' | 'destinationAddress'>;
+/**
+ * The only destination address a Frame matched by PGN is taken for. Undefined: any, which is 00 or the null address FE in
+ * its CAN ID, as DBCs write it. Destination 00 alone is therefore said beside the CAN ID (`destinationAddress`).
+ */
+export function j1939Destination(frame: Addressed): number | undefined {
+  if (!hasDestination(frame.canId >>> 8)) return undefined;
+  const address = (frame.canId >>> 8) & 0xff;
+  return address === J1939_ANY_SOURCE_ADDRESS ? undefined : address || frame.destinationAddress;
+}
+/** The fields of a Frame taken for one destination address, or (undefined) for any. */
+export function withDestination(canId: number, address: number | undefined): { readonly canId: number; readonly destinationAddress: 0 | undefined } {
+  const any = address === undefined || address === J1939_ANY_SOURCE_ADDRESS;
+  return { canId: ((canId & ~0xff00) | (any ? 0 : address << 8)) >>> 0, destinationAddress: address === 0 ? 0 : undefined };
+}
+/** Beyond the 18 bits of a PGN: destination 00 alone, which has the number of the PGN itself. */
+const DESTINATION_00 = 0x40000;
+const destinationKey = (canId: number, address: number) => j1939Pgn(canId) | (address || DESTINATION_00);
+/** What Frames matched by PGN are told apart by before their sources: the PGN with its destination, if it is for one. */
+export function j1939MatchKey(frame: Addressed): number {
+  const destination = j1939Destination(frame); return destination === undefined ? j1939Pgn(frame.canId) : destinationKey(frame.canId, destination);
+}
 /** The source address: the low byte of a 29-bit J1939 identifier. */
 export function j1939SourceAddress(canId: number): number { return canId & 0xff; }
 export function j1939Priority(canId: number): number { return (canId >>> 26) & 7; }
@@ -91,20 +117,20 @@ export function sourcesOverlap(left: readonly number[] | undefined, right: reado
   return left && right ? left.some((source) => right.includes(source)) : left === right;
 }
 
-/** Per PGN: the definition for any source and those for one source each; null where two claim the same place. */
+/** Per PGN and destination (`j1939MatchKey`): the definition for any source and those for one source each; null where two claim the same place. */
 export interface J1939Entry { any?: ManualFrameDefinition | null; readonly sources: Map<number, ManualFrameDefinition | null> }
 export type J1939Index = ReadonlyMap<number, J1939Entry>;
 
 /**
- * The J1939 definitions by PGN and source, worked out once, so a received frame costs two lookups. Definitions made for one
+ * The J1939 definitions by PGN, destination and source, worked out once, so a received frame costs a few lookups. Definitions made for one
  * CAN ID from another (`concreteDefinition`) are left out.
  */
 export function indexJ1939(definitions: Iterable<ManualFrameDefinition>, sourcesOf: (frame: ManualFrameDefinition) => readonly number[] | undefined): J1939Index {
   const index = new Map<number, J1939Entry>();
   for (const frame of definitions) {
     if (!matchesByPgn(frame) || templates.has(frame)) continue;
-    const pgn = j1939Pgn(frame.canId);
-    let entry = index.get(pgn); if (!entry) { entry = { sources: new Map() }; index.set(pgn, entry); }
+    const key = j1939MatchKey(frame);
+    let entry = index.get(key); if (!entry) { entry = { sources: new Map() }; index.set(key, entry); }
     const sources = sourcesOf(frame);
     if (!sources) entry.any = entry.any === undefined ? frame : null;
     else for (const source of sources) entry.sources.set(source, entry.sources.has(source) ? null : frame);
@@ -112,16 +138,24 @@ export function indexJ1939(definitions: Iterable<ManualFrameDefinition>, sources
   return index;
 }
 
-/** The definition a 29-bit identifier matches by PGN: the one for its source address, else the one for any source. */
+/**
+ * The definition a 29-bit identifier matches by PGN: one for its destination address before one for any, and among these
+ * the one for its source address before the one for any source.
+ */
 export function matchJ1939(index: J1939Index, canId: number): ManualFrameDefinition | undefined {
-  const entry = index.get(j1939Pgn(canId)); if (!entry) return undefined;
-  const specific = entry.sources.get(j1939SourceAddress(canId));
-  if (specific !== undefined) return specific ?? undefined;
-  return entry.any ?? undefined;
+  const source = j1939SourceAddress(canId);
+  const find = (key: number) => { const entry = index.get(key); const specific = entry?.sources.get(source); return specific !== undefined ? specific : entry?.any; };
+  const own = hasDestination(canId >>> 8) ? find(destinationKey(canId, (canId >>> 8) & 0xff)) : undefined;
+  return (own !== undefined ? own : find(j1939Pgn(canId))) ?? undefined;
 }
-/** Whether a definition applies to its own CAN ID: not when its nodes send it from other sources. */
-export function matchesOwnId(frame: ManualFrameDefinition, sources: readonly number[] | undefined): boolean {
-  return !sources || sources.includes(j1939SourceAddress(frame.canId));
+/**
+ * Whether a definition applies to its own CAN ID: not when its nodes send it from other sources, nor when it is for any
+ * destination and `index` has one for just the destination in that CAN ID.
+ */
+export function matchesOwnId(frame: ManualFrameDefinition, sources: readonly number[] | undefined, index: J1939Index): boolean {
+  if (sources && !sources.includes(j1939SourceAddress(frame.canId))) return false;
+  if (!matchesByPgn(frame) || j1939Destination(frame) !== undefined) return true;
+  const matched = matchJ1939(index, frame.canId); return !matched || matched === frame || j1939Destination(matched) === undefined;
 }
 
 /** A concrete definition → the J1939 definition it was made from. */
@@ -147,7 +181,7 @@ export function concreteDefinition(template: ManualFrameDefinition, canId: numbe
 }
 
 const canKey = (canId: number, extended: boolean) => `${extended ? 'e' : 's'}:${canId}`;
-/** Definitions of which a received frame gets one. Of two with one CAN ID the later counts, unless both are of one PGN from different sources. */
+/** Definitions of which a received frame gets one. Of two with one CAN ID the later counts, unless both are matched by PGN, for different destinations or from different sources. */
 export class FrameIndex {
   /** By CAN ID; what the PGN gives for one is added when it is first met. */
   private readonly exact = new Map<string, ManualFrameDefinition>();
@@ -158,11 +192,11 @@ export class FrameIndex {
     const kept = new Map<string, ManualFrameDefinition[]>();
     for (const frame of definitions) {
       const key = canKey(frame.canId, frame.extended); const others = kept.get(key);
-      kept.set(key, others && matchesByPgn(frame) ? [...others.filter((other) => matchesByPgn(other) && !sourcesOverlap(sourcesOf(other), sourcesOf(frame))), frame] : [frame]);
+      kept.set(key, others && matchesByPgn(frame) ? [...others.filter((other) => matchesByPgn(other) && (j1939MatchKey(other) !== j1939MatchKey(frame) || !sourcesOverlap(sourcesOf(other), sourcesOf(frame)))), frame] : [frame]);
     }
     this.frames = [...kept.values()].flat();
-    for (const frame of this.frames) if (matchesOwnId(frame, sourcesOf(frame))) this.exact.set(canKey(frame.canId, frame.extended), frame);
     this.pgns = indexJ1939(this.frames, sourcesOf);
+    for (const frame of this.frames) if (matchesOwnId(frame, sourcesOf(frame), this.pgns)) this.exact.set(canKey(frame.canId, frame.extended), frame);
   }
 
   /** The definitions, then those made for one CAN ID so far. */

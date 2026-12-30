@@ -1,5 +1,5 @@
 import { frameIdText } from '../frame/frameTags';
-import { j1939Pgn, j1939Sources, matchesByPgn, nodeAddresses, sourcesOverlap } from '../frame/j1939';
+import { j1939MatchKey, j1939Sources, matchesByPgn, nodeAddresses, sourcesOverlap } from '../frame/j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 import { frameKey, groupChain, resolveGroupProject } from './analysisGroups';
 import { followOverrides } from './overrideFollow';
@@ -37,11 +37,13 @@ export function frameConflicts(project: SigMixaProject): FrameConflict[] {
         // The channels of a group can bring together two Frames that both come from above it.
         const meets = isPlugin(pair[0]) || isPlugin(pair[1]) || one.id === other.id ? sameLevel : networksMeet(one, other);
         if (!meets || kind === 'pgn' && (frameKey(pair[0]) === frameKey(pair[1]) || !sourcesOverlap(j1939Sources(pair[0], addresses), j1939Sources(pair[1], addresses)))) continue;
+        // One CAN ID for two Frames of a PGN: one for destination 00, the other for any.
+        if (kind === 'canId' && pair.every(matchesByPgn) && j1939MatchKey(pair[0]) !== j1939MatchKey(pair[1])) continue;
         found.push({ kind, place, frames: pair, networks: [one, other] });
       }
     };
     compare('canId', (frame) => Number.isInteger(frame.canId) ? frameKey(frame) : undefined);
-    compare('pgn', (frame) => matchesByPgn(frame) && Number.isInteger(frame.canId) ? `${j1939Pgn(frame.canId)}` : undefined);
+    compare('pgn', (frame) => matchesByPgn(frame) && Number.isInteger(frame.canId) ? `${j1939MatchKey(frame)}` : undefined);
   }
   return found;
 }

@@ -19,6 +19,8 @@ export const SIGNAL_ACTIVE_WHEN = 'SigMixaActiveWhen';
 export const J1939_SOURCE = 'SigMixaJ1939Source';
 /** BO_ STRING: the source addresses of a J1939 Frame with their nodes ("03 Engine,05 Engine"), where its CAN ID and its nodes do not say them. */
 export const J1939_SOURCES = 'SigMixaJ1939Sources';
+/** BO_ STRING: "00" for a J1939 Frame of destination address 00 alone; 00 in its CAN ID is any destination. */
+export const J1939_DESTINATION = 'SigMixaJ1939Destination';
 /** BO_ STRING: the user's tags of a Frame, separated by commas. */
 export const FRAME_TAGS = 'SigMixaTags';
 /** Why tags of a DBC are not in the Frame. */

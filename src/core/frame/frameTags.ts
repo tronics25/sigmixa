@@ -1,5 +1,5 @@
 import { formatCanId } from './canId';
-import { chosenSources, J1939_ANY_SOURCE_ADDRESS, j1939Pgn, j1939SourceAddress, matchesByPgn, pgnText, sourceAddressText, transmittersOf } from './j1939';
+import { chosenSources, J1939_ANY_SOURCE_ADDRESS, j1939Destination, j1939Pgn, j1939SourceAddress, matchesByPgn, pgnText, sourceAddressText, transmittersOf } from './j1939';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 
 /** How a Frame is identified, from its own ID settings alone: an 11-bit CAN ID, a 29-bit one, or a PGN. */
@@ -21,9 +21,10 @@ export function frameKind(frame: ManualFrameDefinition): FrameKind {
   return matchesByPgn(frame) ? 'pgn' : frame.extended ? 'extended' : 'standard';
 }
 
-/** The ID a Frame is listed by: its PGN ("F004"), or its CAN ID ("2A0"). */
+/** The ID a Frame is listed by: its PGN ("F004", for one destination "1800 DA 01"), or its CAN ID ("2A0"). */
 export function frameIdText(frame: ManualFrameDefinition): string {
-  return matchesByPgn(frame) && Number.isInteger(frame.canId) ? pgnText(j1939Pgn(frame.canId)) : formatCanId(frame.canId, frame.extended);
+  if (!matchesByPgn(frame) || !Number.isInteger(frame.canId)) return formatCanId(frame.canId, frame.extended);
+  const destination = j1939Destination(frame); return pgnText(j1939Pgn(frame.canId)) + (destination === undefined ? '' : ` DA ${sourceAddressText(destination)}`);
 }
 
 /** The nodes that send a Frame; of a PGN without any, the node that has the source address in its CAN ID, else "SA 00". */

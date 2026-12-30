@@ -132,7 +132,7 @@ test('Frame editor: the ID kind stands apart, and the card below it is in the co
 
     // The arrow keys switch the kind, and the keyboard focus stays on it.
     await kinds.getByRole('button', { name: 'CAN ID' }).focus(); await page.keyboard.press('ArrowRight'); await until(async () => (await state()).card === 'pgn', 'PGN');
-    assert.deepEqual(await state(), { title: 'PGN', card: 'pgn', can: 'standard', grey: true, pgn: 'pgn', word: '' }); assert.deepEqual((await captions()).slice(0, 3), ['PGN', '送信ノード', 'フレーム名']);
+    assert.deepEqual(await state(), { title: 'PGN', card: 'pgn', can: 'standard', grey: true, pgn: 'pgn', word: '' }); assert.deepEqual((await captions()).slice(0, 4), ['PGN', '受信ノード', '送信ノード', 'フレーム名']);
     assert.equal(await kinds.getByRole('button', { name: 'J1939 PGN' }).evaluate((item) => item === document.activeElement && item.getAttribute('aria-pressed') === 'true'), true);
     fills.push(await fill()); assert.equal(new Set(fills).size, 3, `three colours: ${fills}`); await picture(page, 'header-pgn');
     const pgn = page.getByRole('textbox', { name: 'PGN', exact: true }); await page.getByRole('button', { name: /^送信ノード:/ }).click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('00'); await page.keyboard.press('Enter'); await page.keyboard.press('Escape'); await pgn.fill('F004'); await pgn.press('Enter'); await until(async () => await pgn.getAttribute('aria-invalid') === 'true', 'a used PGN is red'); await picture(page, 'header-error-pgn');
@@ -173,12 +173,12 @@ test('Frame editor: every field of the card is a little larger alike, and no val
       const captions = [...card.querySelectorAll('.field > span:first-child')];
       return { controls: [...new Set([...controls, card.querySelector('.menu-select')!, card.querySelector('.frame-comment-field>textarea')!, card.querySelector('.check-field')!].map(size))], captions: [...new Set(captions.map((item) => getComputedStyle(item).fontSize))], twoLines: captions.some((item) => item.getBoundingClientRect().height > 17), cut, others: [size(document.querySelector('.frame-kind-switch button')!)] };
     });
-    // The narrowest card that holds the fields in one line, so that one line is enough in an editor of 1000 px.
+    // The narrowest card that holds the fields in one line: enough in an editor of 1000 px, but for a PGN, which has the receiving node too.
     const least = () => page.evaluate(() => { const card = document.querySelector<HTMLElement>('.frame-card')!; for (let width = 1200; width > 300; width--) { card.style.width = `${width}px`; if (new Set([...card.querySelectorAll(':scope>:not(.frame-comment-field)')].map((item) => Math.round(item.getBoundingClientRect().bottom))).size > 1) { card.style.width = ''; return width + 1; } } return 0; });
     const expected = { controls: ['14px 28'], captions: ['12px'], twoLines: false, cut: [], others: ['13px 26'] };
     const widths: number[] = [];
-    assert.deepEqual(await sizes(), expected); widths.push(await least()); await page.locator('[data-choice-value=pgn]').click(); await page.locator('.frame-card.is-pgn').waitFor(); await page.locator('.menu-select').click(); await page.getByRole('menuitemcheckbox').first().click(); await harness.settle(200); assert.deepEqual(await sizes(), expected); widths.push(await least());
-    console.log(`${language}: one line from ${widths.join(' / ')} px`); const limits = language === 'ja' ? [966, 938] : [1084, 1048]; widths.forEach((width, index) => assert.ok(width <= limits[index], `${language}: ${width} > ${limits[index]}`));
+    assert.deepEqual(await sizes(), expected); widths.push(await least()); await page.locator('[data-choice-value=pgn]').click(); await page.locator('.frame-card.is-pgn').waitFor(); await page.locator('.frame-sender-field .menu-select').click(); await page.getByRole('menuitemcheckbox').first().click(); await harness.settle(200); assert.deepEqual(await sizes(), expected); widths.push(await least());
+    console.log(`${language}: one line from ${widths.join(' / ')} px`); const limits = language === 'ja' ? [966, 1066] : [1084, 1176]; widths.forEach((width, index) => assert.ok(width <= limits[index], `${language}: ${width} > ${limits[index]}`));
   }, language);
 });
 

@@ -8,7 +8,7 @@ import { isSignalActive, signalDefinitionFor, valueLabelFor } from './manualDefi
 import type { ManualDerivedSignalDefinition } from './manualDefinition';
 import { compileExpression, type CompiledExpression } from '../calculation/expression';
 import { convertScaleOffset } from './scaleOffset';
-import { j1939Pgn, usesJ1939 } from '../frame/j1939';
+import { j1939Destination, j1939Pgn, usesJ1939 } from '../frame/j1939';
 import { frameActivation } from './frameActivation';
 
 const derivedExpressionCache = new WeakMap<ManualDerivedSignalDefinition, { readonly source: string; readonly compiled: CompiledExpression }>();
@@ -30,10 +30,10 @@ export interface ManualDecodeResult {
   readonly diagnostics: readonly Diagnostic[];
 }
 
-/** Whether a frame has the CAN ID or the PGN of a definition. Which sources the PGN is taken from is decided before, by `FrameIndex`. */
+/** Whether a frame has the CAN ID, or the PGN and destination, of a definition. Which sources the PGN is taken from is decided before, by `FrameIndex`. */
 export function frameMatchesDefinition(frame: CanFrame, definition: ManualFrameDefinition): boolean {
   return frame.extended === definition.extended && (frame.canId === definition.canId ||
-    (frame.extended && usesJ1939(definition) && j1939Pgn(frame.canId) === j1939Pgn(definition.canId)));
+    (frame.extended && usesJ1939(definition) && j1939Pgn(frame.canId) === j1939Pgn(definition.canId) && [undefined, (frame.canId >>> 8) & 0xff].includes(j1939Destination(definition))));
 }
 
 export function decodeManualFrame(frame: CanFrame, definition: ManualFrameDefinition, context: ManualDecodeContext = createManualDecodeContext()): ManualDecodeResult {

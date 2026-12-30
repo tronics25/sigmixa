@@ -31,6 +31,10 @@ test('a PGN follows with its source addresses, keeping its own priority; one tha
   const before = project([pgn('above', 0x18f00400, [0])], { frames: [pgn('own', 0x0cf00400, [0])] });
   const after = followOverrides(before, edit(before, 'above', { canId: 0x18f00501, sourceAddresses: [{ address: 1 }, { address: 2 }] }));
   assert.deepEqual([own(after).canId, own(after).sourceAddresses], [0x0cf00501, [{ address: 1 }, { address: 2 }]]); assert.equal(overrideAbove(after, 'g', own(after))?.id, 'above');
+  // Its destination follows as well, also to 00 alone and back to any.
+  const toOne = followOverrides(before, edit(before, 'above', { canId: 0x18180100 })); assert.equal(own(toOne).canId, 0x0c180100);
+  const toZero = followOverrides(toOne, edit(toOne, 'above', { canId: 0x18180000, destinationAddress: 0 })); assert.deepEqual([own(toZero).canId, own(toZero).destinationAddress], [0x0c180000, 0]); assert.equal(overrideAbove(toZero, 'g', own(toZero))?.id, 'above');
+  assert.equal(own(followOverrides(toZero, edit(toZero, 'above', { destinationAddress: undefined }))).destinationAddress, undefined);
   const kind = followOverrides(before, edit(before, 'above', { canId: 0x123, extended: false, j1939: undefined })); assert.deepEqual([own(kind).canId, own(kind).extended, own(kind).j1939], [0x123, false, undefined]);
   const part = project([pgn('above', 0x18f00400, [0, 1])], { frames: [pgn('own', 0x18f00400, [0])] });
   for (const patch of [{ canId: 0x18f00500 }, { canId: 0x18f00401, sourceAddresses: [{ address: 1 }, { address: 2 }] }, { name: 'X' }]) { const changed = edit(part, 'above', patch); assert.equal(followOverrides(part, changed), changed); }

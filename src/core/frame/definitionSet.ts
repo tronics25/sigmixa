@@ -5,8 +5,8 @@ import { FrameIndex, j1939Sources, nodeAddresses, usesJ1939 } from './j1939';
 
 /**
  * The Frame definitions of a log and which of them a received frame gets: on a channel a network names, that network's
- * first, then those of the networks that name no channel. Within each, the CAN ID, then the PGN from its source, then
- * the PGN from any source (`FrameIndex`). The sources of a PGN are
+ * first, then those of the networks that name no channel. Within each, the CAN ID, then the PGN for its destination, then
+ * the PGN for any, each from its source before any source (`FrameIndex`). The sources of a PGN are
  * worked out here, once, from the nodes the project has now (`j1939Sources`). A Plugin's Frames apply on every channel.
  */
 export class FrameDefinitions {
@@ -49,7 +49,7 @@ export class FrameDefinitions {
   /** Changes whenever another definition could apply to a CAN ID on some channel. */
   get signature(): string {
     return this.text ??= JSON.stringify([[...this.byChannel ?? []].map(([channel, map]) => [channel, map.values().map((frame) => frame.id)]), this.rest.values().map((frame) => frame.id),
-      this.all.map((frame) => [frame.id, frame.canId, frame.extended, usesJ1939(frame), this.sources.get(frame)])]);
+      this.all.map((frame) => [frame.id, frame.canId, frame.extended, usesJ1939(frame), this.sources.get(frame), frame.destinationAddress])]);
   }
   private text?: string;
   /** Counts the definitions added for J1939 CAN IDs, per channel map. */

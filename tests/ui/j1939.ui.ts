@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
-import { host, Uri } from './vscodeHost';
+import { host, Uri, workspace } from './vscodeHost';
 import { repository, start } from './check';
-import { firstNetwork, openCommonDefinitions } from './prepare';
+import { firstNetwork, openCommonDefinitions, openView, until } from './prepare';
 
 /** Screenshots of the Frame editor's ID fields, kept out of git (work/ is ignored). */
 const shots = path.join(repository, 'work', 'j1939-ui');
@@ -93,7 +93,8 @@ test('＋ registers a Frame at once; its ID kind, PGN and sending node are edite
     await type('21'); await until(async () => await sender.innerText() === 'SA 21', 'an address alone'); assert.ok((await entries()).includes('✓ SA 21')); await page.keyboard.press('Escape');
     await type('0f'); await until(async () => await sender.innerText() === 'Retarder (0F), SA 21', 'the node with the address'); await menu.getByRole('menuitemcheckbox', { name: 'SA 21' }).click(); await until(async () => await sender.innerText() === 'Retarder (0F)', 'the other taken out'); await page.keyboard.press('Escape');
 
-    // Another address of the node in Common Definitions is followed by the open page.
+    // Another address of the node in Common Definitions is followed by the open page, once what was chosen there is saved.
+    await harness.waitFor(() => project().frames.find((frame) => frame.name === 'New Frame' && frame.canId === '18F0040F' && !frame.sourceAddresses), 'one source saved');
     const { page: common } = await openCommonDefinitions(harness);
     const row = common.locator('table.node-table tbody tr').filter({ has: common.locator('input') }).nth((await common.locator('table.node-table tbody tr td:first-child input').evaluateAll((items) => items.map((item) => (item as HTMLInputElement).value))).indexOf('Retarder'));
     await row.locator('td').nth(1).locator('input').fill('0x10'); await page.waitForTimeout(50);
@@ -103,5 +104,44 @@ test('＋ registers a Frame at once; its ID kind, PGN and sending node are edite
     await page.getByRole('group', { name: 'ID kind', exact: true }).getByRole('button', { name: 'CAN ID', exact: true }).click();
     const back = await harness.waitFor(() => project().frames.find((frame) => frame.name === 'New Frame' && !frame.j1939), 'CAN ID kind saved');
     assert.equal(back.canId, '18F00410'); assert.equal(await sender.innerText(), 'Retarder');
+  } finally { host.answer = undefined; await harness.close(); }
+});
+
+test('1801 typed as a PGN is PGN 1800 to the node 01; the receiving node is chosen in its own menu, and a log is decoded by it', async () => {
+  const harness = await start('ja');
+  try {
+    mkdirSync(shots, { recursive: true }); const file = harness.file('.sigmixa/project.json');
+    const value = JSON.parse(readFileSync(file, 'utf8')) as { frames: object[]; database?: object };
+    const signal = (id: string) => ({ id: `sig-${id}`, name: `${id}_S`, unit: '', byteOffset: 0, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'little', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } });
+    value.frames.push({ id: 'all', canId: '181800FE', name: 'All', frameLength: 8, j1939: true, signals: [signal('All')], derivedSignals: [] }, { id: 'one', canId: '18F010FE', name: 'One', frameLength: 8, j1939: true, signals: [signal('One')], derivedSignals: [] });
+    value.database = { ...value.database, nodes: [{ name: 'Engine1', attributes: { NmStationAddress: 0 } }, { name: 'Engine2', attributes: { NmStationAddress: 1 } }] };
+    await workspace.fs.writeFile(Uri.file(file), new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`));
+    const saved = () => (JSON.parse(readFileSync(file, 'utf8')) as { frames: { id: string; canId: string; destinationAddress?: number }[] }).frames.find((frame) => frame.id === 'one')!;
+    // Until the extension has read the changed file.
+    const editor = () => harness.screens.find((item) => item.panel?.viewType === 'sigmixa.frameDefinition');
+    await until(async () => { if (!editor()) await harness.execute('sigmixa.openFrame', 'one'); return !!editor(); }, 'the Frame editor');
+    const page = editor()!.page; await page.setViewportSize({ width: 1400, height: 700 });
+    const pgn = page.getByRole('textbox', { name: 'PGN', exact: true }); const receiver = page.locator('.menu-select[data-control-key="frame:receiver"]'); const menu = page.getByRole('menu', { name: '受信ノード' });
+    // From F0 there is no destination.
+    await receiver.waitFor(); assert.deepEqual([await receiver.innerText(), await receiver.isDisabled()], ['なし', true]); await picture(page, 'receiver-none.png');
+    // The PGN for any destination is there already; to one it is another Frame.
+    await pgn.fill('1800'); await pgn.press('Tab'); await page.locator('.diagnostics li').waitFor(); assert.equal(await pgn.getAttribute('aria-invalid'), 'true'); assert.equal(saved().canId, '18F010FE');
+    await pgn.fill('1801'); await pgn.press('Tab'); await harness.waitFor(() => saved().canId === '181801FE', '1801 saved');
+    await until(async () => await pgn.inputValue() === '1800' && await receiver.innerText() === 'Engine2 (01)' && await page.locator('.diagnostics').count() === 0, 'split into the PGN and the node'); await picture(page, 'receiver-split.png');
+    assert.match(await page.locator('body').innerText(), /1800 DA 01/);
+    await receiver.click(); assert.deepEqual(await menu.locator('button').allInnerTexts(), ['指定なし', 'Engine1 (00)', 'Engine2 (01)', 'DA を入力…']); assert.equal(await menu.locator('[aria-checked=true]').innerText(), 'Engine2 (01)'); await picture(page, 'receiver-menu.png');
+    // 00 alone, unlike 1800 for any.
+    await menu.getByRole('menuitemcheckbox', { name: 'Engine1 (00)' }).click(); await harness.waitFor(() => saved().canId === '181800FE' && saved().destinationAddress === 0, 'to 00 alone'); await until(async () => await receiver.innerText() === 'Engine1 (00)' && await page.locator('.diagnostics').count() === 0, 'no error');
+    const type = async (text: string) => { if (!await menu.count()) await receiver.click(); await menu.getByRole('menuitem', { name: 'DA を入力…' }).click(); await menu.getByRole('textbox').fill(text); await page.keyboard.press('Enter'); };
+    await type('1G'); assert.equal(await menu.getByRole('alert').innerText(), '00〜FF で入力してください。'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await type('ff'); await harness.waitFor(() => saved().canId === '1818FFFE' && saved().destinationAddress === undefined, 'to FF'); await until(async () => await receiver.innerText() === 'DA FF', 'an address no node has');
+    // Any destination is the other Frame's: red until it is one again.
+    if (!await menu.count()) await receiver.click(); await menu.getByRole('menuitemcheckbox', { name: '指定なし' }).click(); await page.locator('.diagnostics li').waitFor(); assert.equal(saved().canId, '1818FFFE');
+    if (!await menu.count()) await receiver.click(); await menu.getByRole('menuitemcheckbox', { name: 'Engine2 (01)' }).click(); await harness.waitFor(() => saved().canId === '181801FE', 'to 01 again'); await page.keyboard.press('Escape');
+
+    writeFileSync(harness.file('da.asc'), ['date Sun Dec 27 14:00:00 2026', 'base hex  timestamps absolute', 'no internal events logged', ...['18180103', '18180003', '1818FF03'].map((id, index) => `${index}.000000 1  ${id}x       Rx   d 8 11 22 33 44 55 66 77 88`), ''].join('\n'));
+    const { page: raw } = await harness.openLog('da.asc'); await openView(harness, raw, 'raw-view');
+    await until(async () => JSON.stringify(await raw.locator('.content-line').allInnerTexts()) === JSON.stringify(['One_S = 17', 'All_S = 17', 'All_S = 17']), 'each destination by its own Frame');
+    assert.deepEqual(harness.screens.flatMap((item) => item.errors), []);
   } finally { host.answer = undefined; await harness.close(); }
 });

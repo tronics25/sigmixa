@@ -49,10 +49,10 @@ export class ChunkDecoder {
     for (const definition of spec.definitions) this.alone.set(definition, decodesAlone(definition));
     const concrete = new Set(spec.concrete ?? []);
     const sources = new Map((spec.sources ?? []).map(([place, list]) => [spec.definitions[place], list]));
-    const layer = (places: readonly number[]): Layer => ({
-      definitions: new Map(places.flatMap((place) => { const definition = spec.definitions[place]; return concrete.has(place) || matchesOwnId(definition, sources.get(definition)) ? [[key(definition.canId, definition.extended), definition] as const] : []; })),
-      pgns: indexJ1939(places.filter((place) => !concrete.has(place)).map((place) => spec.definitions[place]), (definition) => sources.get(definition)),
-    });
+    const layer = (places: readonly number[]): Layer => {
+      const pgns = indexJ1939(places.filter((place) => !concrete.has(place)).map((place) => spec.definitions[place]), (definition) => sources.get(definition));
+      return { pgns, definitions: new Map(places.flatMap((place) => { const definition = spec.definitions[place]; return concrete.has(place) || matchesOwnId(definition, sources.get(definition), pgns) ? [[key(definition.canId, definition.extended), definition] as const] : []; })) };
+    };
     const common = spec.layers?.find((item) => !item.channels);
     this.rest = layer(common ? common.definitions : spec.definitions.map((_, index) => index));
     if (spec.layers) this.byChannel = new Map(spec.layers.flatMap((item) => { if (!item.channels) return []; const made = layer(item.definitions); return item.channels.map((channel) => [channel, made] as const); }));

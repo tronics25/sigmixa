@@ -1,6 +1,6 @@
 import type { DbcNode } from '../dbc/database';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
-import { chosenSources, deviatingSource, J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939Pgn, j1939SourceAddress, j1939Sources, matchesByPgn, nodeAddresses, nodesBySourceAddress, sourceAddressText, transmittersOf, usesJ1939 } from './j1939';
+import { chosenSources, deviatingSource, J1939_ANY_SOURCE_ADDRESS, J1939_DEFAULT_PRIORITY, j1939CanId, j1939MatchKey, j1939SourceAddress, j1939Sources, matchesByPgn, nodeAddresses, nodesBySourceAddress, sourceAddressText, transmittersOf, usesJ1939 } from './j1939';
 
 /** A sender of a Frame as the "Sending node" field shows it, one entry per node and source address: a node, or only an address. */
 export interface FrameSender { readonly name?: string; readonly source?: number }
@@ -83,11 +83,11 @@ export function withDefaultSources(frame: ManualFrameDefinition, others: Iterabl
   // The nodes stay the Frame's, whatever it is matched by.
   return { ...plain, sourceAddresses: left.flatMap(({ name, source }) => source === undefined ? [] : [{ address: source, ...(name === undefined ? {} : { node: name }) }]) };
 }
-/** For Frames of one network: the source addresses the others of its PGN claim. */
+/** For Frames of one network: the source addresses the others of its PGN and destination claim. */
 export function otherClaims(frames: readonly ManualFrameDefinition[], nodes: Nodes): (frame: ManualFrameDefinition) => number[] {
   const byPgn = new Map<number, { readonly frame: ManualFrameDefinition; readonly sources: readonly number[] }[]>();
-  for (const frame of frames) if (matchesByPgn(frame)) { const pgn = j1939Pgn(frame.canId); byPgn.set(pgn, [...byPgn.get(pgn) ?? [], { frame, sources: claimedSources(frame, nodes) }]); }
-  return (frame) => (byPgn.get(j1939Pgn(frame.canId)) ?? []).flatMap((item) => item.frame === frame ? [] : item.sources);
+  for (const frame of frames) if (matchesByPgn(frame)) { const key = j1939MatchKey(frame); byPgn.set(key, [...byPgn.get(key) ?? [], { frame, sources: claimedSources(frame, nodes) }]); }
+  return (frame) => (byPgn.get(j1939MatchKey(frame)) ?? []).flatMap((item) => item.frame === frame ? [] : item.sources);
 }
 /** Two hexadecimal digits, also as 0x21; undefined for anything else. */
 export function parseSourceAddress(text: string): number | undefined {

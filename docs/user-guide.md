@@ -25,7 +25,7 @@ An analysis group bundles Frame definitions and view settings for one thing you 
 - **A group is a folder that contains a `.sigmixa` folder.** The workspace itself is the top level: its definitions apply to every log.
 - **Create a group:** use **Add Analysis Group** (a new folder), or **Make Folder an Analysis Group** on an existing folder in the pane or in the Explorer.
 - **Which logs a group holds:** a log belongs to the nearest group above it on disk.
-- **Definitions build up level by level.** A group's own Frame definitions override the ones above it that have the same CAN ID, or the same PGN and source address. Everything else comes from the levels above.
+- **Definitions build up level by level.** A group's own Frame definitions override the ones above it that have the same CAN ID, or the same PGN, destination and source address. Everything else comes from the levels above.
 - **Open CAN Log** on a group or folder opens logs from anywhere, even outside the workspace. For a log that is not in that place yet, you choose how it gets there: **Add as a link**, **Move** or **Copy** (see below); then it opens there. **Open CAN Log** in the pane's title bar does the same for the workspace itself; a log already in the workspace just opens.
 - **Use a log in more than one analysis.** A log added as a link stays where it is and also appears in the group, like a shortcut. Opened from the group, it uses that group's definitions and views; opened from its own place, it uses that place's. **Remove from This Group** takes it off the group's list without touching the file.
 - **Every path inside `.sigmixa` is relative to its folder.** To share or back up a group, copy its folder.
@@ -50,7 +50,7 @@ To define Frames for one analysis only, open **Group Frame Definitions** on a gr
 
 The group's list shows how each Frame relates to the level above: new, or overriding. **↑ Promote** moves selected definitions one level up. If a CAN ID conflicts there, you choose for each one whether to override it or keep the definition above.
 
-To override a Frame, enter its CAN ID, or its PGN and source addresses, in a Frame of the group and confirm the question. The group's Frame starts as a copy of the one above; Signals it already has are kept, and its name becomes that of the Frame above. Its ID, source addresses, network and name are then those of the Frame above: they cannot be changed in the group, and follow when they change above. Its Signals and other settings are yours to change and do not follow. To stop overriding, delete the group's Frame. For another ID, select it on the group's page and use **Duplicate**.
+To override a Frame, enter its CAN ID, or its PGN, receiving node and source addresses, in a Frame of the group and confirm the question. The group's Frame starts as a copy of the one above; Signals it already has are kept, and its name becomes that of the Frame above. Its ID, source addresses, network and name are then those of the Frame above: they cannot be changed in the group, and follow when they change above. Its Signals and other settings are yours to change and do not follow. To stop overriding, delete the group's Frame. For another ID, select it on the group's page and use **Duplicate**.
 
 The Frame editor saves valid definitions automatically. If it lists a problem, correct it to save the pending edits. The Signal tables can be filled in with the keyboard alone, as in a spreadsheet: ↑/↓ and Enter/Shift+Enter move within a column (Enter in the last row adds a row), Tab/Shift+Tab move along a row and on to the next one, Esc puts back the value a cell had, and ←/→ change the choice in a cell with choices. Hover, focus or select a Signal to highlight its bits, MSB and LSB in the layout. Double-click a column boundary to fit its contents. Cells copied in a spreadsheet can be pasted: they fill the table from the focused cell, across the columns as shown and down the rows, adding rows after the last one. A value a cell cannot take is left as it was and reported under the table. Ctrl+D (⌘D) copies the cell above.
 
@@ -73,7 +73,14 @@ Choose **J1939 PGN** above the card to define a Frame by its PGN. It decodes the
 - **Enter SA…**: adds an SA from `00` to `FF` to this Frame, beside those already ticked. It does not change **NODES**. An SA you clear can be ticked again while the menu is open; later, enter it again.
 - **Not specified**: the frames from any SA. In a DBC, this is a CAN ID whose SA is `FE`. A Frame that has only nodes without an SA decodes the frames from the SA in its CAN ID.
 
-A definition with exactly the received CAN ID comes first, then a PGN from its sending nodes, then a PGN from any SA. Several Frames can share a PGN as long as their SAs differ.
+Frames of a PGN below `F000` also carry a destination address (DA), which **Receiving node** chooses:
+
+- **Not specified**: the frames to any DA. In a DBC, this is a CAN ID whose DA is `00` or `FE`.
+- **A node with an SA**, or **Enter DA…** from `00` to `FF`: only the frames to that DA. `FF` is only the frames sent to all nodes. When a node gets another SA in **NODES**, the DA follows.
+
+You can also type both as the PGN: `1801` sets PGN `1800` and DA `01`, and the Frame is listed as `1800 DA 01`. DA `00` alone is exported to DBC files as the Frame attribute `SigMixaJ1939Destination`. From `F000`, the last two digits belong to the PGN and there is no receiving node.
+
+A definition with exactly the received CAN ID comes first, then a PGN for its DA, then a PGN for any DA; among each of these, one from its sending nodes before one from any SA. Several Frames can share a PGN as long as their DAs or SAs differ.
 
 #### Networks
 

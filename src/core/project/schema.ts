@@ -389,6 +389,7 @@ function coerceFrame(value: unknown): ManualFrameDefinition {
     ...optional('transmitter', typeof frame.transmitter === 'string' && frame.transmitter ? frame.transmitter : undefined),
     ...optional('extraTransmitters', stringList(frame.extraTransmitters)),
     ...optional('sourceAddresses', frameSources(frame.sourceAddresses)),
+    ...optional('destinationAddress', frame.destinationAddress === 0 ? 0 as const : undefined),
     ...optional('tags', normalizeTags(frame.tags)),
     ...optional('comment', typeof frame.comment === 'string' ? frame.comment : undefined),
     ...optional('attributes', attributes(frame.attributes)),

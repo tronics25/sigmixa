@@ -126,7 +126,7 @@ const MISMATCH = (() => { const id = (0x18f00503 | 0x80000000) >>> 0; return ['B
 test('a DBC Frame with another address than its node has both ticked; each is ticked on its own, saved, and decides what a log decodes', async () => {
   const harness = await start('ja');
   try {
-    await importNew(harness, MISMATCH); const page = await openFrame(harness, 'ETC2'); await page.setViewportSize({ width: 1400, height: 700 }); const field = page.locator('.menu-select');
+    await importNew(harness, MISMATCH); const page = await openFrame(harness, 'ETC2'); await page.setViewportSize({ width: 1400, height: 700 }); const field = page.locator('.frame-sender-field .menu-select');
     const saved = () => frameOf(harness, 'ETC2') as unknown as { canId: number; sourceAddresses?: { address: number }[] }; const id = () => saved().canId.toString(16).toUpperCase(); const text = () => field.locator('span').first().innerText();
     const entry = (name: string) => page.getByRole('menuitemcheckbox', { name, exact: true }); const ticked = () => page.getByRole('menuitemcheckbox', { checked: true }).allInnerTexts().then((items) => items.map((item) => item.trim()));
     const shoot = async (name: string) => { const style = await page.addStyleTag({ content: `html{${THEMES.dark}}` }); mkdirSync(path.join(repository, 'work', 'frame-editor-ui'), { recursive: true }); await page.screenshot({ path: path.join(repository, 'work', 'frame-editor-ui', name), clip: { x: 0, y: 0, width: 900, height: 330 } }); await style.evaluate((element) => element.remove()); };
@@ -154,7 +154,7 @@ test('CAN ID to J1939 PGN: both addresses, but not the one another Frame of the 
   try {
     const plain = MISMATCH.filter((line) => !line.startsWith('BA_ "VFrameFormat"')); const other = (0x18f00505 | 0x80000000) >>> 0;
     await importNew(harness, [plain[0], ...plain.slice(1, 3), `BO_ ${other} OTHER: 8 Engine`, ' SG_ Gear2 : 0|8@1+ (1,0) [0|255] "" Trans', ...plain.slice(3)]);
-    const page = await openFrame(harness, 'ETC2'); const field = page.locator('.menu-select'); const kind = (target: Page) => target.getByRole('button', { name: 'J1939 PGN', exact: true });
+    const page = await openFrame(harness, 'ETC2'); const field = page.locator('.frame-sender-field .menu-select'); const kind = (target: Page) => target.getByRole('button', { name: 'J1939 PGN', exact: true });
     await kind(page).click(); await harness.waitFor(() => frameOf(harness, 'ETC2').j1939, 'a PGN'); assert.equal(await field.locator('span').first().innerText(), 'Engine (05), Engine (03)');
     await page.getByRole('button', { name: 'CAN ID', exact: true }).click(); await harness.waitFor(() => !frameOf(harness, 'ETC2').j1939, 'a CAN ID');
     const second = await openFrame(harness, 'OTHER'); await kind(second).click(); await harness.waitFor(() => frameOf(harness, 'OTHER').j1939, 'OTHER a PGN'); await harness.settle(300);
@@ -190,7 +190,7 @@ test('pictures of the page in both themes, wide and narrow', async () => {
     };
     const jaRow = (page: Page, name: string) => page.getByRole('textbox', { name: `${name}のコメント`, exact: true });
     const eec1 = await openFrame(harness, 'EEC1'); await shoot(eec1, '1-pgn');
-    await shoot(eec1, '2-menu', async () => { await eec1.keyboard.press('Escape'); await eec1.locator('.menu-select').click(); }); await eec1.keyboard.press('Escape');
+    await shoot(eec1, '2-menu', async () => { await eec1.keyboard.press('Escape'); await eec1.locator('.frame-sender-field .menu-select').click(); }); await eec1.keyboard.press('Escape');
     await shoot(eec1, '3-comment', async () => { await eec1.locator('.frame-name-field input').focus(); await jaRow(eec1, 'EngineSpeed').focus(); });
     await eec1.locator('.value-label-toggle').nth(2).click(); await shoot(eec1, '4-labels'); await eec1.locator('.value-label-toggle').nth(2).click();
     await eec1.locator('details.e2e-details summary').click(); await eec1.getByRole('combobox', { name: 'Profile' }).selectOption('P01'); await shoot(eec1, '5-e2e');

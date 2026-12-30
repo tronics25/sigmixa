@@ -54,7 +54,7 @@ test('the ID of a Frame above is asked about before anything is saved: No puts t
     host.answer = (question) => question.kind === 'warning' ? '上書き' : undefined;
     await id(page).fill('300'); await id(page).press('Enter'); await harness.waitFor(() => now().canId === '300', 'saved as an override'); await until(() => id(page).isDisabled(), 'the ID fixed'); assert.equal(asked().length, 2);
     assert.deepEqual([now().name, now().signals.map((item) => item.id)], [above.name, above.signals.map((item) => item.id)]);
-    assert.equal(await nameField(page).isDisabled(), true); assert.equal(await page.getByRole('button', { name: 'J1939 PGN', exact: true }).isDisabled(), true); assert.equal(await page.locator('.menu-select').isDisabled(), false, 'the sending node of a CAN ID stays free');
+    assert.equal(await nameField(page).isDisabled(), true); assert.equal(await page.getByRole('button', { name: 'J1939 PGN', exact: true }).isDisabled(), true); assert.equal(await page.locator('.frame-sender-field .menu-select').isDisabled(), false, 'the sending node of a CAN ID stays free');
     // The page says why, with the real mouse on the field itself.
     const box = (await id(page).boundingBox())!; await page.mouse.move(2, 2); await page.mouse.move(box.x + 8, box.y + 8, { steps: 4 }); await page.locator('#hover-popup').waitFor(); assert.equal(await page.locator('#hover-popup').innerText(), `上位フレーム ${above.name} を上書き中`); await picture(page, 'override-can-id'); await page.mouse.move(2, 2);
     // Signals are edited freely, and ⌘Z does not bring an ID back.
@@ -80,7 +80,7 @@ test('a PGN is asked about once its source addresses are the same too; a Frame w
   await withGroup([own('mine', 'Mine', '0CF00403', 'sig-mine'), own('part', 'Part', '0CF00500', 'sig-gear')], async (harness, group) => {
     await group.getByRole('button', { name: 'Mine', exact: true }).waitFor(); assert.equal(await relation(group, 'Part'), 'Pair (SA 00) を上書き'); assert.equal(await relation(group, 'Mine'), 'このグループのみ');
     const page = await editorAfter(harness, () => group.getByRole('button', { name: 'Mine', exact: true }).click()); await page.setViewportSize({ width: 1200, height: 700 }); const now = () => groupFrames(harness).find((frame) => frame.id === 'mine')!;
-    host.answer = (question) => question.kind === 'warning' ? '上書き' : undefined; const sender = page.locator('.menu-select');
+    host.answer = (question) => question.kind === 'warning' ? '上書き' : undefined; const sender = page.locator('.frame-sender-field .menu-select');
     await sender.click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('00'); await page.keyboard.press('Enter'); await harness.waitFor(() => now().sourceAddresses?.length === 2, '03 and 00'); assert.equal(asked().length, 0);
     await page.getByRole('menuitemcheckbox', { name: /03/ }).click(); await harness.waitFor(() => now().canId === 'CF00400' && !now().sourceAddresses, 'only 00'); assert.deepEqual(asked().map((question) => question.message), ['上位フレーム EEC1 を上書きしますか？']);
     await until(() => sender.isDisabled(), 'the source addresses fixed'); await until(() => id(page).isDisabled(), 'the PGN fixed'); await until(async () => await nameField(page).inputValue() === 'EEC1', 'the name of the one above'); assert.equal(now().name, 'EEC1'); assert.deepEqual(now().signals.map((item) => item.id), ['sig-mine']); assert.equal(harness.screens.find((item) => item.page === page)!.panel!.title, 'EEC1');
@@ -98,7 +98,7 @@ test('a PGN is asked about once its source addresses are the same too; a Frame w
 test('the same PGN from another source address is a Frame of its own, whichever is entered first', async () => {
   const from = (frameId: string, canId: string) => ({ id: frameId, canId, name: frameId, frameLength: 8, j1939: true, signals: [], derivedSignals: [] });
   await withGroup([from('Any', '18F006FE'), from('Mine', '18F010FE')], async (harness, group) => {
-    const page = await editorAfter(harness, () => group.getByRole('button', { name: 'Mine', exact: true }).click()); const now = () => groupFrames(harness).find((frame) => frame.id === 'Mine')!; const sender = page.locator('.menu-select'); const errors = page.locator('.diagnostics li');
+    const page = await editorAfter(harness, () => group.getByRole('button', { name: 'Mine', exact: true }).click()); const now = () => groupFrames(harness).find((frame) => frame.id === 'Mine')!; const sender = page.locator('.frame-sender-field .menu-select'); const errors = page.locator('.diagnostics li');
     const source = async (address: string) => { await sender.click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill(address); await page.keyboard.press('Enter'); await harness.settle(100); await page.keyboard.press('Escape'); };
     const drop = async (address: string) => { await sender.click(); await page.getByRole('menuitemcheckbox', { name: new RegExp(address) }).click(); await harness.settle(100); await page.keyboard.press('Escape'); };
     // In one level: red until the source address is another one, and it says so.
@@ -117,15 +117,15 @@ test('the same PGN from another source address is a Frame of its own, whichever 
 
 test('a new Frame gets its PGN first, then its SA, where the one above has any source; a copy of an override gets its PGN back with another SA', async () => {
   await withGroup([{ id: 'over', canId: '18F00400', name: 'EEC1', frameLength: 8, j1939: true, signals: [signal('sig-speed', 'EngineSpeed', 0)], derivedSignals: [] }], async (harness, group) => {
-    const source = async (page: Page, address: string) => { await page.locator('.menu-select').click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill(address); await page.keyboard.press('Enter'); await harness.settle(100); await page.keyboard.press('Escape'); };
+    const source = async (page: Page, address: string) => { await page.locator('.frame-sender-field .menu-select').click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill(address); await page.keyboard.press('Enter'); await harness.settle(100); await page.keyboard.press('Escape'); };
     host.answer = (question) => question.kind === 'warning' ? 'SA を変更' : undefined; const page = await editorAfter(harness, () => group.locator('#add').click()); const mine = await harness.waitFor(() => groupFrames(harness).find((frame) => frame.name === 'New Frame'), 'the new Frame'); const now = () => groupFrames(harness).find((frame) => frame.id === mine.id)!;
     await page.getByRole('button', { name: 'J1939 PGN', exact: true }).click(); await harness.waitFor(() => now().j1939, 'a PGN'); await id(page).fill('F007'); await id(page).press('Tab'); await page.locator('.diagnostics li').waitFor(); assert.equal(asked().length, 1); assert.match(await page.locator('.diagnostics li').innerText(), /上位の「Every」と SA が同じです。/);
     await source(page, '03'); await harness.waitFor(() => now().canId === '18F00703', 'saved'); await until(async () => await page.locator('.diagnostics').count() === 0, 'no error'); assert.deepEqual([now().name, now().signals.length, asked().length], ['New Frame', 0, 1]);
 
     // The copy, back on F004: the override of the group has that SA already, so it is red, not asked about.
     await rowOf(group, 'EEC1').locator('.frame-check').check(); const copy = await editorAfter(harness, () => group.locator('#duplicate').click()); const copied = await harness.waitFor(() => groupFrames(harness).find((frame) => frame.name === 'EEC1_2'), 'the copy'); const saved = () => groupFrames(harness).find((frame) => frame.id === copied.id)!;
-    await id(copy).fill('F004'); await id(copy).press('Tab'); await copy.locator('.diagnostics li').waitFor(); assert.match(await copy.locator('.diagnostics li').innerText(), /PGN F004 は「EEC1」と SA が重なっています。/); assert.equal(await copy.locator('.menu-select').getAttribute('aria-invalid'), 'true'); assert.equal(saved().canId, copied.canId); await picture(copy, 'copy-same-sa');
-    await source(copy, '05'); await copy.locator('.menu-select').click(); await copy.getByRole('menuitemcheckbox', { name: /00/ }).click(); await harness.waitFor(() => saved().canId === '18F00405' && !saved().sourceAddresses, 'the copy saved from 05'); await until(async () => await copy.locator('.diagnostics').count() === 0, 'no error');
+    await id(copy).fill('F004'); await id(copy).press('Tab'); await copy.locator('.diagnostics li').waitFor(); assert.match(await copy.locator('.diagnostics li').innerText(), /PGN F004 は「EEC1」と SA が重なっています。/); assert.equal(await copy.locator('.frame-sender-field .menu-select').getAttribute('aria-invalid'), 'true'); assert.equal(saved().canId, copied.canId); await picture(copy, 'copy-same-sa');
+    await source(copy, '05'); await copy.locator('.frame-sender-field .menu-select').click(); await copy.getByRole('menuitemcheckbox', { name: /00/ }).click(); await harness.waitFor(() => saved().canId === '18F00405' && !saved().sourceAddresses, 'the copy saved from 05'); await until(async () => await copy.locator('.diagnostics').count() === 0, 'no error');
     assert.equal(asked().length, 1); assert.equal(await relation(group, 'EEC1_2'), 'このグループのみ'); assert.equal(await relation(group, 'EEC1'), 'EEC1 を上書き');
   });
 });
@@ -157,7 +157,7 @@ for (const kind of ['PGN', 'CAN ID'] as const) test(`a ${kind} in use is red onl
   const frame = (frameId: string, text: string) => ({ id: frameId, canId: saved(text), name: frameId, frameLength: 8, ...(pgn ? { j1939: true } : {}), signals: [], derivedSignals: [] });
   await withGroup([frame('Other', taken), frame('Mine', own)], async (harness, group) => {
     const page = await editorAfter(harness, () => group.getByRole('button', { name: 'Mine', exact: true }).click()); const canId = (frameId = 'Mine') => groupFrames(harness).find((item) => item.id === frameId)!.canId;
-    const red = async () => [await id(page).getAttribute('aria-invalid'), pgn ? await page.locator('.menu-select').getAttribute('aria-invalid') : null, await page.locator('.diagnostics li').count()]; const wrong = ['true', pgn ? 'true' : null, 1]; const right = [null, null, 0];
+    const red = async () => [await id(page).getAttribute('aria-invalid'), pgn ? await page.locator('.frame-sender-field .menu-select').getAttribute('aria-invalid') : null, await page.locator('.diagnostics li').count()]; const wrong = ['true', pgn ? 'true' : null, 1]; const right = [null, null, 0];
     const shows = async (state: unknown[], what: string) => { let now: unknown[] = []; await until(async () => { now = await red(); return JSON.stringify(now) === JSON.stringify(state); }, `${what}: ${JSON.stringify(state)}`); };
     const enter = async (on: Page, text: string) => { await id(on).fill(text); await id(on).press('Tab'); };
     await enter(page, taken); await shows(wrong, 'in use'); await picture(page, `in-use-${pgn ? 'pgn' : 'can-id'}`);
@@ -169,7 +169,7 @@ for (const kind of ['PGN', 'CAN ID'] as const) test(`a ${kind} in use is red onl
     await enter(other, later); await harness.waitFor(() => canId('Other') === saved(later) && canId() === saved(taken), 'both saved'); await shows(right, 'the other one left');
     if (!pgn) return;
     // Another SA is as good as another PGN.
-    await enter(page, later); await shows(wrong, 'in use by its SA'); const sender = page.locator('.menu-select'); await sender.click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('05'); await page.keyboard.press('Enter'); await harness.settle(100); await page.keyboard.press('Escape');
+    await enter(page, later); await shows(wrong, 'in use by its SA'); const sender = page.locator('.frame-sender-field .menu-select'); await sender.click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('05'); await page.keyboard.press('Enter'); await harness.settle(100); await page.keyboard.press('Escape');
     await sender.click(); await page.getByRole('menuitemcheckbox', { name: /03/ }).click(); await page.keyboard.press('Escape'); await harness.waitFor(() => canId() === saved(later, '05'), 'saved from 05'); await shows(right, 'another SA');
   });
 });

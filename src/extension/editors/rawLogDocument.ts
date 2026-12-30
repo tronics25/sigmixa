@@ -612,12 +612,13 @@ export class RawLogDocument implements vscode.CustomDocument {
     }
     const result = index.at(timestamp, this.scope?.start, this.scope?.end, false).map((item) => ({ ...toTraceRow(item), multiplexerRows: branches.get(item.key) }));
     for (const definition of this.currentProject.frames) {
-      // Where networks name channels, a CAN ID received as another network's Frame does not stand for this one.
-      if (result.some((item) => item.row.canIdValue === definition.canId && item.row.extended === definition.extended && (!this.definitions.byChannels || item.row.definitionId === definition.id))) continue;
+      // Where networks name channels, a CAN ID received as another network's Frame does not stand for this one, nor one of
+      // destination 00 for the Frame of any destination.
+      if (result.some((item) => item.row.canIdValue === definition.canId && item.row.extended === definition.extended && (!this.definitions.byChannels && !matchesByPgn(definition) || item.row.definitionId === definition.id))) continue;
       // A J1939 definition received with CAN IDs of its own is shown by those.
       if (matchesByPgn(definition) && result.some((item) => item.row.definitionId === definition.id)) continue;
       const selector = definition.multiplexing ? definition.signals.find((signal) => signal.multiplexing?.type === 'multiplexer') : undefined;
-      const missing: LastFrameDto = { key: `${definition.extended ? 'e' : 's'}:${definition.canId}:*:*${definition.networkId ? `:${definition.networkId}` : ''}`, row: this.unreceivedRow(definition.canId, definition.extended, -1, 'Rx', definition), count: 0, expectedPeriodMs: definition.expectedPeriodMs,
+      const missing: LastFrameDto = { key: `${definition.extended ? 'e' : 's'}:${definition.canId}:*:*${definition.networkId ? `:${definition.networkId}` : ''}${definition.destinationAddress === 0 ? ':DA00' : ''}`, row: this.unreceivedRow(definition.canId, definition.extended, -1, 'Rx', definition), count: 0, expectedPeriodMs: definition.expectedPeriodMs,
         signals: [...definition.signals, ...(definition.derivedSignals ?? [])].map((signal) => ({ id: signal.id, name: signal.name, unit: signal.unit })) };
       result.push({ ...missing, multiplexerRows: selector ? [{ ...missing, key: `${missing.key}:mux:?`, parentKey: missing.key, multiplexer: { name: selector.name }, expectedPeriodMs: undefined }] : undefined });
     }
