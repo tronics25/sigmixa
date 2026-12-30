@@ -22,6 +22,8 @@ test('the ID and the name of an override follow the Frame above; its Signals, le
   assert.deepEqual(JSON.parse(JSON.stringify(own(followOverrides(after, before === changed ? after : { ...after, frames: before.frames })))), JSON.parse(JSON.stringify(mine)), 'undone above: as it was');
   // Anything else changed above changes nothing here, and neither does what is not an override.
   const other = edit(before, 'above', { frameLength: 1, signals: [], comment: 'x' }); assert.equal(followOverrides(before, other), other);
+  // One named otherwise by an earlier version keeps its name until the one above gets another.
+  const named = project([can('above', 0x300)], { frames: [can('own', 0x300, { name: 'Mine' })] }); assert.equal(own(followOverrides(named, edit(named, 'above', { comment: 'x' }))).name, 'Mine'); assert.equal(own(followOverrides(named, edit(named, 'above', { name: 'New' }))).name, 'New');
   const free = project([can('above', 0x300)], { frames: [can('own', 0x301)] }); const moved = edit(free, 'above', { canId: 0x302 }); assert.equal(followOverrides(free, moved), moved);
 });
 
@@ -31,7 +33,30 @@ test('a PGN follows with its source addresses, keeping its own priority; one tha
   assert.deepEqual([own(after).canId, own(after).sourceAddresses], [0x0cf00501, [{ address: 1 }, { address: 2 }]]); assert.equal(overrideAbove(after, 'g', own(after))?.id, 'above');
   const kind = followOverrides(before, edit(before, 'above', { canId: 0x123, extended: false, j1939: undefined })); assert.deepEqual([own(kind).canId, own(kind).extended, own(kind).j1939], [0x123, false, undefined]);
   const part = project([pgn('above', 0x18f00400, [0, 1])], { frames: [pgn('own', 0x18f00400, [0])] });
-  for (const patch of [{ canId: 0x18f00500 }, { sourceAddresses: [{ address: 1 }, { address: 2 }] }, { name: 'X' }]) { const changed = edit(part, 'above', patch); assert.equal(followOverrides(part, changed), changed); }
+  for (const patch of [{ canId: 0x18f00500 }, { canId: 0x18f00401, sourceAddresses: [{ address: 1 }, { address: 2 }] }, { name: 'X' }]) { const changed = edit(part, 'above', patch); assert.equal(followOverrides(part, changed), changed); }
+});
+
+test('a Frame that becomes an override has the ID and name of the one above at once, and keeps its Signals', () => {
+  // Its own ID entered, as after the question.
+  const before = project([pgn('above', 0x18f00400, [0], { transmitter: 'Engine' })], { frames: [pgn('own', 0x0cf00500, [0], { name: 'Mine', signals: [signal('x')] })] });
+  const entered = { ...before, analysisGroups: [{ ...before.analysisGroups![0], frames: [{ ...own(before), canId: 0x0cf00400 }] }] }; const after = followOverrides(before, entered);
+  assert.deepEqual([own(after).name, own(after).canId, own(after).transmitter, own(after).signals.map((item) => item.id)], ['EEC1', 0x0cf00400, 'Engine', ['x']]);
+  // Defined above later, or registered there.
+  const alone = project([], { frames: [can('own', 0x300, { name: 'Mine' })] }, { parentId: 'g', frames: [can('low', 0x300, { name: 'Mine' })] }); const added = followOverrides(alone, { ...alone, frames: [can('new', 0x300)] });
+  assert.deepEqual([own(added).name, own(added, 'g1').name], ['Brake', 'Brake'], 'and every level below');
+});
+
+test('the one above comes to the ID of a Frame of the group and goes back: that Frame is as it was, with what was edited meanwhile', () => {
+  const before = project([can('above', 0x3f0)], { frames: [can('own', 0x300, { name: 'Mine' })] });
+  let now = followOverrides(before, edit(before, 'above', { canId: 0x300 })); assert.equal(own(now).name, 'Brake');
+  now = followOverrides(now, edit(now, 'above', { name: 'Brake 2' })); assert.equal(own(now).name, 'Brake 2');
+  now = followOverrides(now, { ...now, analysisGroups: [{ ...now.analysisGroups![0], frames: [{ ...own(now), signals: [signal('new')] }] }] });
+  now = followOverrides(now, edit(now, 'above', { name: 'Brake' })); now = followOverrides(now, edit(now, 'above', { canId: 0x3f0 }));
+  assert.deepEqual([now.frames[0].canId, own(now).canId, own(now).name, own(now).signals[0].id], [0x3f0, 0x300, 'Mine', 'new']); assert.equal(newFrameConflicts(before, now).length, 0);
+  // From then on they are two Frames again.
+  assert.equal(own(followOverrides(now, edit(now, 'above', { canId: 0x3f1 }))).canId, 0x300);
+  // An override from the start is taken along.
+  const always = project([can('above', 0x300)], { frames: [can('own', 0x300)] }); assert.equal(own(followOverrides(always, edit(always, 'above', { canId: 0x3f0 }))).canId, 0x3f0);
 });
 
 test('through every level below, and nothing once the Frame above is deleted', () => {

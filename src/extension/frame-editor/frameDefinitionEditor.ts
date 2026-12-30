@@ -82,10 +82,11 @@ export class FrameDefinitionEditor implements vscode.Disposable {
       if (moved && this.frames(item.groupId).some((entry) => entry.id === moved)) { panel.dispose(); this.open(moved, undefined, item.groupId, true); continue; }
       const frame = this.awaitingReady.has(panel) ? undefined : this.frames(item.groupId).find((entry) => entry.id === item.frameId); if (!frame) continue;
       if (frame.networkId !== item.network) { item.network = frame.networkId; void this.send(panel, { type: 'network', networkId: frame.networkId }); }
-      // An override cannot be given another ID or name on its page: it followed the Frame above.
-      const followed = followedText(frame); if (followed !== item.followed && item.override !== undefined) { panel.title = frame.name; void this.send(panel, { type: 'followed', frame }); }
+      // What an override has from the Frame above is not changed on its page: it follows that one, also as it becomes an override.
+      const override = this.overriddenName(frame, item.groupId); const followed = followedText(frame);
+      if (followed !== item.followed && (item.override ?? override) !== undefined) { panel.title = frame.name; void this.send(panel, { type: 'followed', frame }); }
       item.followed = followed;
-      const override = this.overriddenName(frame, item.groupId); if (override !== item.override) { item.override = override; void this.send(panel, { type: 'override', name: override }); }
+      if (override !== item.override) { item.override = override; void this.send(panel, { type: 'override', name: override }); }
       const ids = signalIdsOf(frame); const now = new Set(ids);
       const separated = item.signalIds.filter((id) => !now.has(id) && now.has(ownSignalId(id, frame.id))); item.signalIds = ids;
       if (separated.length) void this.send(panel, { type: 'signalIds', ids: Object.fromEntries(separated.map((id) => [id, ownSignalId(id, frame.id)])) });
@@ -300,7 +301,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const missing = added.filter(name => !nodes.some(node => node.name === name));
         return missing.length ? { ...next, database: { ...next.database, nodes: [...nodes, ...missing.map(name => ({ name }))] } } : next;
       });
-      panel.title = frame.name;
+      panel.title = this.frames(groupId).find(item => item.id === frameId)?.name ?? frame.name;
       await this.send(panel, { type: 'saveResult', revision, identityRevision: this.identityChanges.length, saved: true, diagnostics: [], frame: this.frames(groupId).find(item => item.id === frameId) ?? frame });
       // Started from the definition above: its Signals are shown at once.
       if (copied) this.reload(frameId, groupId);

@@ -43,6 +43,11 @@ test('a log of the group: the override decodes it, names and Signal IDs are foun
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'A/.sigmixa/project.json'), 'utf8')).frames[0].canId, '301');
     await change(above.canId, above.name); const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value)); assert.deepEqual(plain(resolveGroupProject(store.current, groupId).frames), plain(resolveGroupProject(project, groupId).frames), 'and back');
 
+    // The one above comes to the ID of a Frame of the group's own and goes back: so does that Frame, as the pages' undo needs.
+    await store.update((current) => ({ ...current, analysisGroups: current.analysisGroups!.map((group) => ({ ...group, frames: group.frames.map((item) => ({ ...item, canId: 0x306, name: 'Mine' })) })) }));
+    await change(0x306, 'Brake'); assert.equal(store.current.analysisGroups![0].frames[0].name, 'Brake'); await store.load(); await change(0x300, 'Brake'); assert.deepEqual([store.current.analysisGroups![0].frames[0].canId, store.current.analysisGroups![0].frames[0].name], [0x306, 'Mine']);
+    await store.update((current) => ({ ...current, analysisGroups: current.analysisGroups!.map((group) => ({ ...group, frames: group.frames.map((item) => ({ ...item, canId: 0x300 })) })) })); assert.equal(store.current.analysisGroups![0].frames[0].name, 'Brake');
+
     // Changed into an ID the group has already: refused as a whole, nothing is written.
     await store.update((current) => ({ ...current, analysisGroups: current.analysisGroups!.map((group) => ({ ...group, frames: [...group.frames, { ...group.frames[0], id: 'other', name: 'Other', canId: 0x305, signals: [], derivedSignals: [] }] })) }));
     const stored = fs.readFileSync(path.join(root, '.sigmixa/project.json'), 'utf8'); await assert.rejects(change(0x305, 'Brake'), /A.*305.*Other/); assert.equal(fs.readFileSync(path.join(root, '.sigmixa/project.json'), 'utf8'), stored); assert.equal(store.current.frames[0].canId, 0x300);

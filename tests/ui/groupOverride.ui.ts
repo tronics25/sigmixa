@@ -82,8 +82,8 @@ test('a PGN is asked about once its source addresses are the same too; a Frame w
     host.answer = (question) => question.kind === 'warning' ? '上書き' : undefined; const sender = page.locator('.menu-select');
     await sender.click(); await page.getByRole('menuitem', { name: 'SA を入力…' }).click(); await page.getByRole('menu').getByRole('textbox').fill('00'); await page.keyboard.press('Enter'); await harness.waitFor(() => now().sourceAddresses?.length === 2, '03 and 00'); assert.equal(asked().length, 0);
     await page.getByRole('menuitemcheckbox', { name: /03/ }).click(); await harness.waitFor(() => now().canId === 'CF00400' && !now().sourceAddresses, 'only 00'); assert.deepEqual(asked().map((question) => question.message), ['上位フレーム EEC1 を上書きしますか？']);
-    await until(() => sender.isDisabled(), 'the source addresses fixed'); await until(() => id(page).isDisabled(), 'the PGN fixed'); assert.equal(await nameField(page).inputValue(), 'Mine'); assert.deepEqual(now().signals.map((item) => item.id), ['sig-mine']);
-    await page.keyboard.press('Escape'); await picture(page, 'override-pgn'); assert.equal(await relation(group, 'Mine'), 'EEC1 を上書き'); await group.setViewportSize({ width: 1200, height: 600 }); await picture(group, 'group-page');
+    await until(() => sender.isDisabled(), 'the source addresses fixed'); await until(() => id(page).isDisabled(), 'the PGN fixed'); await until(async () => await nameField(page).inputValue() === 'EEC1', 'the name of the one above'); assert.equal(now().name, 'EEC1'); assert.deepEqual(now().signals.map((item) => item.id), ['sig-mine']); assert.equal(harness.screens.find((item) => item.page === page)!.panel!.title, 'EEC1');
+    await page.keyboard.press('Escape'); await picture(page, 'override-pgn'); assert.equal(await relation(group, 'EEC1'), 'EEC1 を上書き'); await group.setViewportSize({ width: 1200, height: 600 }); await picture(group, 'group-page');
 
     // A log of the group: 00 by the group's Frames whatever the priority, 01 by the one above, others by none.
     const ids = ['18F00400', '0CF00400', '18F00401', '18F00500', '18F00501', '18F00502'];
@@ -91,6 +91,15 @@ test('a PGN is asked about once its source addresses are the same too; a Frame w
     const { page: raw } = await harness.openLog(`${GROUP}/sa.asc`); await openView(harness, raw, 'raw-view'); const text = () => raw.locator('.content-line').allInnerTexts();
     const plain = '11 22 33 44 55 66 77 88';
     await until(async () => JSON.stringify(await text()) === JSON.stringify(['Mine_S = 34', 'Mine_S = 34', plain, 'Part_S = 34', 'Gear = 17', plain]), 'each source address by its own Frame'); await picture(raw, 'raw-log');
+  });
+});
+
+test('the one above gets the ID of a Frame of the group: no question, its name is taken at once in the open page, and undoing it above brings all back', async () => {
+  await withGroup([{ id: 'mine', canId: '3F2', name: 'Mine', frameLength: 8, signals: [signal('sig-mine', 'Mine_S', 1)], derivedSignals: [] }], async (harness, group) => {
+    const now = () => groupFrames(harness).find((frame) => frame.id === 'mine')!; const page = await editorAfter(harness, () => group.getByRole('button', { name: 'Mine', exact: true }).click()); const above = savedProject(harness).frames.find((frame) => frame.canId === 0x300 && !frame.extended)!;
+    const parent = await editorAfter(harness, () => harness.execute('sigmixa.openFrame', above.id)); await id(parent).fill('3F2'); await id(parent).press('Tab');
+    await until(async () => await nameField(page).inputValue() === above.name && await nameField(page).isDisabled(), 'an override with the name above'); assert.deepEqual([now().name, now().canId, now().signals.map((item) => item.name)], [above.name, '3F2', ['Mine_S']]); assert.equal(asked().length, 0);
+    await parent.locator('.definition-page-title').click(); await parent.keyboard.press('ControlOrMeta+z'); await until(async () => await nameField(page).inputValue() === 'Mine' && !(await nameField(page).isDisabled()), 'its own name back'); assert.deepEqual([now().name, now().canId, now().signals.map((item) => item.name)], ['Mine', '3F2', ['Mine_S']]); assert.equal(await id(parent).inputValue(), '300');
   });
 });
 

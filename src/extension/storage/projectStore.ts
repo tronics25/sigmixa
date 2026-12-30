@@ -6,7 +6,7 @@ import { clipViewKey, composeWorkspace, addedLogsOf, isAddedOnlyLogFileName, GRO
 import { findClip, type ClipRef, type LogMove } from '../../core/project/clipIdentity';
 import { separateSharedSignals } from '../../core/project/analysisGroups';
 import { newFrameConflicts } from '../../core/project/networkConflicts';
-import { followOverrides } from '../../core/project/overrideFollow';
+import { followOverrides, keepJoined } from '../../core/project/overrideFollow';
 import { conflictText } from '../frame-editor/networkText';
 import { projectNetworks } from '../../core/project/networks';
 import { decodeProjection } from '../../core/manual/manualDefinition';
@@ -104,7 +104,7 @@ export class ProjectStore implements vscode.Disposable {
     const logs = [...scan.logs, ...added];
     this.levelFolders = scan.levels; this.workspaceLogs = logs;
     this.readingDisk = true;
-    try { this.setCurrent(separateSharedSignals(composeWorkspace(levels, logs))); } finally { this.readingDisk = false; }
+    try { this.setCurrent(keepJoined(this.project, separateSharedSignals(composeWorkspace(levels, logs)))); } finally { this.readingDisk = false; }
     return this.project;
   }
 
@@ -118,7 +118,7 @@ export class ProjectStore implements vscode.Disposable {
       // The pages check this first; a change from elsewhere (a DBC) is refused here, before anything is written.
       const [conflict] = followed === changed ? [] : newFrameConflicts(changed, followed); if (conflict) throw new Error(conflictText(conflict, (id) => this.placeLabel(id) ?? id));
       // Two Frames that apply in one group never write into one Signal, whatever was changed.
-      result = separateSharedSignals(followed);
+      result = keepJoined(followed, separateSharedSignals(followed));
       await this.write(result);
       this.setCurrent(result);
     });
