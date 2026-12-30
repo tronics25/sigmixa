@@ -17,8 +17,14 @@ export interface NewFramePrefill {
   readonly groupId?: string;
 }
 
+/** How long a page is waited for: a page that does not answer (it crashed) must not block what waits for it. */
+const FLUSH_TIMEOUT = 2000;
+
 export class FrameDefinitionEditor implements vscode.Disposable {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
+  /** Pages that have loaded: only these can hold an edit, and answer. */
+  private readonly loaded = new Set<vscode.WebviewPanel>();
+  private readonly flushing = new Map<vscode.WebviewPanel, Set<() => void>>();
 
   constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore) {}
 
@@ -59,12 +65,13 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     const panel = vscode.window.createWebviewPanel('sigmixa.frameDefinition', frame.name, { viewColumn: vscode.ViewColumn.One, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
-    panel.onDidDispose(() => this.panels.delete(panelKey));
+    panel.onDidDispose(() => { this.panels.delete(panelKey); this.loaded.delete(panel); this.flushed(panel); });
     panel.onDidChangeViewState(({ webviewPanel }) => {
       if (webviewPanel.active) void this.send(webviewPanel, { type: 'sortSignals' });
     });
     panel.webview.onDidReceiveMessage((message: FrameEditorToExtension) => {
-      if (message.type === 'ready') void this.send(panel, { type: 'init', frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
+      if (message.type === 'ready') { this.loaded.add(panel); void this.send(panel, { type: 'init', frame: this.frames(groupId).find((item) => item.id === frameId) ?? frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() }); }
+      else if (message.type === 'flushed') this.flushed(panel);
       else if (message.type === 'save') void this.save(panel, frameId, message.revision, message.frame, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
       else if (message.type === 'openList') void vscode.commands.executeCommand('sigmixa.openDefinitionsPage', message.level);
@@ -77,6 +84,21 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     const panel = this.panels.get(`${groupId ?? 'common'}:${frameId}`); const frame = this.frames(groupId).find((item) => item.id === frameId); if (!panel || !frame) return;
     panel.title = frame.name; void this.send(panel, { type: 'init', frame, crumbs: this.store.placeCrumbs(groupId ?? ''), listLevel: groupId ?? '', widths: this.savedWidths() });
   }
+
+  /**
+   * Waits until the project has every edit made so far: a page sends an edit only after a short pause, and saving it takes
+   * a moment more. Whatever writes the definitions out calls this first. An edit that is refused is left out, as before.
+   */
+  async settle(): Promise<void> {
+    await Promise.all([...this.loaded].map((panel) => new Promise<void>((resolve) => {
+      const waiting = this.flushing.get(panel) ?? new Set(); this.flushing.set(panel, waiting);
+      const done = () => { clearTimeout(timer); waiting.delete(done); resolve(); };
+      const timer = setTimeout(done, FLUSH_TIMEOUT); waiting.add(done);
+      void this.send(panel, { type: 'flush' });
+    })));
+    await this.store.settled();
+  }
+  private flushed(panel: vscode.WebviewPanel): void { const waiting = this.flushing.get(panel); this.flushing.delete(panel); waiting?.forEach((done) => done()); }
 
   close(frameId: string, groupId?: string): void { this.panels.get(`${groupId ?? 'common'}:${frameId}`)?.dispose(); }
 

@@ -1067,6 +1067,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
     fitTextColumnsOnEntry();
     editingSignalId = undefined; selectedSignalId = undefined; expandedDerivedId = undefined; serverDiagnostics = []; render();
   } else if (message.type === 'sortSignals') sortSignalsForPageEntry();
+  else if (message.type === 'flush') { if (saveTimer) { clearTimeout(saveTimer); saveFrame(); } vscode.postMessage({ type: 'flushed' }); }
   else if (message.type === 'saveResult') { if (message.revision < editRevision) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) { frame = structuredClone(message.frame); historyBase = frame; } refreshValidation(); }
 });
 document.addEventListener('visibilitychange', () => {

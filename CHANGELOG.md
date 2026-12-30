@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- Fixed DBC export writing the previous definition when it was started right after editing a Frame. The file now always has the edit.
+
 ## 2.7.0 - 2026-12-13
 
 - Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.

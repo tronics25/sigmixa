@@ -426,6 +426,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       } catch (error) { void vscode.window.showErrorMessage(t(`DBC import failed: ${errorText(error)}`, `DBCをインポートできませんでした: ${errorText(error)}`)); }
     }),
     vscode.commands.registerCommand('sigmixa.exportDbc', async (selection?: { id?: string } | string) => {
+      await frameEditor.settle();
       const selectedId = typeof selection === 'string' ? selection : selection?.id;
       const candidates = selectedId ? projectStore.current.frames.filter((frame) => frame.id === selectedId) : projectStore.current.frames;
       if (!candidates.length) { void vscode.window.showInformationMessage(t('There are no CAN Frame definitions to export.', "エクスポートできるフレーム定義がありません。")); return; }
