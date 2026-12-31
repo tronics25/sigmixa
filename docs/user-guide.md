@@ -116,6 +116,8 @@ In the RAW Log's Decoded display, hover or focus a value to see how it was obtai
 - Direct Signals show their payload bits and the Scale/Offset conversion.
 - Derived Signals show the expression and its input values, the interpolation points, or the filter settings and history used for that Frame.
 
+Renaming a Signal or a Derived Signal also renames it in the Derived Signals of that Frame that use it: expressions, linear interpolation and filters. One undo restores the name and all of them. A name another Signal of the Frame already has is not followed.
+
 Use **Signal flow** to see a Derived Signal's upstream dependencies and jump to a definition.
 
 ### E2E check
@@ -245,7 +247,9 @@ Put the names of Frames and Signals in `[ ]`.
 
 A Signal name that several Frames use is checked in all of them; add the Frame name to choose one.
 
-Options in `( )` after a Frame name narrow it further: `standard`, `extended`, `pgn`, `id:100`, `pgn:F004`, `sa:21`, `ch:1`, `dir:rx`, `tag:Engine`, `node:ECU1`. Separate several with commas; all of them must match. Write `*` for any name, for example `[*(pgn:F004)].[Speed] > 50`. `frame` or `signal` reads the name only as that. `id`, `pgn` and `sa` in `( )` are hexadecimal.
+Options in `( )` after a Frame name narrow it further: `standard`, `extended`, `pgn`, `id:100`, `pgn:F004`, `sa:21`, `ch:1`, `dir:rx`, `tag:Engine`, `node:ECU1`. Separate several with commas; all of them must match. Write `*` for any name, for example `[*(pgn:F004)].[Speed] > 50`. `frame` or `signal` reads the name only as that. `id`, `pgn` and `sa` in `( )` are hexadecimal. `pgn:1801` is PGN `1800` to DA `01`; `pgn:1800` is to any DA.
+
+Where a CAN ID is another Frame on each channel (see [Networks](#networks)), every channel is read by its own Frame.
 
 ### Comparing values
 

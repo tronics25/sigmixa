@@ -8,12 +8,13 @@ import { graph, logView, pinned, TRACE_COLUMNS } from './sample-views.mjs';
 const folder = path.resolve('sample/condition-search');
 mkdirSync(path.join(folder, '.sigmixa'), { recursive: true });
 
+// CAN ID 100 is left to the two networks of sample/networks, which define it on both channels.
 const ROWS = [
   [1, 1, 0x300, 1], // TCU: Gear N
-  [2, 1, 0x100, 60, 10], // EEC1: Speed, Torque
+  [2, 1, 0x101, 60, 10], // EEC1: Speed, Torque
   [3, 1, 0x200, 40, 80], // EEC2
   [4, 1, 0x300, 2], // TCU: Gear D
-  [5, 1, 0x100, 70, 90],
+  [5, 1, 0x101, 70, 90],
   [5.5, 1], // an error frame
   [6, 1, 0x400, 0], // the Frame named Speed
   [7, 2, 0x200, 80, 20], // EEC2 on channel 2
@@ -27,7 +28,7 @@ const engine = (id) => [extracted(`sig-${id}-speed`, 'Speed', 'km/h', 0, 8, 1), 
 const project = {
   schemaVersion: 4, plugins: [], pluginBindings: [], externalCsvSources: [], clips: [], lookupTables: [], calculations: [],
   frames: [
-    frame('ff-cond-eec1', 0x100, 'EEC1', ['Engine'], engine('eec1')),
+    frame('ff-cond-eec1', 0x101, 'EEC1', ['Engine'], engine('eec1')),
     frame('ff-cond-eec2', 0x200, 'EEC2', ['Engine', 'Important'], engine('eec2')),
     frame('ff-cond-tcu', 0x300, 'TCU', ['Gearbox'], [extracted('sig-tcu-gear', 'Gear', '', 0, 8, 1, 0, { valueLabels: { 1: 'N', 2: 'D' } })]),
     frame('ff-cond-speed', 0x400, 'Speed', [], [extracted('sig-cond-x', 'X', '', 0, 8, 1)]),
@@ -35,7 +36,7 @@ const project = {
   viewStates: {
     'group-view': logView([
       graph('view-cond-speed', 'Speeds', ['sig-eec1-speed', 'sig-eec2-speed'], ['family:speed'], 200),
-    ], { traceSettings: { pinnedIds: pinned(0x100, 0x200, 0x300), defaultMode: 'decoded', columns: TRACE_COLUMNS, sort: 'canId', descending: false } }),
+    ], { traceSettings: { pinnedIds: pinned(0x101, 0x200, 0x300), defaultMode: 'decoded', columns: TRACE_COLUMNS, sort: 'canId', descending: false } }),
   },
 };
 writeFileSync(path.join(folder, '.sigmixa', 'project.json'), `${JSON.stringify(project, null, 2)}\n`, 'utf8');

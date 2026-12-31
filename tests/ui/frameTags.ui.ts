@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import type { Page } from 'playwright';
 import { host, Uri } from './vscodeHost';
-import { repository, start, withoutJ1939Sample } from './check';
+import { repository, start, withoutTaggedSamples } from './check';
 import { firstNetwork } from './prepare';
 import type { Harness, Screen } from './harness';
 import { rows } from './sidebar';
@@ -62,7 +62,7 @@ const chosen = (page: Page) => page.locator('.frame-row[aria-selected=true] .fra
 const chips = (page: Page, name: string) => row(page, name).locator('.frame-tag').evaluateAll((items) => items.map((item) => ({ text: item.textContent, box: item.getBoundingClientRect() })).sort((left, right) => left.box.top - right.box.top || left.box.left - right.box.left).map((item) => item.text));
 const ran = (id: string) => host.commandsRun.filter((item) => item.id === id);
 async function withList(run: (harness: Harness, screen: Screen, page: Page) => Promise<void>, language: 'en' | 'ja' = 'ja', size = { width: 320, height: 1040 }): Promise<void> {
-  const harness = await start(language, withoutJ1939Sample);
+  const harness = await start(language, withoutTaggedSamples);
   try { await importTagged(harness); const screen = await harness.openView('sigmixa.frames', size); await run(harness, screen, screen.page); await harness.settle(300); assert.deepEqual(harness.screens.flatMap((item) => item.errors), []); assert.deepEqual(harness.failures, []); }
   finally { host.answer = undefined; await harness.close(); }
 }

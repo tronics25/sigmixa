@@ -52,7 +52,7 @@
         }
       ],
       "derivedSignals": [],
-      "canId": "100"
+      "canId": "101"
     },
     {
       "id": "ff-cond-eec2",
@@ -205,7 +205,7 @@
       "tableSignalGrouping": "frame",
       "traceSettings": {
         "pinnedIds": [
-          "s:256",
+          "s:257",
           "s:512",
           "s:768"
         ],

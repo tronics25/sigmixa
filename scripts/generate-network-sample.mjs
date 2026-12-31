@@ -14,8 +14,8 @@ const every = (period, offset, make) => Array.from({ length: Math.floor((DURATIO
 const speedAt = (time) => 40 + 30 * Math.sin(time * 0.6);
 const powertrain = [
   ...every(0.02, 0.001, (time) => ({ id: '100', data: [...le16(speedAt(time) / 0.01), 0, 0, 0, 0, 0, 0] })),
-  // EEC1 of the engine (source address 00), PGN F004.
-  ...every(0.05, 0.003, (time) => ({ id: 'CF00400x', data: [0xff, 0xff, 0xff, ...le16((900 + speedAt(time) * 25) / 0.125), 0xff, 0xff, 0xff] })),
+  // EEC3 of the engine (source address 00), PGN FEDF: one that no other sample defines, so the import asks nothing about it.
+  ...every(0.05, 0.003, (time) => ({ id: '18FEDF00x', data: [0xff, ...le16((900 + speedAt(time) * 25) / 0.125), 0xff, 0xff, 0xff, 0xff, 0xff] })),
 ];
 const body = [
   // The driver door is open from 3 s to 5 s.
@@ -29,7 +29,7 @@ const line = (channel) => ({ time, id, data, fd }) => ({ time, text: fd
 const asc = (powertrainChannel, bodyChannel) => ['date Sun Dec 27 10:00:00.000 2026', 'base hex  timestamps absolute', 'internal events logged', `// Two networks: powertrain on CH ${powertrainChannel}, body on CH ${bodyChannel}.`,
   ...[...powertrain.map(line(powertrainChannel)), ...body.map(line(bodyChannel))].sort((a, b) => a.time - b.time).map((item) => item.text), ''].join('\n');
 
-const EEC1 = (0x0cf00400 | 0x80000000) >>> 0;
+const EEC3 = (0x18fedf00 | 0x80000000) >>> 0;
 /** The same definition in both, as one tool writes it: two that differ would be asked about. */
 const FRAME_FORMAT = 'BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";';
 const powertrainDbc = `VERSION "1.0"
@@ -43,8 +43,8 @@ BU_: Engine Dashboard
 BO_ 256 VehicleSpeed: 8 Engine
  SG_ Speed : 0|16@1+ (0.01,0) [0|250] "km/h" Dashboard
 
-BO_ ${EEC1} EEC1: 8 Engine
- SG_ EngineSpeed : 24|16@1+ (0.125,0) [0|8031.875] "rpm" Dashboard
+BO_ ${EEC3} EEC3: 8 Engine
+ SG_ EngineDesiredSpeed : 8|16@1+ (0.125,0) [0|8031.875] "rpm" Dashboard
 
 CM_ "Powertrain network of the sample";
 BA_DEF_ "ProtocolType" STRING ;
@@ -58,7 +58,7 @@ BA_DEF_DEF_ "VFrameFormat" "StandardCAN";
 BA_ "ProtocolType" "J1939";
 BA_ "BusType" "CAN";
 BA_ "DBName" "Powertrain";
-BA_ "VFrameFormat" BO_ ${EEC1} 3;
+BA_ "VFrameFormat" BO_ ${EEC3} 3;
 `;
 const bodyDbc = `VERSION "1.0"
 

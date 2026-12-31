@@ -70,6 +70,12 @@ for (const language of ['en', 'ja'] as const) test(`two DBCs become two networks
     // The log: each channel's own Frame, and a line of timing for each.
     const log = await harness.openLog('networks/two-networks.asc'); await openView(harness, log.page, 'raw-view');
     await picture(log.page, `raw-${language}`); const text = await log.page.locator('#raw-view').innerText(); assert.ok(text.includes('VehicleSpeed') && text.includes('DoorState'), text.slice(0, 2000));
+    // Conditions read CAN ID 100 as the Frame of each row's channel.
+    for (const [condition, count] of [['[DoorState]', '100'], ['[VehicleSpeed]', '500'], ['[DriverDoor] == "Open"', '20'], ['[Speed] > 45', '234'], ['[VehicleSpeed] while [DriverDoor] == "Open"', '100']] as const) {
+      const box = log.page.locator('#search'); await box.fill(condition); if (await log.page.locator('.condition-choices').count()) await log.page.keyboard.press('Escape');
+      await until(async () => new RegExp(`(^|\\D)${count}(\\D|$)`).test((await log.page.locator('#result-status').innerText()).split('/')[0]), `${condition}: ${count} rows`);
+    }
+    await log.page.locator('#search').fill('');
     await openView(harness, log.page, 'visualize-view'); await picture(log.page, `timing-${language}`);
 
     // The group with the channels the other way round.
@@ -88,8 +94,8 @@ for (const language of ['en', 'ja'] as const) test(`two DBCs become two networks
 
     // The Frame definitions: where each fits.
     const speed = await openFrame(harness, 'VehicleSpeed'); await picture(speed.page, `frame-can-${language}`);
-    const eec1 = await openFrame(harness, 'EEC1'); const body = eec1.page.locator('.frame-network option').nth(2); assert.equal(await body.isDisabled(), false, 'Body gives no protocol'); await picture(eec1.page, `frame-pgn-${language}`);
-    await eec1.page.setViewportSize({ width: 620, height: 800 }); await harness.settle(200); const box = (await eec1.page.locator('.frame-network select').boundingBox())!, line = (await eec1.page.locator('.frame-kind-row').boundingBox())!; assert.ok(box.x + box.width <= line.x + line.width + 1, 'the network box stays in its row'); await picture(eec1.page, `frame-narrow-${language}`);
+    const eec3 = await openFrame(harness, 'EEC3'); const body = eec3.page.locator('.frame-network option').nth(2); assert.equal(await body.isDisabled(), false, 'Body gives no protocol'); await picture(eec3.page, `frame-pgn-${language}`);
+    await eec3.page.setViewportSize({ width: 620, height: 800 }); await harness.settle(200); const box = (await eec3.page.locator('.frame-network select').boundingBox())!, line = (await eec3.page.locator('.frame-kind-row').boundingBox())!; assert.ok(box.x + box.width <= line.x + line.width + 1, 'the network box stays in its row'); await picture(eec3.page, `frame-narrow-${language}`);
 
     // The Frame list: a chip, a filter and the menu; CAN ID 100 cannot go to Body, where it is taken.
     const list = await harness.openView('sigmixa.frames', { width: 320, height: 900 });

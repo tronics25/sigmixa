@@ -327,8 +327,8 @@ test('the Table shows only the rows a condition matches, with the count of all r
     const after = await page.locator('.table-status').innerText();
     assert.match(after, /^[\d,]+ \/ [\d,]+ event rows$/, after); assert.notEqual(after, before);
     for (const gap of await misalignment(page, '.table-condition-input')) assert.ok(gap < 1, `coloured text off by ${gap}px`);
-    await page.locator('.table-condition-input').fill('id == 1'); await harness.settle(600);
-    assert.match(await page.locator('.table-condition .condition-error').innerText(), /frame fields are for RAW Log rows/);
+    await page.locator('.table-condition-input').fill('bus events'); await harness.settle(600);
+    assert.match(await page.locator('.table-condition .condition-error').innerText(), /for RAW Log rows only/);
     assert.deepEqual(screen.errors, []);
   } finally { await harness.close(); }
 });

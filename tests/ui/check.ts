@@ -9,9 +9,9 @@ import { isOpenableLogFileName } from '../../src/core/project/folderLevels';
 export const repository = process.env.SIGMIXA_REPOSITORY!;
 export const start = (language: 'en' | 'ja' = 'en', prepare?: (workspacePath: string) => void) => Harness.start({ repository, buildPath: process.env.SIGMIXA_UI_BUILD!, language, prepare });
 
-/** For `start`: takes the J1939 sample out of the copy, for tests that count tags and nodes and know only those they import. */
-export function withoutJ1939Sample(workspacePath: string): void {
-  fs.rmSync(path.join(workspacePath, 'j1939'), { recursive: true });
+/** For `start`: takes the samples with tags (J1939, conditions) out of the copy, for tests that count tags and nodes and know only those they import. */
+export function withoutTaggedSamples(workspacePath: string): void {
+  for (const folder of ['j1939', 'condition-search']) fs.rmSync(path.join(workspacePath, folder), { recursive: true });
   const file = path.join(workspacePath, '.sigmixa', 'project.json'); const { database: _nodes, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
   fs.writeFileSync(file, JSON.stringify(rest, null, 2));
 }
