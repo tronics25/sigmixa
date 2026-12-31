@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- The Y axis of a time-series graph can be set by hand. Choose Manual beside Visible values (was Visible interval) and Whole log (was All data), and type the minimum and maximum for each unit; an empty end stays automatic. Comparisons, exported images and HTML reports use the same range.
-- Turn the wheel over an axis of a graph to zoom that axis, without a key: a Y axis around the value under the pointer, leaving the other Y axis as it is, or the time axis of every graph. Zoomed out again, or with **Reset**, a Y axis returns to its range. Over the plot the wheel scrolls the page as before.
-- An automatic Y axis range leaves 5% above the highest and below the lowest value, so a line no longer runs along the frame of the graph. A minimum or maximum set by hand is used exactly.
+- Show exactly the range of values you want in a time-series graph: choose **Manual** for the Y axis and type the minimum and maximum for each unit; an empty end stays automatic. The other choices are now named **Visible values** (was Visible interval) and **Whole log** (was All data). Comparisons, exported images and HTML reports use the same range.
+- Zoom one axis of a graph by turning the wheel over it, without a key: a Y axis around the value under the pointer, leaving the other Y axis as it is, or the time axis of every graph. Zoomed out again, or with **Reset**, a Y axis returns to its range. Over the plot the wheel scrolls the page as before.
+- See the highest and lowest values of a graph clear of its frame: an automatic Y axis range now leaves 5% above and below them. A minimum or maximum set by hand is used exactly.
 
 ## 2.7.0 - 2026-12-13
 
