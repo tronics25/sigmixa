@@ -1,18 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { editableAxisSpan, manualAxisSpan, readAxisRange } from '../src/core/signal/axisRange';
+import { axisSpan, editableAxisSpan, readAxisRange } from '../src/core/signal/axisRange';
 import { reportGraphs } from '../src/extension/report/reportGraphs';
 
-test('an end left out is automatic, and never crosses the end that is set', () => {
-  const shown = { minimum: 10, maximum: 50 };
-  assert.deepEqual(manualAxisSpan(shown, undefined), shown);
-  assert.deepEqual(manualAxisSpan(shown, {}), shown);
-  assert.deepEqual(manualAxisSpan(shown, { minimum: 0 }), { minimum: 0, maximum: 50 });
-  assert.deepEqual(manualAxisSpan(shown, { maximum: 40 }), { minimum: 10, maximum: 40 });
-  assert.deepEqual(manualAxisSpan(shown, { minimum: -1, maximum: 1 }), { minimum: -1, maximum: 1 });
-  assert.deepEqual(manualAxisSpan(shown, { minimum: 100 }), { minimum: 100, maximum: 105 });
-  assert.deepEqual(manualAxisSpan(shown, { maximum: 0 }), { minimum: -1, maximum: 0 });
-  assert.deepEqual(manualAxisSpan({ minimum: 5, maximum: 5 }, {}), { minimum: 5, maximum: 5 });
+test('an automatic end lies 5% outside the values, one set by hand is exact and is never crossed', () => {
+  const values = { minimum: 10, maximum: 50 }; const manual = (range?: { minimum?: number; maximum?: number }) => axisSpan(values, { mode: 'manual', units: range ? { rpm: range } : {} }, 'rpm');
+  for (const setting of [undefined, { mode: 'visible' }, { mode: 'global' }] as const) assert.deepEqual(axisSpan(values, setting, 'rpm'), { minimum: 8, maximum: 52 });
+  assert.deepEqual(axisSpan(values, { mode: 'visible', includeZero: true }, 'rpm'), { minimum: -2.5, maximum: 52.5 });
+  assert.deepEqual(manual(), { minimum: 8, maximum: 52 });
+  assert.deepEqual(manual({}), { minimum: 8, maximum: 52 });
+  assert.deepEqual(manual({ minimum: 0 }), { minimum: 0, maximum: 52 });
+  assert.deepEqual(manual({ maximum: 40 }), { minimum: 8, maximum: 40 });
+  assert.deepEqual(manual({ minimum: -1, maximum: 1 }), { minimum: -1, maximum: 1 });
+  assert.deepEqual(manual({ minimum: 100 }), { minimum: 100, maximum: 105 });
+  assert.deepEqual(manual({ maximum: 0 }), { minimum: -1, maximum: 0 });
+});
+
+test('a value that does not change is drawn inside its axis, also with one end set by hand', () => {
+  const flat = (value: number) => ({ minimum: value, maximum: value });
+  assert.deepEqual(axisSpan(flat(100), undefined, ''), { minimum: 95, maximum: 105 });
+  assert.deepEqual(axisSpan(flat(-100), undefined, ''), { minimum: -105, maximum: -95 });
+  assert.deepEqual(axisSpan(flat(0), undefined, ''), { minimum: -1, maximum: 1 });
+  assert.deepEqual(axisSpan(flat(100), { mode: 'manual', units: { '': { minimum: 0 } } }, ''), { minimum: 0, maximum: 105 });
 });
 
 test('a shown span becomes numbers to edit that still hold it', () => {

@@ -27,8 +27,19 @@ export function readAxisRange(value: AxisRangeSetting | undefined): AxisRangeSet
 }
 function finite(value: unknown): number | undefined { return typeof value === 'number' && Number.isFinite(value) ? value : undefined; }
 
+/** What an axis spans for `values` (the lowest and highest it follows): an automatic end lies outside them by the margin, one set by hand is exact. */
+export function axisSpan(values: ValueSpan, setting: AxisRangeSetting | undefined, unit: string): ValueSpan {
+  if (setting?.mode === 'manual') return manualAxisSpan(withMargin(values), setting.units?.[unit]);
+  return withMargin(setting?.includeZero ? { minimum: Math.min(0, values.minimum), maximum: Math.max(0, values.maximum) } : values);
+}
+/** 5% of the span above and below, so a line at its highest or lowest is not drawn on the frame. A constant value gets a span of its own around it. */
+function withMargin({ minimum, maximum }: ValueSpan): ValueSpan {
+  const margin = (maximum - minimum) * .05 || Math.abs(minimum) * .05 || 1;
+  return { minimum: minimum - margin, maximum: maximum + margin };
+}
+
 /** `automatic` with the ends set by hand. Where the automatic end lies beyond the one set, it moves just past it. */
-export function manualAxisSpan(automatic: ValueSpan, manual: ManualAxisRange | undefined): ValueSpan {
+function manualAxisSpan(automatic: ValueSpan, manual: ManualAxisRange | undefined): ValueSpan {
   const { minimum, maximum } = { ...automatic, ...manual };
   if (maximum > minimum || (manual?.minimum === undefined && manual?.maximum === undefined)) return { minimum, maximum };
   const fixed = manual.minimum ?? manual.maximum!; const pad = Math.abs(fixed) * .05 || 1;

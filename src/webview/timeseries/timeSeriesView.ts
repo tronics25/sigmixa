@@ -639,7 +639,7 @@ export class TimeSeriesView {
       const valueSelected = interactions && this.valueSelected?.key === valueKey ? this.valueSelected : undefined; const valueDrag = interactions ? this.valueDrag : undefined;
       const plot: ValuePlot = { left, width: plotW, top: laneTop, height: laneHeight }; const axes: ValueRange[] = []; const automaticAxes: ValueRange[] = []; const selectionColor = css('--vscode-focusBorder', '#007acc');
       pair.forEach((group, axisIndex) => {
-        const automatic = this.mode === 'normalized' ? { minimum: 0, maximum: 100 } : displaySeriesRange(group.items, this.axisRange, this.viewRange, group.displayUnit); if (automatic.minimum === automatic.maximum) { const pad = Math.abs(automatic.minimum) * .05 || 1; automatic.minimum -= pad; automatic.maximum += pad; }
+        const automatic = this.mode === 'normalized' ? { minimum: 0, maximum: 100 } : displaySeriesRange(group.items, this.axisRange, this.viewRange, group.displayUnit);
         automaticAxes.push(automatic); const { minimum, maximum } = valueZoom?.ranges[axisIndex] ?? automatic;
         axes.push({ minimum, maximum });
         const y = (value: number) => laneTop + (1 - (value - minimum) / (maximum - minimum)) * laneHeight; const rightAxis = axisIndex % 2 === 1; const axisX = rightAxis ? left + plotW + Math.floor(axisIndex / 2) * axisWidth : left - Math.floor(axisIndex / 2) * axisWidth;
