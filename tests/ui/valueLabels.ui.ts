@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import type { Page } from 'playwright';
 import { importDbc } from '../../src/core/dbc/dbc';
 import { host, Uri } from './vscodeHost';
-import { start } from './check';
+import { start, withoutJ1939Sample } from './check';
 import { importDbcText, openCommonDefinitions, pasteText, savedProject } from './prepare';
 
 /** The card a heading starts: the nearest section around it. */
@@ -18,7 +18,7 @@ const focused = (page: Page) => page.evaluate(() => {
 });
 
 test('Common Definitions is one page of NETWORKS, NODES and VALUE TABLES cards', async () => {
-  const harness = await start();
+  const harness = await start('en', withoutJ1939Sample);
   try {
     await importDbcText(harness, 'cards.dbc', ['BU_: Bench', 'VAL_TABLE_ Gear 0 "P" 1 "D";']);
     const { page } = await openCommonDefinitions(harness);
@@ -66,7 +66,7 @@ test('NETWORKS saves protocol, bus type, encoding and comment and exports them',
 });
 
 test('NODES add, rename with references, comment and delete a node used by a Frame', async () => {
-  const harness = await start();
+  const harness = await start('en', withoutJ1939Sample);
   try {
     await importDbcText(harness, 'nodes.dbc', ['BU_: Bench', 'BO_ 1863 BenchFrame: 8 Bench', ' SG_ Temp : 0|8@1+ (1,0) [0|255] "" Bench']);
     const { page } = await openCommonDefinitions(harness);

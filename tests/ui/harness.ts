@@ -35,10 +35,11 @@ export class Harness {
 
   private constructor(readonly repository: string, readonly workspacePath: string, readonly buildPath: string) {}
 
-  /** A copy of the sample workspace (without its large logs), the extension activated on it, and a browser for its screens. */
-  static async start(options: { repository: string; buildPath: string; language?: 'en' | 'ja' }): Promise<Harness> {
+  /** A copy of the sample workspace (without its large logs; `prepare` can change the copy), the extension activated on it, and a browser for its screens. */
+  static async start(options: { repository: string; buildPath: string; language?: 'en' | 'ja'; prepare?: (workspacePath: string) => void }): Promise<Harness> {
     const workspacePath = await fsp.mkdtemp(path.join(os.tmpdir(), 'sigmixa-ui-'));
     await fsp.cp(path.join(options.repository, 'sample'), workspacePath, { recursive: true, filter: (source) => !source.includes(`${path.sep}large-logs`) });
+    options.prepare?.(workspacePath);
     const harness = new Harness(options.repository, workspacePath, options.buildPath);
     host.extensionPath = options.buildPath;
     host.language = options.language ?? 'en';

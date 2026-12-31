@@ -13,6 +13,7 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `e2e-check/e2e.asc` | the E2E check: CRC and alive counter faults in protected Frames |
 | `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
 | `networks/two-networks.asc`, `networks/swapped/swapped.asc` | two CAN networks in one log, where one CAN ID means something else on each channel |
+| `j1939/twin-engine.asc` | J1939: Frames matched by PGN, from one source or any, next to standard and extended Frames |
 
 Each folder is an analysis group. Its logs open with the views the group shares, except the CAN logs in `basic/`, which open with their own views. Switch the view settings between **This file** and **Shared in group** to see the other ones.
 
@@ -85,6 +86,16 @@ Ten seconds of a powertrain network (J1939) on CH 1 and a body network (CAN FD) 
 7. **Export DBC** asks for a folder and writes one DBC per network.
 
 To go back, delete the imported Frames, then the two networks in Common Definitions.
+
+## J1939 — `j1939/twin-engine.asc`
+
+A minute of a twin-engine crane truck: engine 1 drives the wheels through the gears, engine 2 runs the hydraulic pump at a steady 1500 rpm.
+
+- **One PGN, a definition per source.** Both engines send `F004` (EEC1). It is defined once for **Engine1 (00)** and once for **Engine2 (01)**, so each engine has Signals of its own.
+- **One definition for any source.** `FEF1` (CCVS1) comes from the engine and from the brakes, which report about 4 % less. It is defined once, with no **Sending node**; the Signals of each received CAN ID (`18FEF100`, `18FEF10B`) are kept apart.
+- **Kinds of Frame.** Right-click the folder in **ANALYSIS GROUPS** and choose **Group Frame Definitions**: the icons tell the PGNs, the standard Frame `120` and the extended Frame `18FF6121` apart. The Frames have tags too.
+- **Register a PGN.** `F005` (ETC2, the gear) has no definition on purpose. In **Raw Log**, right-click a `18F00503` row and choose **Register CAN Frame**, then **J1939 PGN**: the PGN and the sending node are filled in. Name it `ETC2` and add a Signal `Current Gear` with BYTE 3 and OFFSET −125. With **Decoded** content, its rows then show the gear: 0 while parked, 6 at 25 s.
+- The source addresses come from the workspace's nodes, in **Common Definitions**.
 
 ## Trajectories — `parking-drive/parking-garage.asc`
 

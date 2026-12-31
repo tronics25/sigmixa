@@ -229,6 +229,11 @@ const project = {
   clips: [],
   lookupTables: [],
   calculations: [],
+  // The nodes of the J1939 sample (sample/j1939) with their source addresses. Nodes are the workspace's, not a group's.
+  database: {
+    nodes: [['Engine1', 0x00], ['Engine2', 0x01], ['Transmission', 0x03], ['Brakes', 0x0b]].map(([name, address]) => ({ name, attributes: { NmStationAddress: address } })),
+    attributeDefinitions: [{ name: 'NmStationAddress', objectType: 'BU_', valueType: 'HEX', minimum: 0, maximum: 255 }],
+  },
   viewStates: {
     'frame-definition-columns': { name: 203, unit: 112, byte: 48, bit: 44, length: 58, signed: 96, endian: 92, scale: 100, offset: 74, minimum: 74, maximum: 74, activation: 136, actions: 32, derivedName: 235, derivedUnit: 112, derivedType: 140, definition: 520, derivedActions: 32 },
     // A log with no views of its own starts from these (2.0.0: several graphs and trajectories).
