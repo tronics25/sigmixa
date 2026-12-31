@@ -173,3 +173,28 @@ test('CANedge MF4 documents provide aligned GNSS and selectable IMU values on th
     } finally { document.dispose(); }
   }
 });
+
+test('a trajectory of a frame sent on events is parted at the waits between events only when gaps are not connected', () => {
+  const store = new InMemorySignalStore(); const x = def('X', 0x410, 'm'), y = def('Y', 0x410, 'm');
+  // As sample/event-sending: three frames 50 ms apart, then a wait.
+  const sends = [0, 4, 12, 12.4, 20, 28, 40]; const times = sends.flatMap((time) => [time, time + .05, time + .1]);
+  for (const signal of [x, y]) store.appendSeries(signal, times.map((timestamp, index) => ({ timestamp, value: index })));
+  const request: TrajectoryDataRequest = { axes: [{ id: 'path', x: x.id, y: y.id }] };
+  const runs = (points: Parameters<typeof clipTrajectoryEdges>[0], connect: boolean) => points.reduce<number[]>((found, point, index) => { if (index && !trajectoryDisconnected(points[index - 1], point, connect)) found[found.length - 1]++; else found.push(1); return found; }, []);
+  const [all] = finishSteps(store.trajectorySteps(request, 100));
+  assert.deepEqual(runs(all.points, false), sends.map(() => 3)); assert.deepEqual(runs(all.points, true), [21]);
+  assert.deepEqual([...new Set(all.points.map((point) => point.segment))], [0], 'a wait is no dropout');
+  // Speeds, which stop at a dropout, are still found over a wait.
+  const [speed] = finishSteps(store.trajectorySteps({ ...request, color: { mode: 'velocity' } }, 100)); assert.equal(speed.points.filter((point) => point.colorValue === undefined).length, 1);
+  // The report finds the same from its embedded samples.
+  const sources = new Map(store.seriesSlice([x.id, y.id], undefined, 1000).map((series) => [series.definition.id, trajectorySourceFromSamples(series.samples, 'm', undefined, undefined, undefined, (start, end) => series.waits!.some((wait) => wait.startTimestamp < end && wait.endTimestamp > start))]));
+  const [report] = [finishSteps(trajectoryAnalysisSteps(request.axes[0], request, (id) => sources.get(id), 100))];
+  assert.deepEqual(runs(report.points, false), sends.map(() => 3));
+  // A Clip that starts and ends in a wait: no line is drawn over it from the Clip's edge.
+  const bounds = { start: 2, end: 10 }; const [clip] = finishSteps(store.trajectorySteps(request, 100, bounds)); const edges = clipTrajectoryEdges(clip.points, bounds);
+  assert.deepEqual(edges.map((point) => point.timestamp), [2, 4, 4.05, 4.1, 10]); assert.deepEqual(runs(edges, false), [1, 3, 1]); assert.deepEqual(runs(edges, true), [5]);
+  // A periodic frame is parted at its dropout, as before.
+  const periodic = new InMemorySignalStore(); const steady = Array.from({ length: 100 }, (_, index) => index * .1).filter((time) => time < 5 || time > 6);
+  for (const signal of [x, y]) periodic.appendSeries(signal, steady.map((timestamp, index) => ({ timestamp, value: index })));
+  const [path] = finishSteps(periodic.trajectorySteps(request, 1000)); assert.deepEqual(runs(path.points, false).length, 2); assert.equal(path.points.some((point) => point.waits !== undefined), false);
+});

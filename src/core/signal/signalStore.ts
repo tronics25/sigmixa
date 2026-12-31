@@ -70,7 +70,7 @@ export interface SignalStoreOptions {
  * (Infinity: sent on events). `starts`/`ends`: intervals its frame was not received, ascending; a Signal interval that
  * holds one breaks too, so a multiplexed Signal, which skips the frames of other multiplexer values, breaks only there.
  * `waits`: for a frame sent on events, the same with the waits between events (see `joinLimit`). They are no dropouts, but
- * a graph draws no line over them when gaps are not connected. A trajectory reads only the dropouts.
+ * no line is drawn over them when gaps are not connected.
  */
 export interface SignalBreaks extends BreakRule { readonly waits?: BreakRule }
 interface BreakRule { readonly limit: number; readonly starts?: Float64Array; readonly ends?: Float64Array }
@@ -775,13 +775,8 @@ export class InMemorySignalStore {
           }
           return { ...sample, quality: 'invalid' };
         },
-        gap: (before, after) => {
-          if (after - before > rule.limit) return true;
-          if (!rule.starts?.length || !rule.ends) return false;
-          let low = 0; let high = rule.starts.length;
-          while (low < high) { const mid = (low + high) >>> 1; if (rule.starts[mid] < before - DROPOUT_EPSILON) low = mid + 1; else high = mid; }
-          return low < rule.ends.length && rule.ends[low] <= after + DROPOUT_EPSILON;
-        },
+        gap: (before, after) => breaksWithin(rule, before, after),
+        ...(rule.waits ? { wait: (before: number, after: number) => breaksWithin(rule.waits!, before, after) } : {}),
       };
       sources.set(id, source);
       return source;
@@ -1551,6 +1546,15 @@ function signalCadenceThreshold(samples: readonly SignalSample[]): number {
 
 /** Two times this close are the same receive time (a Signal's samples and its frame's times). */
 const DROPOUT_EPSILON = 1e-9;
+
+/** Whether reception broke off between two sample times, by `rule`. */
+function breaksWithin(rule: BreakRule, before: number, after: number): boolean {
+  if (after - before > rule.limit) return true;
+  if (!rule.starts?.length || !rule.ends) return false;
+  let low = 0; let high = rule.starts.length;
+  while (low < high) { const middle = (low + high) >>> 1; if (rule.starts[middle] < before - DROPOUT_EPSILON) low = middle + 1; else high = middle; }
+  return low < rule.ends.length && rule.ends[low] <= after + DROPOUT_EPSILON;
+}
 
 function isUsableSample(sample: SignalSample): boolean {
   return Number.isFinite(sample.timestamp) && Number.isFinite(sample.value) && (sample.quality === undefined || sample.quality === 'valid');

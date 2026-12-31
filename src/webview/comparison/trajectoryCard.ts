@@ -1,10 +1,10 @@
 import { createLegendEntry, markUnmeasured } from '../shared/signalLegend';
 import { clearLegend, fitCardTitle, placeCardTitle } from './cardTitle';
 import { emphasizeSignal } from '../shared/signalEmphasis';
-import { crossesSeriesGap } from '../shared/chartSeries';
+import { separatesSamples } from '../shared/chartSeries';
 import { comparisonTrajectoryAxes, comparisonTrajectorySeries, comparisonTrajectorySignalIds, setComparisonTrajectoryAxis, type ComparisonGraphDefinition, type ComparisonTrajectorySeries } from '../../core/project/comparison';
 import type { SignalDefinition } from '../../core/signal/signal';
-import { axisMapValue, buildTrajectoryPoints, clipTrajectoryEdges, invertedAxisMap, measureTrajectory, trajectoryDisconnected, trajectorySceneFrame, defaultTrajectoryView, projectPoint3d, trailAt, trajectoryMappedAxisScale, trajectoryViewFrom, type TrajectoryAxisMap, type TrajectoryCoordinateSystem, type TrajectoryPoint, type TrajectoryViewTransform } from '../../core/trajectory/trajectory';
+import { axisMapValue, buildTrajectoryPoints, clipTrajectoryEdges, invertedAxisMap, unseenPoints, measureTrajectory, trajectoryDisconnected, trajectorySceneFrame, defaultTrajectoryView, projectPoint3d, trailAt, trajectoryMappedAxisScale, trajectoryViewFrom, type TrajectoryAxisMap, type TrajectoryCoordinateSystem, type TrajectoryPoint, type TrajectoryViewTransform } from '../../core/trajectory/trajectory';
 import { buildGnssPoints, geoReference, geoToLocal, gnssAxisMaps, gnssTrajectoryPoints, localToGeo, trajectoryCoordinatesFrom, type GeoReference, type GnssPoint } from '../../core/trajectory/trajectoryGeo';
 import type { TrajectoryData } from '../../core/trajectory/trajectoryData';
 import { OsmTileLayer, backgroundMapLabel, groundMapFrame, MAP_LINE_EDGE, MAP_LINE_EDGE_WIDTH, osmAttributionBox, osmAttributionLink, paintOsmAttribution, paintScaleBar, placeOsmAttribution, requestMapConsent } from '../shared/osmTileLayer';
@@ -490,7 +490,7 @@ export class TrajectoryCard implements ComparisonCard {
     if (unit) {
       const start = Math.min(measurement.first.timestamp, measurement.second.timestamp); const end = Math.max(measurement.first.timestamp, measurement.second.timestamp);
       const incomplete = trajectoryDisconnected(measurement.first, measurement.second, this.definitionValue.connectGaps !== false) ||
-        this.definitionValue.connectGaps === false && (this.samples.get(track.targetId) ?? []).some((series) => track.signalIds.includes(series.signalId) && crossesSeriesGap(series.series.gaps, start, end));
+        this.definitionValue.connectGaps === false && (this.samples.get(track.targetId) ?? []).some((series) => track.signalIds.includes(series.signalId) && separatesSamples(series.series, start, end));
       parts.push(`${t('Straight', '直線距離')} ${format(measurement.straightDistance)} ${unit}`);
       parts.push(incomplete ? `${t('Path', '軌跡長')} — (${t('contains gaps', '欠損あり')})` : `${t('Path', '軌跡長')} ${format(measurement.pathLength)} ${unit}`);
       if (!incomplete && measurement.averageSpeed !== undefined) parts.push(`${t('Average speed', '平均速度')} ${format(measurement.averageSpeed)} ${unit}/s`);
@@ -574,9 +574,9 @@ export class TrajectoryCard implements ComparisonCard {
       projected.push(...items);
       const origin = track.points[0]?.timestamp ?? 0;
       const colorAt = (point: TrajectoryPoint) => colors?.color(point, origin) ?? color;
+      const gapAt = (index: number) => trajectoryDisconnected(visible[index - 1], visible[index], this.definitionValue.connectGaps !== false) ||
+        this.definitionValue.connectGaps === false && (this.samples.get(track.targetId) ?? []).some(series => track.signalIds.includes(series.signalId) && separatesSamples(series.series, items[index - 1].time, items[index].time));
       if (this.definitionValue.showLine !== false && items.length) {
-        const gapAt = (index: number) => trajectoryDisconnected(visible[index - 1], visible[index], this.definitionValue.connectGaps !== false) ||
-          this.definitionValue.connectGaps === false && (this.samples.get(track.targetId) ?? []).some(series => track.signalIds.includes(series.signalId) && crossesSeriesGap(series.series.gaps, items[index - 1].time, items[index].time));
         // On the map the line is wider and has a white edge under it, so it stands out from the map's roads and water.
         const lineWidth = (track.key === this.highlightedKey ? 3.2 : 1.8) + (this.mapShown ? 1.2 : 0);
         if (this.mapShown) {
@@ -594,6 +594,15 @@ export class TrajectoryCard implements ComparisonCard {
           context.lineTo(item.x, item.y); if (colors) context.stroke();
         }
         if (!colors) context.stroke(); context.restore();
+      }
+      // Without points, nothing would be shown where the line is too short to see: a dot is.
+      if (this.definitionValue.showLine !== false && !this.definitionValue.showPoints && this.definitionValue.connectGaps === false) {
+        context.save();
+        for (const item of unseenPoints(items.map((point, index) => ({ ...point, point: visible[index] })), (index) => !gapAt(index))) {
+          if (item.point.carried) continue;
+          context.fillStyle = colorAt(item.point); context.beginPath(); context.arc(item.x, item.y, 1.8, 0, Math.PI * 2); context.fill();
+        }
+        context.restore();
       }
       if (this.definitionValue.showPoints) {
         context.save(); context.globalAlpha = colors ? 1 : .55;

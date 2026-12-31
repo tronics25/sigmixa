@@ -130,6 +130,33 @@ test('a fitted 3D trajectory refits to every size until the user zooms or drags;
   }
 });
 
+test('comparison and report: with gaps not connected, a path is parted at the waits between events, and a point no line leads to is still drawn', () => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document'); const previousStyle = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: {} } });
+  Object.defineProperty(globalThis, 'getComputedStyle', { configurable: true, value: () => ({ getPropertyValue: () => '' }) });
+  try {
+    const calls: string[] = [];
+    const context = new Proxy({ lineWidth: 1 } as any, { get(target, key) { if (key in target) return target[key]; if (key === 'measureText') return () => ({ width: 10 }); return () => calls.push(String(key)); } });
+    const definitions = ['x', 'y'].map((id) => ({ id, name: id, unit: 'm' }));
+    // Three samples of one event, a wait, then one alone.
+    const items = definitions.map((definition) => ({ signalId: definition.id, series: { definition, samples: [0, 0.05, 0.1, 4].map((timestamp) => ({ timestamp, value: timestamp })), gaps: [], waits: [{ startTimestamp: 0.1, endTimestamp: 4 }] } }));
+    const draw = (settings: object) => {
+      const card = Object.assign(Object.create(TrajectoryCard.prototype), {
+        attribution: { style: {} }, definitionValue: { id: 'path', name: 'Path', axes: { x: 'x', y: 'y' }, showGrid: false, ...settings },
+        camera: new TrajectoryCamera(defaultTrajectoryView(), false), definitions, samples: new Map([['a', items]]),
+        host: { targets: () => [{ id: 'a', name: 'A', status: 'ready' }], hidden: () => false, anchor: () => 0, targetIndex: () => 0 },
+      });
+      calls.length = 0; card.paint(context, 800, 350, 0, card.tracks(), undefined);
+      return { lines: calls.filter((call) => call === 'lineTo').length, dots: calls.filter((call) => call === 'arc').length };
+    };
+    assert.deepEqual(draw({ connectGaps: false }), { lines: 2, dots: 1 }); assert.deepEqual(draw({ connectGaps: false, showPoints: true }), { lines: 2, dots: 4 });
+    assert.deepEqual(draw({ connectGaps: true }), { lines: 3, dots: 0 });
+  } finally {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument); else Reflect.deleteProperty(globalThis, 'document');
+    if (previousStyle) Object.defineProperty(globalThis, 'getComputedStyle', previousStyle); else Reflect.deleteProperty(globalThis, 'getComputedStyle');
+  }
+});
+
 test('several series share one plot: each has its colour, its own gaps and a common unit', () => {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const previousStyle = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle');
@@ -271,7 +298,7 @@ test('the Visualize GNSS map fills a wide plot without stretching the route', ()
     const mapPaints: { frame: MapFrame; onScreen: boolean }[] = [];
     let longitudeTicks: readonly { at: number }[] = [];
     const view = Object.assign(Object.create(TrajectoryView.prototype), {
-      attribution: { style: {} }, coordinates: 'gnss', geo, points,
+      attribution: { style: {} }, coordinates: 'gnss', geo, points, tracks: [], connectGaps: true,
       camera: new TrajectoryCamera(defaultTrajectoryView(), true),
       tiles: { stop() {}, paint(_context: unknown, frame: MapFrame, onScreen: boolean) { mapPaints.push({ frame, onScreen }); } },
       draw2dAxes(_context: unknown, ticks: typeof longitudeTicks) { longitudeTicks = ticks; },

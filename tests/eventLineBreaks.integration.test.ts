@@ -35,7 +35,7 @@ test('a log with a frame sent on events: its line breaks between the events, not
       assert.deepEqual(lines(doc, 's256', false), [500, 480], 'a periodic frame breaks only at its dropout');
       for (const [id, count] of [['s1040', 39], ['s1041', 13], ['s1042', 3], ['s256', 980]] as const) assert.deepEqual(lines(doc, id, true), [count], 'Connect gaps draws one line');
       assert.deepEqual(laneRuns(doc.signalSeries(['s1040'], { start: 41, end: 67 }).series[0], (value) => value, false).map((run) => run.length), [1, 1], 'zoomed into the wait');
-      assert.deepEqual(doc.signalSeries(['s1040'], undefined).series[0].gaps, [], 'no gaps: a trajectory, which reads them, stays connected');
+      assert.deepEqual(doc.signalSeries(['s1040'], undefined).series[0].gaps, [], 'a wait is no gap: no frame was due');
       assert.equal(doc.signalSeries(['s1040'], undefined).series[0].waits?.length, 12, 'a wait before each event but the first');
       const timing = doc.frameTiming(undefined, 400, 1000).rows;
       assert.deepEqual(['s:1040', 's:1041', 's:256'].map((key) => { const row = timing.find((item) => item.key === key)!; return [row.mode, row.gapCount]; }), [['event', 0], ['event', 0], ['periodic', 1]]);

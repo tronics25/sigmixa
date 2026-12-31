@@ -9,7 +9,7 @@ import { axisMapValue, invertedAxisMap, trajectoryMappedAxisScale, type Trajecto
 import { geoReference, geoToLocal, gnssAxisMaps, localToGeo, trajectoryCoordinatesFrom, type GeoReference, type TrajectoryCoordinates } from '../../core/trajectory/trajectoryGeo';
 import type { TrajectoryColorSettings, TrajectoryData } from '../../core/trajectory/trajectoryData';
 import { OsmTileLayer, backgroundMapLabel, groundMapFrame, MAP_LINE_EDGE, MAP_LINE_EDGE_WIDTH, osmAttributionBox, osmAttributionLink, paintOsmAttribution, paintScaleBar, placeOsmAttribution, receiveMapConsent, requestMapConsent } from '../shared/osmTileLayer';
-import { clipTrajectoryEdges, trajectoryDisconnected, trajectorySceneFrame, measureTrajectory, presetTrajectoryView, projectPoint3d, trajectoryViewFrom, trailAt, trajectoryAxisCorner, trajectoryAxisEndpoints, trajectorySeriesColor as trackColor, type TrajectoryPoint as CoreTrajectoryPoint, type TrajectoryCoordinateSystem, type TrajectoryViewTransform } from '../../core/trajectory/trajectory';
+import { clipTrajectoryEdges, unseenPoints, trajectoryDisconnected, trajectorySceneFrame, measureTrajectory, presetTrajectoryView, projectPoint3d, trajectoryViewFrom, trailAt, trajectoryAxisCorner, trajectoryAxisEndpoints, trajectorySeriesColor as trackColor, type TrajectoryPoint as CoreTrajectoryPoint, type TrajectoryCoordinateSystem, type TrajectoryViewTransform } from '../../core/trajectory/trajectory';
 import { TrajectoryCamera, fitTrajectoryPlot, fitTrajectoryScene, trajectoryPitchLimits, trajectorySceneScale } from '../../core/trajectory/trajectoryCamera';
 import type { TrajectorySeriesDefinition as TrackDefinition, LogViewState, SignalGroupDto, ToExtensionMessage, ToWebviewMessage } from '../../extension/editors/rawLogProtocol';
 import type { SignalDefinition } from '../../core/signal/signal';
@@ -529,7 +529,7 @@ export class TrajectoryView {
     // Zoomed or moved, the path runs past the plot area: it is cut off a marker's width outside it, clear of the tick labels.
     const margin = 10; context.save(); context.beginPath(); context.rect(left - margin, top - margin, usedW + 2 * margin, usedH + 2 * margin); context.clip();
     this.strokePath(context, projected);
-    if (this.showPoints) this.paintPoints(context, this.pointsInRange(projected));
+    if (this.showPoints || this.showLine !== false && !this.connectGaps) this.paintPoints(context, this.pointsInRange(this.showPoints ? projected : this.unseenPoints(projected)));
     this.paintMeasurement(context); context.restore();
     // GNSS: a scale bar in metres (x and y are metres on the ground here); an export carries the map's attribution in the image.
     if (this.coordinates === 'gnss') paintScaleBar(context, left, bottom, zx, css('--vscode-foreground', '#ddd'), css('--vscode-editor-background', '#1e1e1e'));
@@ -575,7 +575,7 @@ export class TrajectoryView {
     const trace = this.exporting ? undefined : this.tracePositionLayout(context, this.traceCursors(projected), width, height);
     const blocked = [ground ? osmAttributionBox(context, width, height) : undefined, trace?.rect, this.exporting ? undefined : this.hoverLayout(context, width, height)?.rect].filter((item): item is LabelBox => Boolean(item));
     this.draw3dAxes(context, scales, project, width, height, blocked); this.strokePath(context, projected);
-    if (this.showPoints) this.paintPoints(context, this.pointsInRange(projected).sort((left, right) => left.depth - right.depth));
+    if (this.showPoints || this.showLine !== false && !this.connectGaps) this.paintPoints(context, this.pointsInRange(this.showPoints ? projected : this.unseenPoints(projected)).sort((left, right) => left.depth - right.depth));
     this.paintMeasurement(context); if (ground && this.exporting) paintOsmAttribution(context, width, height);
     paintTrajectoryColorLegend(context, this.colors, width);
     this.paintHover(context, width, height); this.paintTracePosition(context, width, height);
@@ -618,6 +618,10 @@ export class TrajectoryView {
   /** While a time range is selected, data points outside it are hidden, as the faded path is. */
   private pointsInRange<T extends { readonly t: number }>(points: readonly T[]): T[] {
     const range = this.timeline.range; return range ? points.filter((point) => point.t >= range.start && point.t <= range.end) : [...points];
+  }
+  /** With points hidden, nothing would be shown where the line is too short to see: a dot is. */
+  private unseenPoints(points: readonly ProjectedTrajectoryPoint[]): ProjectedTrajectoryPoint[] {
+    return this.tracks.flatMap((track) => { const items = points.filter((point) => point.point.seriesId === track.id); return unseenPoints(items, (index) => !trajectoryDisconnected(items[index - 1].point, items[index].point, this.connectGaps)); });
   }
   private paintPoints(context: ChartContext, points: readonly ProjectedTrajectoryPoint[]): void {
     const measured = points.filter(item => !item.point.carried);

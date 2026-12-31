@@ -48,7 +48,7 @@ async function sendReportTrajectory(message: SeriesRequest, trajectory: NonNulla
       const series = item.series;
       const flag = canedgeValidityDefinition(series.definition, catalog);
       const flags = flag ? embedded.find(item => item.series.definition.id === flag.id)?.series.samples ?? [] : undefined;
-      const source = trajectorySourceFromSamples(series.samples, series.definition.unit, (start, end) => crossesSeriesGap(series.gaps, start, end), flags, item.trajectoryFrames);
+      const source = trajectorySourceFromSamples(series.samples, series.definition.unit, (start, end) => crossesSeriesGap(series.gaps, start, end), flags, item.trajectoryFrames, series.waits && ((start, end) => crossesSeriesGap(series.waits, start, end)));
       sources.set(id, source); return source;
     };
     const bounds = target.kind === 'clip' && target.start !== undefined && target.end !== undefined ? { start: target.start, end: target.end } : undefined;

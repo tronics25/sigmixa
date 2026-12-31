@@ -33,6 +33,8 @@ export interface TrajectorySamples extends TrajectoryTimeIndex {
   sample(index: number): SignalSample;
   /** Receive gaps from the log's frame timing or the report's stored gap metadata. */
   gap?(before: number, after: number): boolean;
+  /** For a Signal sent on events: whether a wait between two events lies in between. */
+  wait?(before: number, after: number): boolean;
   /** True if samples excluded by an explicit validity flag must always break the route. */
   readonly guarded?: boolean;
   /** Receive times of a frame whose conditional decoding may omit this Signal. */
@@ -55,10 +57,10 @@ export function canedgeValidityDefinition(definition: SignalDefinition, catalog:
 
 /** Same source contract for the losslessly embedded series of an HTML report. */
 export function trajectorySourceFromSamples(
-  samples: readonly SignalSample[], unit: string | undefined, gap: TrajectorySamples['gap'], flags?: readonly SignalSample[], received?: readonly number[],
+  samples: readonly SignalSample[], unit: string | undefined, gap: TrajectorySamples['gap'], flags?: readonly SignalSample[], received?: readonly number[], wait?: TrajectorySamples['wait'],
 ): TrajectorySamples {
   const source: TrajectorySamples = {
-    count: samples.length, unit, gap, guarded: flags !== undefined || received !== undefined,
+    count: samples.length, unit, gap, wait, guarded: flags !== undefined || received !== undefined,
     ...(received ? { received: { count: received.length, time: index => received[index] } } : {}),
     time: index => samples[index].timestamp,
     sample: index => {
@@ -171,7 +173,7 @@ export function* trajectoryAnalysisSteps(
     let yi = start < end ? bound(y, x.time(start)) : 0;
     let zi = start < end && z && !gnss ? bound(z, x.time(start)) : 0;
     let previous: TrajectoryPoint | undefined;
-    let segment = 0;
+    let segment = 0; let waits = 0;
     let interrupted = false;
     for (let xi = start; xi < end; xi++) {
       if (xi !== start && (xi - start) % SCAN_CHUNK === 0) yield;
@@ -193,12 +195,14 @@ export function* trajectoryAnalysisSteps(
         z && omittedBetween(z, previous.timestamp, timestamp) ||
         !gnss && z?.gap?.(previous.timestamp, timestamp));
       if (gap) segment++;
+      // A wait only parts the line; positions, colors and connected gaps stay as they are.
+      if (previous && (x.wait?.(previous.timestamp, timestamp) || y.wait?.(previous.timestamp, timestamp) || !gnss && z?.wait?.(previous.timestamp, timestamp))) waits++;
       interrupted = false;
       const color = readColor?.(timestamp);
       const point: TrajectoryPoint = {
         timestamp, x: gnss ? xs.value : convert(xs.value, x.unit, settings.unit), y: gnss ? ys.value : convert(ys.value, y.unit, settings.unit),
         ...(zs ? { z: convert(zs.value, z?.unit, gnss ? 'm' : settings.unit) } : {}),
-        segment, ...(guarded ? { guarded: true } : {}),
+        segment, ...(guarded ? { guarded: true } : {}), ...(waits ? { waits } : {}),
         ...(bounds && (timestamp < bounds.start || timestamp > bounds.end) ? { carried: true } : {}),
         ...(color ? { colorValue: color.value, ...(mode === 'state' && color.valueLabel !== undefined ? { colorLabel: color.valueLabel } : {}) } : {}),
       };

@@ -88,7 +88,7 @@ test('a line is broken at the waits between events, not between the frames one e
   // sample/event-sending: each value three times 50 ms apart, with waits of 0.3 s to 27.9 s.
   const sends = [0, 4, 12, 12.4, 20, 28, 40, 68, 68.5, 69.5, 80, 92, 100]; const thrice = sends.flatMap((time) => [time, time + 0.05, time + 0.1]);
   assert.ok(Math.abs(joinLimit(list(thrice)) - 0.08) < 1e-9); assert.deepEqual(lines(thrice), sends.map(() => 3));
-  assert.deepEqual(slice(thrice).gaps, [], 'a trajectory reads the gaps: unchanged');
+  assert.deepEqual(slice(thrice).gaps, [], 'a wait is no gap');
   assert.equal(slice(thrice, undefined, { start: 41, end: 67 }).waits!.length, 1, 'zoomed into a wait');
   // The 6A0 requests and 6A8 responses of the basic sample: four in succession once, the others alone.
   const requests = [2.0081, 2.1081, 2.2081, 2.3081, 10.0081, 15.0081, 20.0081, 20.5081, 30.0081, 35.0081, 40.0081, 44.0081, 48.0081, 52.0081, 56.0081];

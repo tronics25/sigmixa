@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Graphs now mark both ends of a stretch without values with a dot, also when a frame sends each value a few times in a row. ([#2](https://github.com/tronics25/sigmixa/issues/2))
-- With **Connect gaps** turned off, you can now see when a frame sent on events was actually received: values sent in quick succession are joined by a line, and no line is drawn over the wait until the next event. Before, the line ran across every wait. ([#2](https://github.com/tronics25/sigmixa/issues/2))
+- With **Connect gaps** turned off, you can now see when a frame sent on events was actually received: values sent in quick succession are joined by a line, and no line is drawn over the wait until the next event. Before, the line ran across every wait. This applies to graphs and trajectories, on the comparison screen and in HTML reports too. ([#2](https://github.com/tronics25/sigmixa/issues/2))
 - A frame received only a few times at irregular intervals is no longer taken for a periodic one: graphs, **Frame timing** and the Trace now estimate it as sent on events.
 
 ## 2.7.0 - 2026-12-13

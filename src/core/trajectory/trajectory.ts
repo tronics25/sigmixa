@@ -9,6 +9,8 @@ export interface TrajectoryPoint {
   /** Continuity from original samples, retained when points are thinned. */
   readonly segment?: number;
   readonly guarded?: boolean;
+  /** Counts the waits between events before it, from original samples: no dropouts, but no line is drawn over them when gaps are not connected. */
+  readonly waits?: number;
   colorValue?: number;
   readonly colorLabel?: string;
 }
@@ -31,7 +33,22 @@ export type TrajectoryViewPreset = 'x' | 'y' | 'z' | 'reset';
 export type TrajectoryTrail = { readonly type: 'all' } | { readonly type: 'to-current' } | { readonly type: 'last-seconds'; readonly seconds: number };
 
 export function trajectoryDisconnected(before: TrajectoryPoint, after: TrajectoryPoint, connectGaps: boolean): boolean {
-  return before.segment !== after.segment && (!connectGaps || Boolean(before.guarded || after.guarded));
+  return before.segment !== after.segment && (!connectGaps || Boolean(before.guarded || after.guarded)) || !connectGaps && before.waits !== after.waits;
+}
+
+/**
+ * One point of each stretch of line too short to see (under a pixel): a point no line leads to, or points on the same spot.
+ * `joined` tells whether a line joins a point to the one before it.
+ */
+export function unseenPoints<T extends { readonly x: number; readonly y: number }>(points: readonly T[], joined: (index: number) => boolean): T[] {
+  const result: T[] = [];
+  for (let from = 0; from < points.length;) {
+    let to = from + 1; let short = true;
+    for (; to < points.length && joined(to); to++) if (Math.abs(points[to].x - points[from].x) >= 1 || Math.abs(points[to].y - points[from].y) >= 1) short = false;
+    if (short) result.push(points[from]);
+    from = to;
+  }
+  return result;
 }
 
 export function buildTrajectoryPoints(
@@ -187,7 +204,8 @@ export function clipTrajectoryEdges(points: readonly TrajectoryPoint[], bounds: 
     if (!inside || inside.carried || time === undefined || outside.timestamp === inside.timestamp || (time - outside.timestamp) * (time - inside.timestamp) > 0 ||
         (outside.guarded || inside.guarded) && outside.segment !== inside.segment) return undefined;
     const ratio = (time - outside.timestamp) / (inside.timestamp - outside.timestamp); const mix = (a: number, b: number) => a + (b - a) * ratio;
-    return { ...inside, timestamp: time, x: mix(outside.x, inside.x), y: mix(outside.y, inside.y), ...(outside.z !== undefined && inside.z !== undefined ? { z: mix(outside.z, inside.z) } : {}), carried: true };
+    // The edge stays on the outside's part of the line, so a gap or wait up to the first point inside is not drawn over.
+    return { ...inside, segment: outside.segment, waits: outside.waits, timestamp: time, x: mix(outside.x, inside.x), y: mix(outside.y, inside.y), ...(outside.z !== undefined && inside.z !== undefined ? { z: mix(outside.z, inside.z) } : {}), carried: true };
   };
   if (result.at(-1)?.carried && result.length > 1) { const edge = between(result.at(-1)!, result.at(-2), bounds?.end); result.pop(); if (edge) result.push(edge); }
   else if (result.length === 1 && result[0].carried) return [];

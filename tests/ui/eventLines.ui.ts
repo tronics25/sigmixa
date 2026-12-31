@@ -1,6 +1,6 @@
 // The line of a Signal sent on events, as a user sees it: the graph, its lanes and the HTML report of sample/event-sending,
 // zoomed into three events. With gaps not connected, the frames one event sends in succession are joined and the waits
-// between events are not; with gaps connected, everything is one line.
+// between events are not; with gaps connected, everything is one line. A trajectory follows the same rule.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -59,4 +59,36 @@ test('gaps not connected: a line joins the frames of one event and stops before 
     const reportGraphs = report.page.locator('canvas:visible'); await zoomIn(report.page, reportGraphs.first(), 72, 24); await picture(report.page, 'report'); await check('report', report.page, reportGraphs);
     assert.deepEqual([...errors, ...report.errors], []);
   } finally { host.answer = undefined; await harness.close(); }
+});
+
+test('a trajectory with gaps not connected draws no line over the wait between events, and still shows where the values were', async () => {
+  const harness = await start('ja');
+  try {
+    const { page, errors } = await harness.openLog('event-sending/event-sending.asc'); await harness.settle(500);
+    await page.locator('.add-view').click(); await page.getByRole('menuitem', { name: '軌跡（XYZ）' }).click();
+    const card = page.locator('.visualize-card[data-kind="trajectory"]'); await card.locator('.visualize-card-title').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'グラフ設定を表示' }).click();
+    const settings = page.locator('#visualize-options .view-specific-options:visible');
+    await page.evaluate(() => {
+      const prototype = CanvasRenderingContext2D.prototype; const { stroke, arc, beginPath, moveTo, lineTo } = prototype;
+      const drawn = { long: 0, dots: 0 }; Object.assign(window, { drawnTrajectory: drawn }); let from = [0, 0]; let longest = 0;
+      prototype.beginPath = function () { longest = 0; beginPath.call(this); };
+      prototype.moveTo = function (x, y) { from = [x, y]; moveTo.call(this, x, y); };
+      prototype.lineTo = function (x, y) { longest = Math.max(longest, Math.hypot(x - from[0], y - from[1])); from = [x, y]; lineTo.call(this, x, y); };
+      prototype.stroke = function (...rest: []) { if (Math.abs(this.lineWidth - 1.8) < 1e-3 && longest > 20) drawn.long++; stroke.apply(this, rest); };
+      prototype.arc = function (...args) { if (args[2] === 2) drawn.dots++; arc.apply(this, args); };
+    });
+    /** Presses a setting, then gives what the redraw drew. */
+    const after = async (press: () => Promise<unknown>) => {
+      await page.evaluate(() => { Object.assign((window as unknown as { drawnTrajectory: object }).drawnTrajectory, { long: 0, dots: 0 }); });
+      await press(); await page.waitForTimeout(400);
+      return page.evaluate(() => ({ ...(window as unknown as { drawnTrajectory: { long: number; dots: number } }).drawnTrajectory }));
+    };
+    await settings.locator('.axis-x').selectOption('sig-request-level'); await settings.locator('.axis-y').selectOption('sig-request-level');
+    await page.waitForTimeout(500); await settings.locator('.display-settings summary').click();
+    const connect = settings.locator('.trajectory-connect-gaps'); await connect.uncheck();
+    const on = await after(() => connect.check()); assert.ok(on.long > 0, 'connected: lines between the values'); await picture(page, 'trajectory-on');
+    const off = await after(() => connect.uncheck()); assert.equal(off.long, 0, 'no line over a wait'); assert.ok(off.dots > 0, 'the points are shown'); await picture(page, 'trajectory-off');
+    const hidden = await after(() => settings.locator('.show-points').uncheck()); assert.equal(hidden.long, 0); assert.ok(hidden.dots > 0, 'points hidden: a dot where no line can be seen');
+    assert.deepEqual(errors, []);
+  } finally { await harness.close(); }
 });
