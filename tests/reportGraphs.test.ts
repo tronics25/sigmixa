@@ -63,3 +63,15 @@ test('each report graph keeps its own Visualize axis order and colours', () => {
     [undefined, { rpm: '#333333' }],
   ]);
 });
+
+test('a log with no views has no report graphs', () => {
+  assert.deepEqual(reportGraphs({}), []);
+  assert.deepEqual(reportGraphs({ chartMode: 'raw' }), []);
+});
+
+test('settings saved before 2.0.0 are still one graph', () => {
+  const graphs = reportGraphs({ chartSelectedIds: ['speed', 'rpm'] }, undefined, 'Graph');
+  assert.equal(graphs.length, 1);
+  assert.equal(graphs[0].kind, 'graph'); assert.equal(graphs[0].name, 'Graph');
+  assert.deepEqual(graphs[0].signalIds, ['speed', 'rpm']);
+});

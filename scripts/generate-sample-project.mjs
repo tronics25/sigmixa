@@ -231,8 +231,6 @@ const project = {
   calculations: [],
   viewStates: {
     'frame-definition-columns': { name: 203, unit: 112, byte: 48, bit: 44, length: 58, signed: 96, endian: 92, scale: 100, offset: 74, minimum: 74, maximum: 74, activation: 136, actions: 32, derivedName: 235, derivedUnit: 112, derivedType: 140, definition: 520, derivedActions: 32 },
-    // A log with no views of its own starts from these (2.0.0: several graphs and trajectories).
-    'log-view-default': basicViews,
   },
 };
 

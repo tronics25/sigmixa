@@ -51,7 +51,8 @@ test('sample workspace persists seventeen valid Manual Frames', () => {
   assert.equal(multiplexed?.multiplexing, true);
   assert.deepEqual(multiplexed?.signals[0].valueLabels, { 0: 'Torque', 1: 'Power', 2: 'Regeneration' });
   assert.deepEqual(project.frames.find((frame) => frame.id === 'ff-310')?.signals.find((signal) => signal.id === 'sig-gear-position')?.valueLabels, { 0: 'Park', 1: 'Neutral', 3: 'Drive' });
-  assert.ok(project.viewStates['log-view-default']);
+  // A log without views of its own opens with none: the sample keeps no workspace default that would give it another log's views.
+  assert.equal(project.viewStates['log-view-default'], undefined);
 });
 
 test('basic log DBC imports value labels and Multiplexing without errors', () => {
@@ -352,7 +353,6 @@ test('every log opens with views whose Signals are in that log', async () => {
   const chain = (...folders: string[]) => folders.flatMap((folder) => levels.get(folder)!.frames);
   const groupView = (folder: string) => levels.get(folder)!.viewStates['group-view'];
   const cases: Array<[string, unknown, readonly ManualFrame[]]> = [
-    ['basic/sigmixa-basic.asc', levels.get('')!.viewStates['log-view-default'], chain('basic', '')],
     ['basic/sigmixa-basic.asc', groupView('brake-analysis'), chain('brake-analysis', '')],
     ['brake-analysis/bench-test.asc', groupView('brake-analysis'), chain('brake-analysis', '')],
     ['brake-analysis/road-test.asc', groupView('brake-analysis'), chain('brake-analysis', '')],

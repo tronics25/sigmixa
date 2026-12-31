@@ -4,7 +4,7 @@ import type { ViewContextAction } from '../shared/viewContextAction';
 import { iconButton, labeledIconButton, viewActionGroup, type ViewCardState } from '../shared/iconButton';
 import { withBrandMark } from '../shared/brandMark';
 import { bindPressRepeat } from '../shared/pressRepeat';
-import type { LogViewState, ToExtensionMessage, ToWebviewMessage, VisualizeViewDefinition } from '../../extension/editors/rawLogProtocol';
+import { hasLegacyViewSettings, type LogViewState, type ToExtensionMessage, type ToWebviewMessage, type VisualizeViewDefinition } from '../../extension/editors/rawLogProtocol';
 import { TimeSeriesView } from '../timeseries/timeSeriesView';
 import { TrajectoryView } from '../trajectory/trajectoryView';
 import { FrameTimingView } from '../timing/frameTimingView';
@@ -171,11 +171,12 @@ export class VisualizeView {
       if (event.key === 'ArrowDown') { event.preventDefault(); this.showAddViewMenu(addView); }
     });
     const { visualizeViews, ...legacy } = initial;
+    // Only settings saved before 2.0.0 become a graph and a trajectory; a log with no views opens with none, just the Add view button.
     const defaults: VisualizeViewDefinition[] = [
       { id: crypto.randomUUID(), kind: 'graph', name: t('Graph', 'グラフ'), settings: legacy },
       { id: crypto.randomUUID(), kind: 'trajectory', name: t('Trajectory', '軌跡'), settings: legacy },
     ];
-    for (const definition of visualizeViews ?? defaults) this.add(definition);
+    for (const definition of visualizeViews ?? (hasLegacyViewSettings(legacy) ? defaults : [])) this.add(definition);
     this.select(this.entries.find((entry) => entry.definition.id === this.selectedId)?.definition.id ?? this.entries[0]?.definition.id, false, false);
   }
   show(): void { this.visible = true; this.requestBounds(); this.applyTraceHeight(); for (const entry of this.entries) entry.view.show(); }
