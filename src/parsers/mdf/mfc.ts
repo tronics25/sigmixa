@@ -299,7 +299,8 @@ const expandedFolders = new Set<string>();
 export async function expandMfcToTemp(source: string, options: MfcExpandOptions = {}): Promise<ExpandedMfc | undefined> {
   const folder = await mkdtemp(path.join(os.tmpdir(), 'sigmixa-mfc-'));
   expandedFolders.add(folder);
-  const remove = async () => { expandedFolders.delete(folder); await rm(folder, { recursive: true, force: true }).catch(() => undefined); };
+  // Kept in the list until the copy is really gone, so the end of the extension still removes one half-removed or not removable now.
+  const remove = async () => { try { await rm(folder, { recursive: true, force: true }); expandedFolders.delete(folder); } catch { /* tried again when the extension ends */ } };
   const filePath = path.join(folder, `${path.basename(source).replace(/\.mfc$/i, '')}.mf4`);
   try {
     const result = await expandMfcFile(source, filePath, options);
