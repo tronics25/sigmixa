@@ -110,6 +110,7 @@ The Table shows selected Signals at their original event timestamps.
 **Visualize** holds any number of views, one below another: graphs, trajectories, frame timing, receive intervals, state timelines, and distribution and statistics. All views share one time position.
 
 - **Add views.** Use **Add view** to add a view of any of these kinds. Each view has its own Signals and settings. A view shows its name and legend on one row; point at a view, or select it, to show its actions (settings, move up, duplicate, delete). Click the name to rename it. A graph none of whose Signals are in the log shrinks to one line.
+- **Tell views apart.** The icon before a view's name shows its kind, each in its own color. A view with nothing chosen yet shows its kind and what to choose in the middle. Views on the comparison screen show the same.
 - **Change a view's settings.** Click a view, or choose **Graph settings**, to open its settings beside the views: Signals, axes and display options.
 
 ### Graphs
@@ -174,7 +175,7 @@ A CSV file of measured values opens as a log. Add it to an analysis group (or th
 
 ### Where view settings are saved
 
-**View settings** chooses which settings a log shows: **This file** (its own) or **Shared in group**. Shared settings make every log of the group open with the same views, and a change made while they are shown applies to every log that shows them. A log keeps its own settings while it shows the group's: switching back to **This file** shows them as they were. A log that has no settings of its own yet starts from the view a new log opens with. Logs at the top of the workspace, outside any group's folder, form a group of their own.
+**View settings** chooses which settings a log shows: **This file** (its own) or **Shared in group**. Shared settings make every log of the group open with the same views, and a change made while they are shown applies to every log that shows them. A log keeps its own settings while it shows the group's: switching back to **This file** shows them as they were. A log you open for the first time shows the group's settings when the group has shared ones. Otherwise, and when you switch such a log to **This file**, it has no views yet: Visualize shows only **Add view**. Logs at the top of the workspace, outside any group's folder, form a group of their own.
 
 Column widths are not saved: each time a log opens, every column of the RAW log, the Table and the Trace is fitted to its content.
 

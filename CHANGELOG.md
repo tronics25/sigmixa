@@ -1,5 +1,10 @@
 # Change Log
 
+## Unreleased
+
+- See what kind each view is, and what a new one still needs. An icon in the kind's own color stands before the name of every view in Visualize and on the comparison screen. A view with nothing chosen yet shows its icon, its kind and what to choose in the middle, instead of a small line at the top left.
+- Start a log that has no view settings from a clean Visualize: it shows only **Add view**, instead of an empty graph and an empty trajectory to delete first, and its HTML report starts without an empty graph. Where the group shares view settings, the log still opens with those. Graphs and trajectories set up before 2.0.0 open as before.
+
 ## 2.7.0 - 2026-12-13
 
 - Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.
