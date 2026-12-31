@@ -19,6 +19,7 @@ import { validNodeAttributes } from '../../core/dbc/attributeEditing';
 import { updateFrameIdentity, type DefinitionIdentityEdit } from '../../core/dbc/definitionIdentity';
 import type { ProjectStore } from '../storage/projectStore';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
+import { PageFlush } from './pageFlush';
 import type { FrameEditorToExtension, FrameEditorToWebview } from './frameDefinitionProtocol';
 import { answerClipboard } from './definitionClipboard';
 
@@ -56,11 +57,14 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   private readonly registered = new vscode.EventEmitter<string>();
   /** A Frame registered in the workspace's own definitions, by its ID. */
   readonly onDidRegister = this.registered.event;
+  private readonly flush = new PageFlush();
 
   /** The Frame each panel shows, and the tags last sent to it. */
   private readonly shown = new Map<vscode.WebviewPanel, ShownFrame>();
   /** Saves of one page run one after another: a question to the user holds the later ones back. */
   private readonly saves = new WeakMap<vscode.WebviewPanel, Promise<void>>();
+  /** The saves not done yet, also of pages closed since. */
+  private readonly saving = new Set<Promise<void>>();
   private readonly awaitingReady = new Set<vscode.WebviewPanel>();
 
   constructor(private readonly extensionUri: vscode.Uri, private readonly store: ProjectStore) {
@@ -194,7 +198,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     panel.webview.html = frameDefinitionHtml(panel.webview, this.extensionUri, frame.name, vscode.env.language);
     this.panels.set(panelKey, panel);
     this.awaitingReady.add(panel); this.shown.set(panel, { frameId, groupId, tags: '', network: frame.networkId, signalIds: signalIdsOf(frame), followed: followedText(frame), loaded: 0 });
-    panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); this.shown.delete(panel); });
+    panel.onDidDispose(() => { this.panels.delete(panelKey); this.awaitingReady.delete(panel); this.shown.delete(panel); this.flush.answered(panel); });
     panel.onDidChangeViewState(({ webviewPanel }) => {
       if (webviewPanel.active) void this.send(webviewPanel, { type: 'sortSignals', ...this.properties() });
     });
@@ -205,6 +209,7 @@ export class FrameDefinitionEditor implements vscode.Disposable {
         const focus = this.pendingFocus.get(panel);
         if (focus) { void this.send(panel,{type:'focusSignal',id:focus}); this.pendingFocus.delete(panel); }
       }
+      else if (message.type === 'flushed') this.flush.answered(panel);
       else if (message.type === 'clipboard') void answerClipboard(panel.webview, message);
       else if (message.type === 'save') this.queueSave(panel, frameId, message, groupId);
       else if (message.type === 'saveViewState') void this.saveWidths(message.widths);
@@ -219,6 +224,17 @@ export class FrameDefinitionEditor implements vscode.Disposable {
     panel.title = frame.name; void this.send(panel, this.initial(panel, frame, groupId));
   }
 
+  /**
+   * Waits until the project has every edit made so far: a page sends an edit only after a short pause, and saving it takes
+   * a moment more. Whatever writes the definitions out calls this first. An edit that is refused is left out, as before.
+   */
+  async settle(): Promise<void> {
+    await Promise.all([...this.shown.keys()].filter((panel) => !this.awaitingReady.has(panel)).map((panel) => this.flush.ask(panel)));
+    // A save can first ask about an override: its answer decides what is written.
+    await Promise.all(this.saving);
+    await this.store.settled();
+  }
+
   close(frameId: string, groupId?: string): void { this.panels.get(`${groupId ?? 'common'}:${frameId}`)?.dispose(); }
 
   private frames(groupId?: string): readonly ManualFrameDefinition[] { return groupId ? this.store.current.analysisGroups?.find((group) => group.id === groupId)?.frames ?? [] : this.store.current.frames; }
@@ -226,7 +242,8 @@ export class FrameDefinitionEditor implements vscode.Disposable {
   dispose(): void { this.changes.dispose(); this.registered.dispose(); for (const panel of this.panels.values()) panel.dispose(); this.panels.clear(); }
 
   private queueSave(panel: vscode.WebviewPanel, frameId: string, message: Extract<FrameEditorToExtension, { type: 'save' }>, groupId?: string): void {
-    this.saves.set(panel, (this.saves.get(panel) ?? Promise.resolve()).then(() => this.save(panel, frameId, message, groupId)).catch((error: unknown) => { void vscode.window.showErrorMessage((error as Error).message); }));
+    const saved = (this.saves.get(panel) ?? Promise.resolve()).then(() => this.save(panel, frameId, message, groupId)).catch((error: unknown) => { void vscode.window.showErrorMessage((error as Error).message); });
+    this.saves.set(panel, saved); this.saving.add(saved); void saved.then(() => this.saving.delete(saved));
   }
   /** A PGN is often typed before its source address: `sources` keeps it on the page, so that another one can be chosen. */
   private async askOverride(above: ManualFrameDefinition, pgn: boolean): Promise<'override' | 'sources' | undefined> {

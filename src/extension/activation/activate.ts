@@ -397,7 +397,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('sigmixa.deleteClip', (value?: ClipDefinition | AnalysisTreeNode) => { const clip = clipValue(value) ?? selectedClips()[0]; return deleteClips(clip ? [clip] : []); }),
     vscode.commands.registerCommand('sigmixa.addFrame', (prefill?: NewFramePrefill) => frameEditor.create(prefill)),
     vscode.commands.registerCommand('sigmixa.importDbc', () => importDbcCommand(projectStore, frameEditor, dbcOutput)),
-    vscode.commands.registerCommand('sigmixa.exportDbc', (selection?: { id?: string } | string) => exportDbcCommand(projectStore, dbcOutput, selection)),
+    vscode.commands.registerCommand('sigmixa.exportDbc', (selection?: { id?: string } | string) => exportDbcCommand(projectStore, async () => { await Promise.all([commonDefinitions.settle(), frameEditor.settle()]); }, dbcOutput, selection)),
     // From the sidebar, focus stays in the list (as in the Explorer), so Delete and F2 act on the clicked row.
     vscode.commands.registerCommand('sigmixa.openFrame', (frameId: string, options?: { preserveFocus?: boolean }) => frameEditor.open(frameId, undefined, undefined, options?.preserveFocus)),
     vscode.commands.registerCommand('sigmixa.deleteFrame', async (frame?: { id?: string; name?: string } | string, selected?: readonly { id?: string }[]) => {

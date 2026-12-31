@@ -42,7 +42,7 @@ export function applyCommonRows(project: SigMixaProject, edits: readonly CommonR
   return next;
 }
 
-type SaveEdit = Exclude<LabelMessage, {type: 'ready' | 'openWorkspace' | 'openTableUse' | 'saveCommonRows' | 'stepHistory' | 'clipboard' | 'changeIdentity'}>;
+type SaveEdit = Exclude<LabelMessage, {type: 'ready' | 'openWorkspace' | 'openTableUse' | 'saveCommonRows' | 'stepHistory' | 'clipboard' | 'changeIdentity' | 'flushed'}>;
 export function applyCommonEdit(project: SigMixaProject, message: SaveEdit | Extract<CommonRowEdit,{type:'deleteTable'}>): SigMixaProject {
   if (message.type === 'deleteTable') {
     const tables = project.database?.valueTables ?? [];

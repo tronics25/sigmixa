@@ -91,6 +91,7 @@
 - Changing a comment, attribute or node of a Frame does not decode the logs again.
 - Large DBC files import faster: value labels were looked up in time growing with the square of the file size.
 - Projects without DBC data are saved exactly as before.
+- Fixed DBC export writing the previous definition when it was started right after editing a Frame or the Common Definitions. The file now always has the edit.
 
 ## 2.7.0 - 2026-12-13
 

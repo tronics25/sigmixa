@@ -86,7 +86,9 @@ export async function importDbcCommand(store: ProjectStore, frameEditor: FrameDe
   } catch (error) { void vscode.window.showErrorMessage(t(`DBC import failed: ${errorText(error)}`, `DBCをインポートできませんでした: ${errorText(error)}`)); }
 }
 
-export async function exportDbcCommand(store: ProjectStore, output: vscode.OutputChannel, selection?: { id?: string } | string): Promise<void> {
+/** `settle`: waits until the project has the edits just made on the definition pages. */
+export async function exportDbcCommand(store: ProjectStore, settle: () => Promise<void>, output: vscode.OutputChannel, selection?: { id?: string } | string): Promise<void> {
+  await settle();
   const selectedId = typeof selection === 'string' ? selection : selection?.id; const project = store.current;
   const candidates = selectedId ? project.frames.filter((frame) => frame.id === selectedId) : project.frames;
   const networks = projectNetworks(project);

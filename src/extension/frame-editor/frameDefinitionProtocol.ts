@@ -17,6 +17,8 @@ export type FrameEditorToExtension =
   | ClipboardRequest
   | { readonly type: 'save'; readonly revision: number; /** Of the last `init` or `identityRefused`. */ readonly loaded: number; readonly identityRevision: number; readonly frame: ManualFrameDefinition;
     /** The Frame's tags as this page last had them from the extension: tags changed in the list since are kept. */ readonly baseTags: readonly string[] }
+  /** The answer to `flush`, sent after the save it caused (if any). */
+  | { readonly type: 'flushed' }
   | { readonly type: 'saveViewState'; readonly widths: Readonly<Record<string, number>> }
   /** A breadcrumb step: opens the Frame definitions page of that level ('' = the workspace). */
   | { readonly type: 'openList'; readonly level: string };
@@ -46,4 +48,6 @@ export type FrameEditorToWebview =
   | { readonly type: 'tableRenamed'; readonly from: string; readonly to: string }
   | { readonly type: 'tableDeleted'; readonly name: string; readonly values: Readonly<Record<string, string>> }
   | { readonly type: 'identityChanged'; readonly edit: DefinitionIdentityEdit; readonly identityRevision: number }
+  /** Save an edit that is still waiting for a pause in typing now. */
+  | { readonly type: 'flush' }
   | { readonly type: 'saveResult'; readonly revision: number; readonly identityRevision?: number; readonly saved: boolean; readonly diagnostics: readonly Diagnostic[]; readonly frame?: ManualFrameDefinition };

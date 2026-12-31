@@ -35,7 +35,7 @@ export type CommonRowEdit = CommonMetadataEdit | Extract<StandaloneEdit, { type:
   | { readonly type: 'deleteTable'; readonly name: string; readonly before: Labels; readonly unlink?: boolean }
   /** at: where a new table was inserted among the tables, when not after the last one. */
   | { readonly type: 'saveTable'; readonly originalName?: string; readonly name: string; readonly before?: Labels; readonly values: Labels; readonly create?: boolean; readonly at?: number };
-export type LabelMessage = { readonly type: 'ready' } | ClipboardRequest | { readonly type: 'openWorkspace' } | CommonMetadataEdit | AttributeDefinitionEdit | StandaloneEdit
+export type LabelMessage = { readonly type: 'ready' } | /** The answer to `flush`: no edit waits to be saved, or it was refused. */ { readonly type: 'flushed' } | ClipboardRequest | { readonly type: 'openWorkspace' } | CommonMetadataEdit | AttributeDefinitionEdit | StandaloneEdit
   /** A rename carries the name typed in the table; a delete is confirmed by the extension. */
   | { readonly type: 'changeIdentity'; readonly target: DefinitionIdentity; readonly action: 'rename' | 'delete'; readonly replacement?: string }
   | { readonly type: 'openTableUse'; readonly frameId: string; readonly signalId?: string; readonly groupId?: string }

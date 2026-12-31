@@ -142,9 +142,19 @@ function stepHistory(redo: boolean): void {
 }
 bindDefinitionHistory(stepHistory);
 
-window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveResult | { type: 'clipboardText' }>) => {
+/** The definitions are about to be written out: what is still unsaved is saved now, and answered once that is done or refused. */
+let flushing = false;
+function flush(refused = false): void {
+  if (!refused) save(true);
+  if (pending) return;
+  flushing = false; api.postMessage({ type: 'flushed' });
+}
+
+window.addEventListener('message', (event: MessageEvent<LabelPage | CommonSaveResult | { type: 'clipboardText' } | { type: 'flush' }>) => {
   if (event.data.type === 'clipboardText') return;
+  if (event.data.type === 'flush') { flushing = true; flush(); return; }
   received(event.data);
+  if (flushing) flush(event.data.type === 'commonSaved' && !event.data.ok);
   if (queuedStep !== undefined && !pending) { const redo = queuedStep; queuedStep = undefined; stepHistory(redo); }
 });
 function received(next: LabelPage | CommonSaveResult): void {

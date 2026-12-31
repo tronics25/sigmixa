@@ -1558,6 +1558,7 @@ window.addEventListener('message', (event: MessageEvent<FrameEditorToWebview>) =
     setValueTables(message.tables);
     sortSignalsForPageEntry();
   }
+  else if (message.type === 'flush') { if (saveTimer) { clearTimeout(saveTimer); saveFrame(); } vscode.postMessage({ type: 'flushed' }); }
   else if (message.type === 'saveResult') { if (!message.saved) baseTags = savedTags; if (message.revision < editRevision ||
     (message.identityRevision !== undefined && message.identityRevision < identityRevision)) return; serverDiagnostics = message.diagnostics; if (message.saved && message.frame) {
       const held = !!frame && (overrides === undefined ? identityText(frame) !== identityText(message.frame) : followedText(frame) !== followedText(message.frame));

@@ -12,6 +12,7 @@ import * as vscode from 'vscode';
 import type { ProjectStore } from '../storage/projectStore';
 import { t } from '../i18n';
 import { frameDefinitionHtml } from './frameDefinitionHtml';
+import { PageFlush } from './pageFlush';
 import type { CommonRowEdit, LabelMessage, LabelPage, CommonSaveResult, NetworkUse, NodeUse, ValueTableUse } from './labelProtocol';
 
 /**
@@ -54,6 +55,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
   private readonly changes: vscode.Disposable;
   private pageSnapshot = '';
   private ready = false;
+  private readonly flush = new PageFlush();
 
   constructor(private readonly uri: vscode.Uri, private readonly store: ProjectStore, private readonly frames: FrameDefinitionEditor) {
     this.changes = store.onDidChange(() => {
@@ -99,7 +101,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
     const panel = vscode.window.createWebviewPanel('sigmixa.commonDefinitions', title, vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true });
     this.common = panel;
     this.ready = false;
-    panel.onDidDispose(() => { this.common = undefined; });
+    panel.onDidDispose(() => { this.common = undefined; this.flush.answered(panel); });
     panel.webview.onDidReceiveMessage(async (message: LabelMessage) => {
       if (message.type === 'ready') {
         this.ready = true; this.history.reset({ project: this.store.current });
@@ -108,6 +110,7 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
         await panel.webview.postMessage(page);
         return;
       }
+      if (message.type === 'flushed') { this.flush.answered(panel); return; }
       if (message.type === 'openTableUse') { this.frames.open(message.frameId,message.signalId,message.groupId); return; }
       if (message.type === 'openWorkspace') { await vscode.commands.executeCommand('sigmixa.openDefinitionsPage', ''); return; }
       if (message.type === 'changeIdentity') { await this.changeIdentity(panel, message); return; }
@@ -161,6 +164,12 @@ export class CommonDefinitionsEditor implements vscode.Disposable {
       }
     });
     panel.webview.html = frameDefinitionHtml(panel.webview, this.uri, title, vscode.env.language, 'valueLabels');
+  }
+
+  /** Waits until the project has every edit made on this page so far, as the Frame editor's `settle` does for its pages. */
+  async settle(): Promise<void> {
+    if (this.common && this.ready) await this.flush.ask(this.common);
+    await this.store.settled();
   }
 
   private async changeIdentity(panel: vscode.WebviewPanel, request: Extract<LabelMessage, { type: 'changeIdentity' }>): Promise<void> {

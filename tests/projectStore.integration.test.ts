@@ -399,3 +399,16 @@ test('a CSV log added to its own level stays listed there when it is renamed or 
   assert.ok(store.logs.some((log) => log.path === 'sub/renamed.csv'));
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('settled waits for the change being written, and does not fail when that change is refused', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-settled-'));
+  (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  w(root, '.sigmixa/project.json', JSON.stringify({ schemaVersion: 4, frames: [frame('before', '0x100')] }));
+  const store = new ProjectStore(); await store.load();
+  const saving = store.update((project) => ({ ...project, frames: project.frames.map((item) => ({ ...item, name: 'after' })) }));
+  assert.equal(store.current.frames[0].name, 'before', 'the change is shown only once it is written');
+  await store.settled(); assert.equal(store.current.frames[0].name, 'after'); await saving;
+  const refused = assert.rejects(store.update(() => { throw new Error('refused'); }));
+  await store.settled(); assert.equal(store.current.frames[0].name, 'after'); await refused;
+  fs.rmSync(root, { recursive: true, force: true });
+});

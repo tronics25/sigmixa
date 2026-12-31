@@ -126,6 +126,9 @@ export class ProjectStore implements vscode.Disposable {
     return result;
   }
 
+  /** Resolves once every change asked for so far is in `current` (or was refused), so what is read next is up to date. */
+  async settled(): Promise<void> { await this.writeChain.catch(() => undefined); }
+
   private async changedOnDisk(): Promise<boolean> {
     for (const folder of this.levelFolders) {
       if (this.failed.has(folder)) continue;
