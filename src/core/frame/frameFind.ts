@@ -35,7 +35,9 @@ export class FrameFindScan {
   private readonly rows = new RowList();
   private readonly filteredOrdinals?: RowList;
 
-  constructor(private readonly source: { readonly size: number; frame(ordinal: number): CanFrame | undefined; timestampAt?(ordinal: number): number }, private readonly filter: FrameTest | undefined, private readonly search: FrameTest, withEvents = false) {
+  constructor(private readonly source: { readonly size: number; frame(ordinal: number): CanFrame | undefined; timestampAt?(ordinal: number): number }, private readonly filter: FrameTest | undefined, private readonly search: FrameTest, withEvents = false,
+    /** Works towards a frame's answer until a deadline; true once the tests give it at once (`FrameQueryContext.condition`). */
+    private readonly ready?: (ordinal: number, deadline: number) => boolean) {
     if (filter && withEvents) this.filteredOrdinals = new RowList();
   }
 
@@ -62,6 +64,7 @@ export class FrameFindScan {
   step(budgetMs: number): boolean {
     const deadline = performance.now() + budgetMs; const size = this.source.size; let read = 0;
     while (this.next < size) {
+      if (this.ready && !this.ready(this.next, deadline)) break;
       const ordinal = this.next++; let made: CanFrame | undefined; let tried = false;
       const frame = () => { if (!tried) { tried = true; made = this.source.frame(ordinal); } return made; };
       if (!this.filter || this.filter(ordinal, frame)) {

@@ -1,6 +1,6 @@
 import type { ConditionSignalName } from '../../core/condition/conditionExpression';
 import type { ToExtensionMessage, ToWebviewMessage } from '../../extension/editors/rawLogProtocol';
-import { ConditionInput } from '../shared/conditionInput';
+import { ConditionInput, conditionPairProblem } from '../shared/conditionInput';
 import { ConditionForm } from '../shared/conditionForm';
 import { iconButton } from '../shared/iconButton';
 import { t } from '../shared/i18n';
@@ -13,7 +13,7 @@ export const CONDITION_SEARCH_STYLES = `.visualize-condition{flex:0 0 360px;widt
 .condition-section{display:flex;flex-direction:column;gap:var(--sm-space-sm);padding:var(--sm-space-md) var(--sm-space-lg);border-bottom:1px solid var(--vscode-panel-border)}.condition-section>label,.condition-line{display:flex;align-items:center;gap:var(--sm-space-sm);flex-wrap:wrap}.condition-section>label{font-weight:var(--sm-weight-semibold)}
 .condition-section .search-box{display:flex;min-width:0}.condition-section .search-box .condition-field>input{border:0;outline:0;background:transparent;padding:var(--sm-space-xs) var(--sm-space-sm)}.condition-section .condition-mirror{padding:var(--sm-space-xs) var(--sm-space-sm)}
 .condition-seconds{width:56px;text-align:right}.condition-line .spacer{flex:1}.condition-status{color:var(--vscode-descriptionForeground)}.condition-status.error{color:var(--vscode-errorForeground)}
-.condition-results{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.condition-results th,.condition-results td{height:22px;padding:0 var(--sm-space-sm);border-bottom:1px solid var(--vscode-panel-border);white-space:nowrap;text-align:left}.condition-results td.number,.condition-results th.number{text-align:right}
+.condition-results{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.condition-results th,.condition-results td{height:22px;padding:0 var(--sm-space-sm);border-bottom:1px solid var(--vscode-panel-border);white-space:nowrap;text-align:left}.condition-results td.number,.condition-results th.number{text-align:right}.condition-results td.condition-frame{max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .condition-results tbody tr{cursor:pointer}.condition-results tbody tr:hover{background:var(--vscode-list-hoverBackground)}.condition-results tbody tr.selected{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground)}
 .condition-actions{display:flex;justify-content:flex-end;gap:var(--sm-space-sm)}`;
 
@@ -37,7 +37,7 @@ export class ConditionSearchPanel {
   private names: readonly ConditionSignalName[] | undefined;
   private readonly forms: readonly ConditionForm[];
   private requestId = 0; private running = false;
-  private hits: readonly { readonly start: number; readonly end: number }[] = [];
+  private hits: readonly { readonly start: number; readonly end: number; readonly frame?: string }[] = [];
   private selected: number | undefined;
   private shown = 0;
 
@@ -46,7 +46,7 @@ export class ConditionSearchPanel {
 <div class="condition-section"><label for="condition-start">${t('Start condition', '始点の条件')}</label><div class="search-box"><input id="condition-start" type="text" aria-label="${t('Start condition', '始点の条件')}"></div><span class="condition-error condition-start-error" hidden></span></div>
 <div class="condition-section"><label for="condition-end">${t('End condition', '終点の条件')} <span class="condition-line" style="font-weight:normal">${t('within', '始点から')} <input class="condition-seconds condition-within" type="number" min="0" step="any" aria-label="${t('Seconds the end may come after the start', '始点から終点までの秒数の上限')}"> ${t('s of the start', '秒以内')}</span></label><div class="search-box"><input id="condition-end" type="text" aria-label="${t('End condition', '終点の条件')}"></div><span class="condition-error condition-end-error" hidden></span></div>
 <div class="condition-section"><div class="condition-line">${t('Margin', '前後の余白')} <input class="condition-seconds condition-margin" type="number" min="0" step="any" value="1" aria-label="${t('Margin before and after, in seconds', '前後の余白（秒）')}"> ${t('s', '秒')}<span class="spacer"></span><button class="condition-run primary" type="button">${t('Search', '検索')}</button></div></div>
-<div class="condition-section condition-result-section"><div class="condition-status" aria-live="polite"></div><div class="condition-status condition-marker-note" hidden></div><div class="condition-result-list" hidden><table class="condition-results"><thead><tr><th>#</th><th class="number">Start</th><th class="number">End</th><th class="number">Duration</th></tr></thead><tbody></tbody></table><div class="condition-actions"><button class="condition-clip-one" type="button" disabled>${t('Selected to Clip', '選択をクリップに')}</button><button class="condition-clip-all" type="button">${t('All to Clips', 'すべてクリップに')}</button></div></div></div>`;
+<div class="condition-section condition-result-section"><div class="condition-status" aria-live="polite"></div><div class="condition-status condition-marker-note" hidden></div><div class="condition-result-list" hidden><table class="condition-results"><thead><tr><th>#</th><th class="number">Start</th><th class="number">End</th><th class="number">Duration</th><th class="condition-frame" hidden>Frame</th></tr></thead><tbody></tbody></table><div class="condition-actions"><button class="condition-clip-one" type="button" disabled>${t('Selected to Clip', '選択をクリップに')}</button><button class="condition-clip-all" type="button">${t('All to Clips', 'すべてクリップに')}</button></div></div></div>`;
     iconButton(panel.querySelector<HTMLButtonElement>('.condition-close')!, 'close', t('Close condition search', '条件検索を閉じる')).addEventListener('click', () => this.close());
     const names = () => this.names ?? [];
     this.startInput = new ConditionInput(panel.querySelector<HTMLInputElement>('#condition-start')!, names, () => this.inputChanged(), { frameFields: false });
@@ -69,7 +69,7 @@ export class ConditionSearchPanel {
     this.body.addEventListener('click', (event) => { const row = (event.target as HTMLElement).closest<HTMLElement>('tr[data-index]'); if (row) this.pick(Number(row.dataset.index)); });
     this.results.addEventListener('scroll', () => this.showMore(), { passive: true }); panel.addEventListener('scroll', () => this.showMore(), { passive: true });
     panel.querySelector('.condition-clip-one')!.addEventListener('click', () => { const hit = this.selected === undefined ? undefined : this.hits[this.selected]; if (hit && hit.end > hit.start) this.post({ type: 'createClip', startTimestamp: hit.start, endTimestamp: hit.end, signalIds: [] }); });
-    panel.querySelector('.condition-clip-all')!.addEventListener('click', () => { if (this.hits.length) this.post({ type: 'createClips', ranges: this.hits }); });
+    panel.querySelector('.condition-clip-all')!.addEventListener('click', () => { if (this.hits.length) this.post({ type: 'createClips', ranges: this.hits.map(({ start, end }) => ({ start, end })) }); });
     this.updateActions(); this.validate();
   }
 
@@ -85,6 +85,8 @@ export class ConditionSearchPanel {
       this.setRunning(false);
       if (!message.intervals) { this.status.textContent = ''; return true; }
       this.hits = message.intervals; this.selected = undefined; this.shown = 0; this.body.replaceChildren();
+      // Whose values matched, when a name stands for several frames.
+      this.panel.querySelector<HTMLElement>('th.condition-frame')!.hidden = !this.hits.some((hit) => hit.frame !== undefined);
       const seconds = ((message.elapsedMs ?? 0) / 1000).toFixed(2);
       this.status.classList.toggle('error', Boolean(message.truncated));
       this.status.textContent = message.truncated
@@ -100,8 +102,9 @@ export class ConditionSearchPanel {
   private validate(): boolean {
     const start = this.startInput.value.trim(); const end = this.endInput.value.trim();
     const waiting = !this.names && Boolean(start || end);
-    const startProblem = waiting ? undefined : start ? this.startInput.problem : undefined; const endProblem = waiting ? undefined : end ? this.endInput.problem : undefined;
-    this.showError('.condition-start-error', startProblem?.text); this.showError('.condition-end-error', endProblem?.text);
+    const startProblem = waiting ? undefined : start ? this.startInput.problem?.text : undefined;
+    const endProblem = waiting || !end ? undefined : this.endInput.problem?.text ?? (start && !startProblem ? conditionPairProblem(start, end, this.names ?? []) : undefined);
+    this.showError('.condition-start-error', startProblem); this.showError('.condition-end-error', endProblem);
     const within = this.within.value.trim(); const margin = this.margin.value.trim();
     const numbersValid = (!within || Number(within) >= 0) && (!margin || Number(margin) >= 0);
     this.within.setAttribute('aria-invalid', String(Boolean(within) && !(Number(within) >= 0))); this.margin.setAttribute('aria-invalid', String(Boolean(margin) && !(Number(margin) >= 0)));
@@ -145,6 +148,7 @@ export class ConditionSearchPanel {
       for (const label of conditionResultLabels(hit, timeMode(), timeReference())) {
         const cell = row.insertCell(); cell.textContent = label; cell.className = 'number';
       }
+      if (hit.frame !== undefined) { const cell = row.insertCell(); cell.textContent = cell.title = hit.frame; cell.className = 'condition-frame'; }
       fragment.appendChild(row);
     }
     this.body.appendChild(fragment); this.shown = until;
@@ -162,7 +166,7 @@ export class ConditionSearchPanel {
     const hit = this.hits[index]; if (!hit) return;
     this.selected = index;
     for (const row of Array.from(this.body.children) as HTMLElement[]) row.classList.toggle('selected', Number(row.dataset.index) === index);
-    this.timeline.setRange(hit, 'condition-search');
+    this.timeline.setRange({ start: hit.start, end: hit.end }, 'condition-search');
     const view = this.timeline.viewRange;
     if (view && (hit.start < view.start || hit.end > view.end)) {
       const width = Math.max(view.end - view.start, (hit.end - hit.start) * 1.5); const middle = (hit.start + hit.end) / 2;

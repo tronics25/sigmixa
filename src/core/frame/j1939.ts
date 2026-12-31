@@ -14,6 +14,10 @@ export function j1939Pgn(canId: number): number {
 export const J1939_GLOBAL_ADDRESS = 0xff;
 /** Whether frames of a PGN carry a destination address (PDU1: PF below F0). From F0 the low byte belongs to the PGN. */
 export function hasDestination(pgn: number): boolean { return (pgn & 0xff00) < 0xf000; }
+/** Whether a received frame is of a PGN as it is written: "1801" is PGN 1800 to 01, "1800" is to any destination. */
+export function isOfPgn(canId: number, written: number): boolean {
+  return (hasDestination(written) && (written & 0xff) ? (canId >>> 8) & 0x3ffff : j1939Pgn(canId)) === written;
+}
 type Addressed = Pick<ManualFrameDefinition, 'canId' | 'destinationAddress'>;
 /**
  * The only destination address a Frame matched by PGN is taken for. Undefined: any, which is 00 or the null address FE in

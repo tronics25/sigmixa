@@ -1,4 +1,4 @@
-import type { ConditionSeries } from '../condition/conditionEngine';
+import type { ConditionSeries, ConditionValue } from '../condition/conditionEngine';
 import type { SignalDefinition, SignalEvent, SignalSample } from './signal';
 import { buildStateRuns, type StateRuns } from './stateRuns';
 import { buildDistribution, valueExtent, type DistributionGrid } from './distribution';
@@ -132,6 +132,16 @@ interface RowEntry { readonly series: number; readonly sample: number }
  * Signal values of a log. Everything is kept in typed arrays, so tens of millions of samples fit in memory; SignalSample
  * objects and rows are made only for what is handed out.
  */
+/** What rows carry of a list of Signals: by row, or by the ordinal of a frame (its rows together). */
+export interface SignalRowReader {
+  /** The last real value the row carries. */
+  read(signal: number, row: number): ConditionValue;
+  readFrame(signal: number, ordinal: number): ConditionValue;
+  /** Whether the row carries a real value; `carriesFrame`: any sample of the Signal. */
+  carries(signal: number, row: number): boolean;
+  carriesFrame(signal: number, ordinal: number): boolean;
+}
+
 /** Samples for `appendSeriesRows`: all at once, or by index (`time` and `sample` of 0..length-1, in time order). */
 export type SeriesRowsSource =
   | { readonly definition: SignalDefinition; readonly samples: readonly SignalSample[] }
@@ -825,6 +835,46 @@ export class InMemorySignalStore {
       frameOrdinal: (at) => { const row = target.rows?.a[at]; if (row === undefined || row === NO_ROW) return -1; const key = this.rowKeys.a[row]; return key >= 0 ? key : -1; },
     };
   }
+
+  /**
+   * Reads what rows carry of these Signals (by their place in the list), fastest while the rows asked for ascend. Holds as
+   * long as `layout` does.
+   */
+  rowReader(signalIds: readonly string[]): SignalRowReader {
+    const numbers = signalIds.map((id) => this.seriesIndex.get(id) ?? -1);
+    const targets = numbers.map((number) => number < 0 ? undefined : this.seriesList[number]); const cursors = new Float64Array(signalIds.length);
+    for (const target of targets) if (target) this.ensureSeriesSorted(target);
+    const usableOf = (signal: number, row: number): number => {
+      const target = targets[signal]; if (!target) return -1;
+      const last = this.sampleOfRowFrom(target, row, cursors, signal);
+      if (last < 0 || this.usable(target, last)) return last;
+      // A Plugin may give a Signal twice in a row: the last real value counts.
+      if (target.rowsAscending) for (let sample = last - 1; sample >= 0 && target.rows!.a[sample] === row; sample--) if (this.usable(target, sample)) return sample;
+      return -1;
+    };
+    const read = (signal: number, row: number): ConditionValue => {
+      const sample = usableOf(signal, row); if (sample < 0) return undefined;
+      const target = targets[signal]!; return { number: target.values.a[sample], text: this.labelOf(target, sample) };
+    };
+    const firstRow = (ordinal: number) => ordinal < this.rowOfOrdinal.n ? this.rowOfOrdinal.a[ordinal] - 1 : -1;
+    return {
+      read,
+      readFrame: (signal, ordinal) => {
+        const more = this.moreRows.size ? this.moreRows.get(ordinal) : undefined;
+        if (more) for (let at = more.length - 1; at >= 0; at--) { const value = read(signal, more[at]); if (value) return value; }
+        const row = firstRow(ordinal); return row < 0 ? undefined : read(signal, row);
+      },
+      carries: (signal, row) => usableOf(signal, row) >= 0,
+      carriesFrame: (signal, ordinal) => {
+        const number = numbers[signal]; if (number < 0) return false;
+        const row = firstRow(ordinal); return row >= 0 && this.rowHasSeries(row, number) || (this.moreRows.get(ordinal)?.some((other) => this.rowHasSeries(other, number)) ?? false);
+      },
+    };
+  }
+
+  rowTime(row: number): number { return this.rowTimes.a[row]; }
+  /** The key a row without a frame was added with (see `appendSeriesRows`); undefined for a frame's row. */
+  rowGroup(row: number): string | undefined { const key = this.rowKeys.a[row]; return key >= 0 ? undefined : this.stringIds[-key - 1]; }
 
   /** A Signal as runs of equal values (see `StateRuns`); undefined for an unknown Signal. */
   stateRuns(signalId: string): StateRuns | undefined {

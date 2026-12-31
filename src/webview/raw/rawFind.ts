@@ -10,7 +10,7 @@ export interface RawFindTargets {
   /** The keyword (case ignored), marked where it is written. */
   readonly keyword?: RegExp;
   /** The Signals of its conditions: their "Name = value" in CONTENT. */
-  readonly signals: readonly { readonly frame?: string; readonly name: string }[];
+  readonly signals: readonly Pick<ConditionSignalName, 'name' | 'frame' | 'frameRef'>[];
   /** Columns marked whole: the frame fields it compares. */
   readonly cells: ReadonlySet<RawFindCell>;
 }
@@ -20,11 +20,11 @@ const FIELD_CELLS: Readonly<Record<string, RawFindCell>> = { dir: 'direction', c
 /** What the find bar's text (read as the filter reads its box) marks in the rows it matches. */
 export function rawFindTargets(text: string, names: readonly ConditionSignalName[]): RawFindTargets {
   const { parts, or } = rawBoxParts(text);
-  const cells = new Set<RawFindCell>(); const ids = new Set<string>(); let keyword: RegExp | undefined;
+  const cells = new Set<RawFindCell>(); const found = new Set<ConditionSignalName>(); let keyword: RegExp | undefined;
   const condition = (part: string) => {
     const read = conditionTargets(part, names);
     for (const field of read.fields) if (FIELD_CELLS[field]) cells.add(FIELD_CELLS[field]);
-    for (const id of read.signalIds) ids.add(id);
+    for (const signal of read.signals) found.add(signal);
   };
   if (or) condition(text);
   else for (const part of parts) {
@@ -39,8 +39,7 @@ export function rawFindTargets(text: string, names: readonly ConditionSignalName
       try { keyword = new RegExp(field.regex ? value : value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); } catch { keyword = undefined; }
     }
   }
-  const signals = names.filter((name) => !name.alias && ids.has(name.id)).map((name) => ({ ...(name.frame ? { frame: name.frame } : {}), name: name.name }));
-  return { ...(keyword ? { keyword } : {}), signals, cells };
+  return { ...(keyword ? { keyword } : {}), signals: names.filter((name) => found.has(name)), cells };
 }
 
 /** The pieces of `text` the keyword marks, as [text, marked] runs; one unmarked run when it marks none. */

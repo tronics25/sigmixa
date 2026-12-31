@@ -1,10 +1,10 @@
 import type { TimeReference } from '../time/timeFormat';
 import { timeLiteralTicks, timeTicksPerSecond } from '../time/timeLiteral';
-import type { CompareOperator, ConditionError, ConditionNode, ConditionOperand } from './conditionExpression';
+import { walkCondition, type CompareOperator, type ConditionError, type ConditionNode, type ConditionOperand } from './conditionExpression';
 
 type TimeLiteralOperand = Extract<ConditionOperand, { kind: 'number' | 'time' }>;
 
-interface ClockComparison {
+export interface ClockComparison {
   readonly other: ConditionOperand;
   readonly operator: CompareOperator;
   readonly timeOnLeft: boolean;
@@ -14,14 +14,11 @@ interface ClockComparison {
 export function conditionClockComparisons(node: ConditionNode): ClockComparison[] {
   const found: ClockComparison[] = [];
   const isTime = (item: ConditionOperand) => item.kind === 'field' && item.field === 'time';
-  const visit = (item: ConditionNode) => {
-    if (item.kind === 'compare') {
-      if (isTime(item.left)) found.push({ other: item.right, operator: item.operator, timeOnLeft: true });
-      else if (isTime(item.right)) found.push({ other: item.left, operator: item.operator, timeOnLeft: false });
-    } else if ('items' in item) item.items.forEach(visit);
-    else if (item.kind === 'hold' || item.kind === 'not') visit(item.item);
-  };
-  visit(node);
+  walkCondition(node, (item) => {
+    if (item.kind !== 'compare') return;
+    if (isTime(item.left)) found.push({ other: item.right, operator: item.operator, timeOnLeft: true });
+    else if (isTime(item.right)) found.push({ other: item.left, operator: item.operator, timeOnLeft: false });
+  });
   return found;
 }
 

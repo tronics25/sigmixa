@@ -131,3 +131,66 @@ test('compared logs, each with one CAN ID of a name: the comparison tells them a
     assert.deepEqual([...log.errors, ...comparison.errors, ...harness.failures], []);
   } finally { await harness.close(); }
 });
+
+test('a Signal name alone stands for every frame that has it: RAW Log, Table and Visualize, from the box to the rows', async () => {
+  const NAME = `[${SPEED}]`; const harness = await start();
+  try {
+    const log = await harness.openLog('j1939/twin-engine.asc'); const page = log.page; await harness.settle(600);
+    const closeChoices = async () => { if (await page.locator('.condition-choices').count()) await page.keyboard.press('Escape'); };
+    /** What the form's Signal box shows chosen, and the group it stands in. */
+    const chosen = (form: string) => page.locator(`${form} .condition-form-signal:not(.condition-form-add)`).first().evaluate((select: HTMLSelectElement) => { const option = select.selectedOptions[0]; return [option.text, (option.parentElement as HTMLOptGroupElement).label]; });
+
+    // RAW Log: all frames are offered first, then each; the one chosen is written.
+    await openView(harness, page, 'raw-view');
+    const box = page.locator('#search'); await box.click(); await page.keyboard.type('[Wheel-B');
+    const choices = page.locator('.condition-choice');
+    await until(async () => (await choices.count()) === 3, 'three choices');
+    assert.deepEqual(await choices.allInnerTexts().then((items) => items.map((item) => item.replace(/\s*\n\s*/g, ' | '))), [`${SPEED} | 18FEF100, 18FEF10B · km/h`, `${SPEED} | 18FEF100 · km/h`, `${SPEED} | 18FEF10B · km/h`]);
+    await picture(page, 'condition-choices');
+    await page.keyboard.press('Enter'); assert.equal((await box.inputValue()).trim(), NAME);
+    await page.keyboard.type('> 50'); await closeChoices();
+    const status = page.locator('#result-status'); const shows = (count: string) => until(async () => (await status.innerText()).includes(count), `${count} rows`);
+    const ids = async () => new Set((await page.locator('#grid .row').allInnerTexts()).flatMap((text) => text.match(/18FEF10[0B]/) ?? []));
+    await shows('421'); assert.deepEqual(await ids(), new Set(['18FEF100', '18FEF10B']));
+    assert.deepEqual(await chosen('#raw-condition-form'), [SPEED, '18FEF100, 18FEF10B']);
+    await picture(page, 'condition-raw-50');
+    // Only 18FEF100 passes 60: the rows of 18FEF10B are not brought in by the value it holds.
+    await box.fill(`${NAME} > 60`); await closeChoices(); await shows('101'); assert.deepEqual(await ids(), new Set(['18FEF100']));
+    await box.fill(`[18FEF10B].${NAME} > 50`); await closeChoices(); await shows('198'); assert.deepEqual(await ids(), new Set(['18FEF10B']));
+    assert.deepEqual(await chosen('#raw-condition-form'), [SPEED, '18FEF10B']);
+    await box.fill(''); await shows('4,860');
+    // The find bar marks the Signal in the rows of both.
+    await page.locator('#raw-find-open').click(); const bar = page.locator('#raw-find-host .find-bar'); await page.keyboard.type(`${NAME} > 50`);
+    await until(async () => (await bar.locator('.find-count').innerText()) === '1 / 421', 'the matches'); await closeChoices();
+    // 18FEF100 passes 50 first, 18FEF10B from the 8th match on.
+    for (let match = 2; match <= 9; match++) { await bar.locator('.find-next').click(); await until(async () => (await bar.locator('.find-count').innerText()) === `${match} / 421`, `match ${match}`); }
+    const marked = page.locator('#grid .row').filter({ has: page.locator('.find-hit') });
+    await until(async () => new Set((await marked.allInnerTexts()).flatMap((text) => text.match(/18FEF10[0B]/) ?? [])).size === 2, 'the rows of both marked');
+    await picture(page, 'condition-find'); await bar.locator('.find-input').fill('');
+
+    // Table: both columns' rows, then the rows of one.
+    await openView(harness, page, 'table-view'); const table = page.locator('#table-view');
+    const all = table.locator('.selector-all input').first(); await all.check(); await all.uncheck();
+    for (const id of ['18FEF100', '18FEF10B']) await setSignal(table, `${SPEED} (${id})`);
+    const condition = table.locator('.table-condition-input'); await condition.click(); await page.keyboard.type(`${NAME} > 50`); await closeChoices();
+    const tableText = () => table.locator('.signal-main').innerText();
+    await until(async () => /421/.test(await tableText()), '421 Table rows'); await picture(page, 'condition-table-50');
+    await condition.fill(`${NAME} > 60`); await closeChoices(); await until(async () => /101/.test(await tableText()), '101 Table rows'); await picture(page, 'condition-table-60');
+
+    // Visualize: each frame's own intervals, and whose they are.
+    await openView(harness, page, 'visualize-view'); await page.locator('.condition-search-toggle').click();
+    await page.locator('.condition-margin').fill('0'); await page.locator('#condition-start').click(); await page.keyboard.type(`${NAME} > 50`); await closeChoices();
+    assert.deepEqual(await chosen('.condition-form:visible'), [SPEED, '18FEF100, 18FEF10B']);
+    await page.locator('.condition-run').click(); const results = page.locator('.condition-results tbody tr');
+    await until(async () => (await results.count()) === 4, 'four results');
+    const cells = async () => (await results.evaluateAll((rows) => rows.map((row) => Array.from((row as HTMLTableRowElement).cells, (cell) => cell.textContent)))).map(([, start, end, , frame]) => [start, end, frame]);
+    assert.deepEqual(await cells(), [['09:00:19.520', '09:00:35.020', '18FEF100'], ['09:00:20.131', '09:00:34.531', '18FEF10B'], ['09:00:44.020', '09:00:50.820', '18FEF100'], ['09:00:45.131', '09:00:50.531', '18FEF10B']]);
+    assert.equal(await page.locator('th.condition-frame').isVisible(), true); await picture(page, 'condition-visualize');
+    await page.locator('#condition-start').fill(`${NAME} > 60`); await closeChoices(); await page.locator('.condition-run').click();
+    await until(async () => (await results.count()) === 1, 'one result'); assert.deepEqual(await cells(), [['09:00:22.420', '09:00:32.520', '18FEF100']]);
+    // One frame: no column.
+    await page.locator('#condition-start').fill(`[18FEF10B].${NAME} > 50`); await closeChoices(); await page.locator('.condition-run').click();
+    await until(async () => (await results.count()) === 2, 'two results'); assert.equal(await page.locator('th.condition-frame').isHidden(), true); assert.equal(await results.first().locator('td').count(), 4);
+    assert.deepEqual([...log.errors, ...harness.failures], []);
+  } finally { await harness.close(); }
+});

@@ -1,10 +1,9 @@
 import { formatCanId } from './canId';
 import { chosenSources, J1939_ANY_SOURCE_ADDRESS, j1939Destination, j1939Pgn, j1939SourceAddress, matchesByPgn, pgnText, sourceAddressText, transmittersOf } from './j1939';
+import { FRAME_KINDS, type FrameKind } from './frameKinds';
 import type { ManualFrameDefinition } from '../manual/manualDefinition';
 
-/** How a Frame is identified, from its own ID settings alone: an 11-bit CAN ID, a 29-bit one, or a PGN. */
-export const FRAME_KINDS = ['standard', 'extended', 'pgn'] as const;
-export type FrameKind = typeof FRAME_KINDS[number];
+export { FRAME_KINDS, type FrameKind };
 
 /** The user's own tags: at most this many on a Frame, each at most this many characters. */
 export const TAG_LENGTH_LIMIT = 40;

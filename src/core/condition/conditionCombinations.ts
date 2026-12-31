@@ -1,0 +1,90 @@
+import { FrameFacts, filterPossible } from './conditionFilter';
+import { conditionSignals, distinctFrame, isFilter, joinedByAnd, resolveConditionSignals, signalFrameKey, type ConditionError, type ConditionNode, type ConditionSignalName, type SignalOperand } from './conditionExpression';
+
+/**
+ * A condition at a point in time over more combinations is refused. One name alone makes a combination per frame that
+ * has it; names of unrelated frames multiply.
+ */
+export const CONDITION_COMBINATION_LIMIT = 1000;
+
+export function tooManyCombinations({ start, end }: SignalOperand, limit: number): ConditionError {
+  const count = limit.toLocaleString('en-US');
+  return { message: `More than ${count} combinations of frames; write the frame too, as [Frame].[Signal]`, japanese: `フレームの組み合わせが ${count} 通りを超えています。フレームも書いてください（[フレーム].[シグナル]）`, start, end };
+}
+
+/** One choice of frames a condition is read with: the Signal each operand stands for. */
+export interface ConditionCombination {
+  readonly ids: ReadonlyMap<SignalOperand, string>;
+  /** The Signals chosen, each once. */
+  readonly signals: readonly ConditionSignalName[];
+  /** The frames that tell this combination from the others, as they are written in a condition. */
+  readonly frames: readonly string[];
+}
+
+/** Operands that stand for the same Signals always take the same one of them. */
+interface Choice { readonly operands: SignalOperand[]; readonly signals: readonly ConditionSignalName[]; /** Those its filters leave. */ usable: readonly ConditionSignalName[]; readonly ids: ReadonlySet<string>; readonly byFrame: ReadonlyMap<string, readonly ConditionSignalName[]> }
+
+/**
+ * The combinations of frames conditions are read with together (a start and an end condition take the same frames).
+ *
+ * Signals that come in the same frame are read from the same frame: two frames that both have both Signals are never
+ * mixed (`[EngineSpeed] > 1000 and [Torque] > 50` with two engines: each engine's own values). Signals of frames that do
+ * not have each other's Signals are combined in every way. Filters joined by `and` to a whole condition (`tag == "X" and …`)
+ * leave out the frames they never fit.
+ */
+export function conditionCombinations(nodes: readonly ConditionNode[], names: readonly ConditionSignalName[]): { readonly combinations: readonly ConditionCombination[] } | { readonly error: ConditionError } {
+  const choices = new Map<string, Choice>();
+  for (const node of nodes) {
+    const resolved = resolveConditionSignals(node, names); if ('error' in resolved) return resolved;
+    const facts = new FrameFacts(node, resolved, names); const filters = joinedByAnd(node.kind === 'hold' ? node.item : node).filter(isFilter);
+    for (const operand of conditionSignals(node, false)) {
+      const signals = resolved.signals.get(operand); if (!signals) continue;
+      const fits = (signal: ConditionSignalName) => filters.every((filter) => filterPossible(filter, facts, signal).yes);
+      const key = JSON.stringify(signals.map((item) => item.id).sort());
+      const known = choices.get(key); if (known) { known.operands.push(operand); if (filters.length) known.usable = known.usable.filter(fits); continue; }
+      const byFrame = new Map<string, ConditionSignalName[]>();
+      for (const signal of signals) { const frame = signalFrameKey(signal); const list = byFrame.get(frame); if (list) list.push(signal); else byFrame.set(frame, [signal]); }
+      choices.set(key, { operands: [operand], signals, usable: filters.length ? signals.filter(fits) : signals, ids: new Set(signals.map((item) => item.id)), byFrame });
+    }
+  }
+  const list = [...choices.values()]; const found: ConditionSignalName[][] = []; const picked: ConditionSignalName[] = [];
+  const together = (index: number, signal: ConditionSignalName, other: number): boolean => {
+    const a = list[index]; const b = list[other]; const second = picked[other];
+    if (signal.id === second.id) return true;
+    if (a.ids.has(second.id) && b.ids.has(signal.id)) return false;
+    const frame = signalFrameKey(signal); const otherFrame = signalFrameKey(second);
+    return frame === otherFrame || !(a.byFrame.has(otherFrame) && b.byFrame.has(frame));
+  };
+  // Signals of exactly the same frames follow the first of them, so only its frame is looked at.
+  const leader = list.map((choice, index) => list.findIndex((other, at) => at < index && other.byFrame.size === choice.byFrame.size && [...choice.byFrame.keys()].every((frame) => other.byFrame.has(frame))));
+  // A Signal without values is taken only beside one with values from its frame.
+  const useful = () => picked.every((item) => !item.absent || picked.some((other) => !other.absent && signalFrameKey(other) === signalFrameKey(item)));
+  let steps = 0;
+  /** False when there are too many. */
+  const choose = (index: number): boolean => {
+    if (index === list.length) { if (useful()) found.push([...picked]); return found.length <= CONDITION_COMBINATION_LIMIT; }
+    const { usable } = list[index];
+    for (const signal of leader[index] < 0 ? usable : list[index].byFrame.get(signalFrameKey(picked[leader[index]]))!.filter((item) => usable.includes(item))) {
+      if (++steps > CONDITION_COMBINATION_LIMIT * 100) return false;
+      let fits = true; for (let other = 0; fits && other < index; other++) fits = together(index, signal, other);
+      if (!fits) continue;
+      picked.push(signal); const within = choose(index + 1); picked.pop();
+      if (!within) return false;
+    }
+    return true;
+  };
+  if (!choose(0)) {
+    return { error: tooManyCombinations(list.reduce((a, b) => b.signals.length > a.signals.length ? b : a).operands[0], CONDITION_COMBINATION_LIMIT) };
+  }
+  const differing = list.map((_, index) => found.some((item) => item[index].id !== found[0][index].id));
+  return {
+    combinations: found.map((signals) => {
+      const ids = new Map<SignalOperand, string>(); const frames = new Set<string>();
+      list.forEach((choice, index) => {
+        for (const operand of choice.operands) ids.set(operand, signals[index].id);
+        if (differing[index]) frames.add(distinctFrame(signals[index], choice.signals) ?? signals[index].name);
+      });
+      return { ids, signals: [...new Set(signals)], frames: [...frames] };
+    }),
+  };
+}

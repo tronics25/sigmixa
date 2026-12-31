@@ -6,7 +6,7 @@ import { tableFindCells } from '../src/webview/shared/findTargets';
 import { rawBoxFilter, rawBoxParts, rawFrameFilter, rawRangeInvalid } from '../src/webview/raw/rawFormParts';
 import type { ConditionSignalName } from '../src/core/condition/conditionExpression';
 
-const names: ConditionSignalName[] = [{ id: 'speed', frame: 'Engine', name: 'Speed' }, { id: 'pressed', frame: 'Brake', name: 'Pressed' }, { id: 'speed', frame: '0x100', name: 'Speed', alias: true }];
+const names: ConditionSignalName[] = [{ id: 'speed', frame: 'Engine', frameIds: ['0x100'], frameRef: { canId: 0x100, extended: false }, name: 'Speed' }, { id: 'pressed', frame: 'Brake', name: 'Pressed' }];
 
 test('the find bar\'s count: n / total, ? off a match, 0 / 0 with none, … while a large log is still searched', () => {
   assert.equal(findCountText(undefined), '');
@@ -36,7 +36,7 @@ test('the find bar\'s keys: Enter / Shift+Enter, F3 / Shift+F3 and ⌘G move; Es
 
 test('what a RAW find marks: frame fields\' cells, a condition\'s Signals, the keyword where written', () => {
   const signal = rawFindTargets('[Engine].[Speed] > 190', names);
-  assert.deepEqual(signal.signals, [{ frame: 'Engine', name: 'Speed' }]); assert.equal(signal.keyword, undefined); assert.equal(signal.cells.size, 0);
+  assert.deepEqual(signal.signals.map(({ frame, name }) => ({ frame, name })), [{ frame: 'Engine', name: 'Speed' }]); assert.equal(signal.keyword, undefined); assert.equal(signal.cells.size, 0);
   const fields = rawFindTargets('dir == Tx and ch == 2 and time >= 1 and id == 0x200 and data[0] == 1', names);
   assert.deepEqual([...fields.cells].sort(), ['canId', 'channel', 'content', 'direction', 'time']);
   const either = rawFindTargets('[Speed] > 1 or [Pressed] == 1', names);

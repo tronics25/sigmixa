@@ -115,8 +115,10 @@ test('an .MFC log opens in the RAW log as its MF4 content; the expanded copy goe
     assert.ok(doc.signalCatalog().some((item) => item.source.type === 'mdf-channel'), 'measured signals are read too');
     assert.equal(readdirSync(tmpdir()).filter((name) => name.startsWith('sigmixa-mfc-') && !before.has(name)).length, 1);
   } finally { doc.dispose(); }
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(readdirSync(tmpdir()).filter((name) => name.startsWith('sigmixa-mfc-') && !before.has(name)).length, 0, 'removed on close');
+  // Removed in the background: how soon depends on how busy the computer is.
+  const left = () => readdirSync(tmpdir()).filter((name) => name.startsWith('sigmixa-mfc-') && !before.has(name)).length;
+  for (const until = Date.now() + 5000; left() && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(left(), 0, 'removed on close');
 
   // A damaged file is reported as a read error that says why.
   const bad = path.join(root, 'bad.MFC'); writeFileSync(bad, Buffer.from('Generic File but nothing else here'));
