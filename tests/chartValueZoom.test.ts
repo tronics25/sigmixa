@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chartDragDirection, usableValueSelection, valueAtY, valueEdgeLabel, valueSelection } from '../src/webview/shared/chartValueZoom';
+import { chartDragDirection, usableValueSelection, valueAtY, valueAxisAt, valueEdgeLabel, valueSelection, zoomedValueRange } from '../src/webview/shared/chartValueZoom';
 
 const plot = { top: 30, height: 200 };
 
@@ -62,4 +62,23 @@ test('edge values have as many decimals as one pixel of the axis tells apart', (
   // A flat or broken span still gives a number.
   assert.equal(valueEdgeLabel(7.4, 0), '7');
   assert.equal(valueEdgeLabel(7.4, Number.POSITIVE_INFINITY), '7');
+});
+
+test('the axis under the pointer is found by its place beside the plot', () => {
+  const area = { left: 180, width: 400, top: 30, height: 200 }; const at = (x: number, y: number, count = 4) => valueAxisAt(x, y, area, count, 90);
+  assert.deepEqual([at(120, 100), at(620, 100), at(40, 100), at(700, 100)], [0, 1, 2, 3]);
+  assert.equal(at(300, 100), undefined, 'the plot'); assert.equal(at(120, 20), undefined, 'above'); assert.equal(at(120, 240), undefined, 'below');
+  assert.equal(at(620, 100, 1), undefined, 'no axis on that side'); assert.equal(at(300, 100, 0), undefined);
+});
+
+test('an axis zooms around the value under the pointer and back out to its automatic range', () => {
+  const automatic = { minimum: 0, maximum: 100 };
+  assert.deepEqual(zoomedValueRange(automatic, automatic, .5, 130, plot), { minimum: 25, maximum: 75 });
+  assert.deepEqual(zoomedValueRange(automatic, automatic, .5, 30, plot), { minimum: 50, maximum: 100 });
+  assert.deepEqual(zoomedValueRange({ minimum: 0, maximum: 40 }, automatic, 2, 30, plot), { minimum: 0, maximum: 80 }, 'kept inside the automatic range');
+  assert.equal(zoomedValueRange({ minimum: 25, maximum: 75 }, automatic, 2, 130, plot), undefined, 'no longer zoomed');
+  assert.equal(zoomedValueRange(automatic, automatic, 1.4, 130, plot), undefined);
+  assert.equal(zoomedValueRange(automatic, automatic, 1e-9, 130, plot)!.maximum - zoomedValueRange(automatic, automatic, 1e-9, 130, plot)!.minimum, .5, 'as far as the time axis');
+  assert.deepEqual(zoomedValueRange({ minimum: 50, maximum: 50.1 }, automatic, .5, 130, plot), { minimum: 50, maximum: 50.1 }, 'a closer zoom to a selection is not undone');
+  const away = zoomedValueRange({ minimum: 500, maximum: 540 }, automatic, .5, 130, plot); assert.deepEqual(away, { minimum: 510, maximum: 530 }, 'no jump when the values shown have moved away');
 });
