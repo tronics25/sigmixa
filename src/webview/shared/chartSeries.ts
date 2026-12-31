@@ -81,17 +81,17 @@ export function crossesSeriesGap(gaps: SignalSeriesDto['gaps'] | undefined, star
   const gap = gaps[low]; return Boolean(gap && gap.startTimestamp < endTimestamp && gap.endTimestamp > startTimestamp);
 }
 
-/** Whether a graph that does not connect gaps draws no line between two samples: at a gap, or between any two when each stands alone (`single`). */
-export function separatesSamples(series: Pick<SignalSeriesDto, 'gaps' | 'single'>, startTimestamp: number, endTimestamp: number): boolean {
-  return series.single === true || crossesSeriesGap(series.gaps, startTimestamp, endTimestamp);
+/** Whether a graph that does not connect gaps draws no line between two samples: at a gap, or at a wait between two events. */
+export function separatesSamples(series: Pick<SignalSeriesDto, 'gaps' | 'waits'>, startTimestamp: number, endTimestamp: number): boolean {
+  return crossesSeriesGap(series.waits ?? series.gaps, startTimestamp, endTimestamp);
 }
 
-/** How far, in pixels, from a sample drawn on its own the cursor still reads it. */
+/** How far, in pixels, from a sample at a wait between two events the cursor still reads it. */
 export const SAMPLE_REACH = 6;
 
 /**
  * Returns the value on the rendered polyline at the cursor Timestamp.
- * Where samples are drawn on their own (`single`, gaps not connected), the nearest one within `reach` seconds.
+ * In a wait between two events (`waits`, gaps not connected) and outside the samples, the nearest one within `reach` seconds.
  * Fixed markers deliberately use the full-resolution measured lookup instead.
  */
 export function interpolatedSeriesSample(series: SignalSeriesDto, timestamp: number, connectGaps: boolean, reach = 0): SignalSample | undefined {
@@ -114,7 +114,7 @@ export function interpolatedSeriesSample(series: SignalSeriesDto, timestamp: num
   while (leftIndex >= 0 && !usableSample(samples[leftIndex])) { skippedInvalid = true; leftIndex--; }
   while (rightIndex < samples.length && !usableSample(samples[rightIndex])) { skippedInvalid = true; rightIndex++; }
   const left = samples[leftIndex]; const right = samples[rightIndex];
-  if (!connectGaps && series.single) {
+  if (!connectGaps && series.waits && (!left || !right || skippedInvalid || separatesSamples(series, left.timestamp, right.timestamp))) {
     const nearest = !left || (right && right.timestamp - timestamp < timestamp - left.timestamp) ? right : left;
     return nearest && Math.abs(nearest.timestamp - timestamp) <= reach ? nearest : undefined;
   }

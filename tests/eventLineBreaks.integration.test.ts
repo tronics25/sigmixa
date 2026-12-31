@@ -13,7 +13,7 @@ import { laneRuns } from '../src/webview/shared/chartLanes';
 const SENDS = [0, 4, 12, 12.4, 20, 28, 40, 68, 68.5, 69.5, 80, 92, 100];
 const frame = (canId: number, extra: Partial<ManualFrameDefinition> = {}): ManualFrameDefinition => ({ id: `f${canId}`, canId, extended: false, name: `F${canId}`, frameLength: 1, signals: [{ id: `s${canId}`, name: 'Level', unit: '', byteOffset: 0, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'little', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } }], ...extra });
 
-test('a log with a frame sent on events: gaps not connected, only the received values are drawn, and frame timing counts no dropouts', async () => {
+test('a log with a frame sent on events: its line breaks between the events, not between the frames of one, and frame timing counts no dropouts', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-event-lines-'));
   (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
   (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
@@ -29,13 +29,14 @@ test('a log with a frame sent on events: gaps not connected, only the received v
   const lines = (doc: RawLogDocument, id: string, connect: boolean) => laneRuns(doc.signalSeries([id], undefined).series[0], (value) => value, connect).map((run) => run.length);
   try {
     for (const sendMode of [undefined, 'event'] as const) await open([frame(0x410, { sendMode }), frame(0x411, { sendMode }), frame(0x412), frame(0x100)], (doc) => {
-      assert.deepEqual(lines(doc, 's1040', false), Array(39).fill(1), 'no line, also between the three frames of one event');
+      assert.deepEqual(lines(doc, 's1040', false), SENDS.map(() => 3), 'the three frames of each event are joined');
       assert.deepEqual(lines(doc, 's1041', false), SENDS.map(() => 1), 'one frame per event: no line');
       assert.deepEqual(lines(doc, 's1042', false), [1, 1, 1], 'too few frames to tell how it is sent: no line either');
       assert.deepEqual(lines(doc, 's256', false), [500, 480], 'a periodic frame breaks only at its dropout');
       for (const [id, count] of [['s1040', 39], ['s1041', 13], ['s1042', 3], ['s256', 980]] as const) assert.deepEqual(lines(doc, id, true), [count], 'Connect gaps draws one line');
       assert.deepEqual(laneRuns(doc.signalSeries(['s1040'], { start: 41, end: 67 }).series[0], (value) => value, false).map((run) => run.length), [1, 1], 'zoomed into the wait');
       assert.deepEqual(doc.signalSeries(['s1040'], undefined).series[0].gaps, [], 'no gaps: a trajectory, which reads them, stays connected');
+      assert.equal(doc.signalSeries(['s1040'], undefined).series[0].waits?.length, 12, 'a wait before each event but the first');
       const timing = doc.frameTiming(undefined, 400, 1000).rows;
       assert.deepEqual(['s:1040', 's:1041', 's:256'].map((key) => { const row = timing.find((item) => item.key === key)!; return [row.mode, row.gapCount]; }), [['event', 0], ['event', 0], ['periodic', 1]]);
     });

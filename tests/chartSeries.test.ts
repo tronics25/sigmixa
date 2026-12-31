@@ -51,15 +51,17 @@ test('hover interpolation obeys the same missing-data connection setting as the 
   assert.deepEqual(interpolatedSeriesSample(item, 1, true), { timestamp: 1, value: 20, quality: 'valid' });
 });
 
-test('samples received singly have no line between them when gaps are not connected; hover reads the one near the cursor', () => {
-  const item: SignalSeriesDto = { ...series('V', [10, 30, 20], 10, 30), single: true }; const plain = series('V', [10, 30, 20], 10, 30);
-  assert.equal(separatesSamples(item, 0, 1), true); assert.equal(separatesSamples(plain, 0, 1), false);
+test('a wait between two events has no line when gaps are not connected; hover there reads the sample near the cursor', () => {
+  // Three samples of one event, then a wait: 0 and 1 are joined, 2 stands alone.
+  const item: SignalSeriesDto = { ...series('V', [10, 30, 20], 10, 30), waits: [{ startTimestamp: 1, endTimestamp: 2 }] }; const plain = series('V', [10, 30, 20], 10, 30);
+  assert.deepEqual([separatesSamples(item, 0, 1), separatesSamples(item, 1, 2), separatesSamples(plain, 1, 2)], [false, true, false]);
   const runs = (connectGaps: boolean) => laneRuns(item, (value) => value, connectGaps).map((run) => run.map((point) => point.time));
-  assert.deepEqual(runs(false), [[0], [1], [2]]); assert.deepEqual(runs(true), [[0, 1, 2]]);
-  assert.equal(interpolatedSeriesSample(item, 0.5, false, 0.1), undefined, 'nothing is drawn there');
-  assert.strictEqual(interpolatedSeriesSample(item, 0.95, false, 0.1), item.samples[1]); assert.strictEqual(interpolatedSeriesSample(item, 1.05, false, 0.1), item.samples[1]);
+  assert.deepEqual(runs(false), [[0, 1], [2]]); assert.deepEqual(runs(true), [[0, 1, 2]]);
+  assert.deepEqual(interpolatedSeriesSample(item, 0.5, false, 0.1), { timestamp: 0.5, value: 20, quality: 'valid' }, 'on the line of one event');
+  assert.equal(interpolatedSeriesSample(item, 1.5, false, 0.1), undefined, 'nothing is drawn there');
+  assert.strictEqual(interpolatedSeriesSample(item, 1.05, false, 0.1), item.samples[1]); assert.strictEqual(interpolatedSeriesSample(item, 1.95, false, 0.1), item.samples[2]);
   assert.strictEqual(interpolatedSeriesSample(item, 2.05, false, 0.1), item.samples[2], 'after the last sample'); assert.strictEqual(interpolatedSeriesSample(item, -0.05, false, 0.1), item.samples[0], 'before the first');
   assert.equal(interpolatedSeriesSample(item, 2.2, false, 0.1), undefined);
-  assert.deepEqual(interpolatedSeriesSample(item, 0.5, true, 0.1), { timestamp: 0.5, value: 20, quality: 'valid' }, 'connected: on the line');
+  assert.deepEqual(interpolatedSeriesSample(item, 1.5, true, 0.1), { timestamp: 1.5, value: 25, quality: 'valid' }, 'connected: on the line');
   assert.equal(interpolatedSeriesSample(plain, 2.05, false, 0.1), undefined, 'a line has no reach');
 });

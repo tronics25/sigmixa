@@ -13,7 +13,7 @@ import { TraceIndex, type TraceSnapshot } from '../../core/frame/traceIndex';
 import type { LastFrameDto } from './rawLogProtocol';
 import type { DistributionRowDto, FrameIntervalsDto, FrameTimingRowDto, StateRowDto } from './rawLogProtocol';
 import { sliceStateRuns, type StateRuns } from '../../core/signal/stateRuns';
-import { dropouts, dropoutLimit, estimateSendMode, receivedSingly, type SendMode, type SendModeEstimate } from '../../core/timing/sendingPattern';
+import { dropouts, dropoutLimit, estimateSendMode, joinLimit, sentOnEvents, type SendMode, type SendModeEstimate } from '../../core/timing/sendingPattern';
 import type { SignalBreaks } from '../../core/signal/signalStore';
 import { estimatedMode, eventFlags, flaggedTimes, intervalSeries, lowerBound, sliceTimes, summarizeTiming, timingSlice, type FrameTimingSummary } from '../../core/frame/frameTiming';
 import type { ReportDistributionRow, ReportFrameIntervals, ReportStateRow } from '../report/reportData';
@@ -1066,7 +1066,7 @@ export class RawLogDocument implements vscode.CustomDocument {
   private readonly signalBreakCache = new Map<string, { generation: number; settings: string; breaks: SignalBreaks }>();
   /**
    * Where the line of a Signal decoded from a CAN frame breaks: where the frame was not received for its send mode
-   * (no dropouts for a frame sent on events, whose receptions each stand alone: `single`). Undefined for a Signal without a frame in the log.
+   * (no dropouts for a frame sent on events, but the waits between its events: `waits`). Undefined for a Signal without a frame in the log.
    */
   private frameBreaks(definition: SignalDefinition): SignalBreaks | undefined {
     const frameId = definition.source.type === 'manual-can' ? definition.source.frameDefinitionId : definition.source.type === 'plugin' ? this.currentProject.pluginBindings.find((binding) => binding.id === (definition.source as { bindingId: string }).bindingId)?.frameId : undefined;
@@ -1076,7 +1076,9 @@ export class RawLogDocument implements vscode.CustomDocument {
     const settings = `${summary.mode ?? ''}:${summary.periodMs ?? ''}:${this.scope?.start ?? ''}:${this.scope?.end ?? ''}`; const cached = this.signalBreakCache.get(key);
     if (cached && cached.generation === this.store.generation && cached.settings === settings) return cached.breaks;
     const limit = dropoutLimit(summary.mode, summary.periodMs === undefined ? undefined : summary.periodMs / 1000);
-    const breaks: SignalBreaks = { limit: Infinity, single: receivedSingly(summary.mode), ...dropouts(times, limit) }; this.signalBreakCache.set(key, { generation: this.store.generation, settings, breaks }); return breaks;
+    // Where no two frames came in succession, every interval is a wait: no list needed.
+    const join = sentOnEvents(summary.mode) ? joinLimit(times) : undefined; const waits = join === undefined ? undefined : join > 0 ? { limit: Infinity, ...dropouts(times, join) } : { limit: 0 };
+    const breaks: SignalBreaks = { limit: Infinity, ...dropouts(times, limit), ...(waits ? { waits } : {}) }; this.signalBreakCache.set(key, { generation: this.store.generation, settings, breaks }); return breaks;
   }
   /**
    * Receive intervals of one CAN ID in `range`: each interval while they are few, else the least, greatest and mean per

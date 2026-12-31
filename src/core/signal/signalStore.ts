@@ -9,7 +9,7 @@ import type { TimeReference } from '../time/timeFormat';
 import { compareTimes } from '../time/timeLiteral';
 import { watchedSteps } from '../storage/steps';
 import { Column, F64Column, I32Column, mergedOrder, stableOrder, U16Column, U32Column, U8Column } from '../storage/column';
-import { dropoutLimit, estimateSendMode, receivedSingly } from '../timing/sendingPattern';
+import { dropoutLimit, estimateSendMode, joinLimit, sentOnEvents } from '../timing/sendingPattern';
 import { canedgeValidityDefinition, trajectoryAnalysisSteps, type TrajectoryData, type TrajectoryDataRequest, type TrajectorySamples } from '../trajectory/trajectoryData';
 
 export interface SignalEventRow {
@@ -34,8 +34,8 @@ export interface SignalSeriesSlice {
   readonly globalMinimum?: number;
   readonly globalMaximum?: number;
   readonly gaps: readonly SignalGap[];
-  /** Each reception stands alone (see `SignalBreaks.single`). */
-  readonly single?: true;
+  /** For a Signal sent on events: where a graph's line breaks, the waits between events with the `gaps` (see `SignalBreaks.waits`). */
+  readonly waits?: readonly SignalGap[];
 }
 
 export interface SignalGap {
@@ -69,9 +69,11 @@ export interface SignalStoreOptions {
  * When a Signal's reception broke off. `limit`: the longest interval between two of its samples that is still continuous
  * (Infinity: sent on events). `starts`/`ends`: intervals its frame was not received, ascending; a Signal interval that
  * holds one breaks too, so a multiplexed Signal, which skips the frames of other multiplexer values, breaks only there.
- * `single`: each reception stands alone, with no line between any two when gaps are not connected (see `receivedSingly`).
+ * `waits`: for a frame sent on events, the same with the waits between events (see `joinLimit`). They are no dropouts, but
+ * a graph draws no line over them when gaps are not connected. A trajectory reads only the dropouts.
  */
-export interface SignalBreaks { readonly limit: number; readonly single?: boolean; readonly starts?: Float64Array; readonly ends?: Float64Array }
+export interface SignalBreaks extends BreakRule { readonly waits?: BreakRule }
+interface BreakRule { readonly limit: number; readonly starts?: Float64Array; readonly ends?: Float64Array }
 
 /** No row: a sample that came without a frame (External CSV). */
 const NO_ROW = 0xffffffff;
@@ -108,8 +110,8 @@ interface Series {
   sorted: boolean; lastTimestamp: number;
   /** `rows` never decreases, so a row's samples are found by binary search; otherwise through `rowOrder`. */
   rowsAscending: boolean; rowOrder?: Uint32Array;
-  /** The longest interval of continuous reception, and whether each stands alone, from the series' own times while it has this many samples. */
-  cadence?: { length: number; threshold: number; single: boolean };
+  /** Where the line breaks by the series' own times, while it has this many samples. */
+  cadence?: { length: number; breaks: SignalBreaks };
   /** Per block of SUMMARY_BLOCK samples, made as the series grows (see `summaryOf`); dropped when samples are reordered. */
   summary?: BlockSummary;
 }
@@ -665,7 +667,7 @@ export class InMemorySignalStore {
         const target = this.seriesList[entry.series]; const id = target.definition.id;
         if (!selected.has(id) || entry.sample === 0) continue;
         if (range && this.timeAt(target, entry.sample - 1) < range.start) continue;
-        const change = signalCellChange(row.values.get(id)!, this.sampleAt(target, entry.sample - 1), target.minimum, target.maximum, this.ownLimit(target));
+        const change = signalCellChange(row.values.get(id)!, this.sampleAt(target, entry.sample - 1), target.minimum, target.maximum, this.ownBreaks(target).limit);
         if (change) changes[id] = change;
       }
       return { ...row, changes };
@@ -710,7 +712,7 @@ export class InMemorySignalStore {
     const thin = (item: typeof prepared[number], limit: number): number[] => {
       const length = item.renderedTo - item.renderedFrom;
       if (length <= Math.max(0, Math.floor(limit))) return range0(item.renderedFrom, item.renderedTo, Math.max(0, Math.floor(limit)) === 0 ? 0 : length);
-      return this.thinExtremes(item.target, item.renderedFrom, item.renderedTo, limit, this.lineBreaks(item.target, item.renderedFrom, item.renderedTo, item.rule));
+      return this.thinExtremes(item.target, item.renderedFrom, item.renderedTo, limit, this.lineBreaks(item.target, item.renderedFrom, item.renderedTo, item.rule.waits ?? item.rule));
     };
     const times = joined ? new Set(prepared.flatMap((item) => thin(item, Math.floor(maxPoints / Math.max(1, prepared.length))).map((index) => this.timeAt(item.target, index)))) : undefined;
     return prepared.map((item) => {
@@ -721,6 +723,7 @@ export class InMemorySignalStore {
         indexes = evenPositions(shared.length, maxPoints).map((position) => shared[position]);
       } else indexes = thin(item, maxPoints);
       const samples = indexes.map((index) => this.sampleAt(target, index, (index === item.from && item.carriedFirst) || (index === item.to - 1 && item.carriedLast)));
+      const resolution = gapResolution(range, renderedTo > renderedFrom ? this.timeAt(target, renderedFrom) : undefined, renderedTo > renderedFrom ? this.timeAt(target, renderedTo - 1) : undefined, maxPoints);
       return {
         definition: target.definition,
         samples,
@@ -728,8 +731,8 @@ export class InMemorySignalStore {
         totalSamplesInRange: item.total,
         globalMinimum: Number.isFinite(target.minimum) ? target.minimum : undefined,
         globalMaximum: Number.isFinite(target.maximum) ? target.maximum : undefined,
-        gaps: this.gaps(target, renderedFrom, renderedTo, item.rule, gapResolution(range, renderedTo > renderedFrom ? this.timeAt(target, renderedFrom) : undefined, renderedTo > renderedFrom ? this.timeAt(target, renderedTo - 1) : undefined, maxPoints)),
-        ...(item.rule.single ? { single: true as const } : {}),
+        gaps: this.gaps(target, renderedFrom, renderedTo, item.rule, resolution),
+        ...(item.rule.waits ? { waits: this.gaps(target, renderedFrom, renderedTo, item.rule.waits, resolution) } : {}),
       };
     });
   }
@@ -1221,14 +1224,15 @@ export class InMemorySignalStore {
     return Math.abs(this.timeAt(target, low - 1) - timestamp) <= Math.abs(this.timeAt(target, low) - timestamp) ? low - 1 : low;
   }
 
-  /** The longest interval of continuous reception of `target`, from the send mode of its own times; kept until it grows. */
-  private ownLimit(target: Series): number {
-    if (target.cadence?.length === target.values.n) return target.cadence.threshold;
-    const estimate = estimateSendMode({ length: target.values.n, at: (index) => this.timeAt(target, index) });
-    const threshold = dropoutLimit(estimate?.mode, estimate?.cycle); target.cadence = { length: target.values.n, threshold, single: receivedSingly(estimate?.mode) }; return threshold;
+  /** Where `target`'s line breaks, from the send mode of its own times; kept until it grows. */
+  private ownBreaks(target: Series): SignalBreaks {
+    if (target.cadence?.length === target.values.n) return target.cadence.breaks;
+    const times = { length: target.values.n, at: (index: number) => this.timeAt(target, index) }; const estimate = estimateSendMode(times);
+    const breaks: SignalBreaks = { limit: dropoutLimit(estimate?.mode, estimate?.cycle), ...(sentOnEvents(estimate?.mode) ? { waits: { limit: joinLimit(times) } } : {}) };
+    target.cadence = { length: target.values.n, breaks }; return breaks;
   }
   /** Where `target`'s line breaks: by its frame's reception when it has a frame in the log, else by its own times. */
-  private breakRule(target: Series): SignalBreaks { return this.options.frameBreaks?.(target.definition) ?? { limit: this.ownLimit(target), single: target.cadence!.single }; }
+  private breakRule(target: Series): SignalBreaks { return this.options.frameBreaks?.(target.definition) ?? this.ownBreaks(target); }
 
   /** The summary of every full block of `target`, brought up to date. */
   private summaryOf(target: Series): BlockSummary {
@@ -1259,7 +1263,7 @@ export class InMemorySignalStore {
    * or hold an interval in which the Signal's frame was not received. Blocks whose samples are all usable and close
    * enough, with no such interval in their span, are skipped without reading them.
    */
-  private forEachBreak(target: Series, from: number, to: number, rule: SignalBreaks, visit: (index: number, previousUsable: boolean, usable: boolean) => void): void {
+  private forEachBreak(target: Series, from: number, to: number, rule: BreakRule, visit: (index: number, previousUsable: boolean, usable: boolean) => void): void {
     const summary = this.summaryOf(target); const maxDelta = summary.maxDelta.a; const threshold = rule.limit;
     const starts = rule.starts && rule.starts.length ? rule.starts : undefined; const ends = rule.ends;
     // Whether a frame dropout lies within [start, end] (the dropout's two receive times are frames of this Signal or in
@@ -1289,7 +1293,7 @@ export class InMemorySignalStore {
    * sample that is not a usable value. Thinning keeps them, so the line on each side of a break keeps its ends.
    * Their positions in [from, to), ascending.
    */
-  private lineBreaks(target: Series, from: number, to: number, rule: SignalBreaks): number[] {
+  private lineBreaks(target: Series, from: number, to: number, rule: BreakRule): number[] {
     const kept: number[] = []; const length = to - from; if (length < 2) return kept;
     const mark = (position: number): void => { if (kept.length === 0 || kept[kept.length - 1] < position) kept.push(position); };
     if (!this.usable(target, from)) mark(0);
@@ -1303,7 +1307,7 @@ export class InMemorySignalStore {
    * Every break in the line (see `lineBreaks`). Breaks less than `resolution` apart are merged, which bounds the list by
    * the point budget without ever hiding a line longer than that.
    */
-  private gaps(target: Series, from: number, to: number, rule: SignalBreaks, resolution: number): SignalGap[] {
+  private gaps(target: Series, from: number, to: number, rule: BreakRule, resolution: number): SignalGap[] {
     const gaps: SignalGap[] = []; if (to - from < 2) return gaps;
     this.forEachBreak(target, from, to, rule, (index) => {
       const previousTime = this.timeAt(target, index - 1); const time = this.timeAt(target, index);

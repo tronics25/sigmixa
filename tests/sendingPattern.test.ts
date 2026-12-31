@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { crossesSeriesGap } from '../src/webview/shared/chartSeries';
 import { InMemorySignalStore } from '../src/core/signal/signalStore';
 import type { SignalDefinition } from '../src/core/signal/signal';
-import { dropoutLimit, dropouts, estimateSendMode, receivedSingly } from '../src/core/timing/sendingPattern';
+import { dropoutLimit, dropouts, estimateSendMode, joinLimit, sentOnEvents } from '../src/core/timing/sendingPattern';
 
 const signal: SignalDefinition = { id: 'frame-a:value', name: 'Value', source: { type: 'manual-can', frameDefinitionId: 'frame-a' } };
 /** Deterministic noise in [-1, 1). */
@@ -71,20 +72,54 @@ test('frames sent in bursts at irregular times are sent on events; a cycle with 
   assert.equal(estimateSendMode(list(extra))?.mode, 'mixed'); assert.equal(gapsOf(extra.filter((time) => time < 20 || time > 21)).length, 1);
 });
 
-test('a Signal sent on events, or received too few times to find a cycle, is received singly; the gaps stay as they are', () => {
-  const slice = (times: readonly number[], options?: ConstructorParameters<typeof InMemorySignalStore>[0]) => {
+test('a line is broken at the waits between events, not between the frames one event sends in succession; the gaps stay as they are', () => {
+  const slice = (times: readonly number[], options?: ConstructorParameters<typeof InMemorySignalStore>[0], range?: { start: number; end: number }) => {
     const store = new InMemorySignalStore(options); store.registerDefinitions([signal]);
     store.appendSeries(signal, times.map((timestamp, index) => ({ timestamp, value: index % 7, quality: 'valid' as const })));
-    return store.seriesSlice([signal.id], undefined, 50_000_000)[0];
+    return store.seriesSlice([signal.id], range, 50_000_000)[0];
   };
-  assert.deepEqual([receivedSingly('event'), receivedSingly(undefined), receivedSingly('periodic'), receivedSingly('mixed')], [true, true, false, false]);
-  const single = slice(events(300, 600)); assert.equal(single.single, true); assert.deepEqual(single.gaps, [], 'a trajectory reads the gaps: unchanged');
-  assert.equal(slice(events(100, 600, 3)).single, true, 'each event sent three times'); assert.equal(slice([0, 40, 68]).single, true, 'too few to tell');
-  assert.equal(slice(periodic(0.1, 600)).single, undefined);
-  assert.equal(slice(sorted([...periodic(0.1, 600, 0.005), ...events(60, 60)])).single, undefined, 'periodic + events');
-  // The frame knows better than the Signal's own times.
-  assert.equal(slice(periodic(0.1, 600), { frameBreaks: () => ({ limit: Infinity, single: true }) }).single, true);
-  assert.equal(slice(events(300, 600), { frameBreaks: () => ({ limit: Infinity, single: false }) }).single, undefined);
+  /** How many frames each stretch of line has. */
+  const lines = (times: readonly number[], options?: ConstructorParameters<typeof InMemorySignalStore>[0]) => {
+    const { waits, gaps } = slice(times, options); const runs = [1];
+    for (let index = 1; index < times.length; index++) if (crossesSeriesGap(waits ?? gaps, times[index - 1], times[index])) runs.push(1); else runs[runs.length - 1]++;
+    return runs;
+  };
+  assert.deepEqual([sentOnEvents('event'), sentOnEvents(undefined), sentOnEvents('periodic'), sentOnEvents('mixed')], [true, true, false, false]);
+  // sample/event-sending: each value three times 50 ms apart, with waits of 0.3 s to 27.9 s.
+  const sends = [0, 4, 12, 12.4, 20, 28, 40, 68, 68.5, 69.5, 80, 92, 100]; const thrice = sends.flatMap((time) => [time, time + 0.05, time + 0.1]);
+  assert.ok(Math.abs(joinLimit(list(thrice)) - 0.08) < 1e-9); assert.deepEqual(lines(thrice), sends.map(() => 3));
+  assert.deepEqual(slice(thrice).gaps, [], 'a trajectory reads the gaps: unchanged');
+  assert.equal(slice(thrice, undefined, { start: 41, end: 67 }).waits!.length, 1, 'zoomed into a wait');
+  // The 6A0 requests and 6A8 responses of the basic sample: four in succession once, the others alone.
+  const requests = [2.0081, 2.1081, 2.2081, 2.3081, 10.0081, 15.0081, 20.0081, 20.5081, 30.0081, 35.0081, 40.0081, 44.0081, 48.0081, 52.0081, 56.0081];
+  assert.deepEqual(lines(requests), [4, ...Array(11).fill(1)]);
+  assert.deepEqual(lines([2.026, 2.129, 2.224, 2.332, 10.043, 15.03, 20.027, 20.525, 30.049, 35.036, 40.031, 44.023, 52.034, 56.028]), [4, ...Array(10).fill(1)]);
+  // One frame per event, also when they happen to come mostly 4 s apart; and too few frames to tell.
+  assert.deepEqual(lines(events(300, 600)), Array(300).fill(1));
+  assert.equal(joinLimit(list([0, 4, 8, 12, 19, 23, 27, 35, 39, 43])), 0);
+  assert.deepEqual(lines([0, 40, 68]), [1, 1, 1]); assert.deepEqual(lines([5]), [1]); assert.equal(joinLimit(list([])), 0);
+  // Bursts of 12 frames, and groups of three that keep coming every 100 ms: one line, broken only where a second is missing.
+  assert.deepEqual(lines(events(40, 200).flatMap((start) => Array.from({ length: 12 }, (_, index) => start + index * 0.01))), Array(40).fill(12));
+  const grouped = periodic(0.1, 600).flatMap((time) => [time, time + 0.01, time + 0.02]); const asEvents = (times: readonly number[]) => ({ frameBreaks: () => ({ limit: Infinity, waits: { limit: joinLimit(list(times)) } }) });
+  assert.deepEqual(lines(grouped, asEvents(grouped)), [1800]);
+  const missing = grouped.filter((time) => time < 20 || time > 21); assert.equal(lines(missing, asEvents(missing)).length, 2);
+  // Defined as sent on events, but it keeps coming every 100 ms: nothing broke off.
+  const steady = periodic(0.1, 600, 0.004); assert.deepEqual(lines(steady, asEvents(steady)), [600]);
+  // Periodic, and periodic + events: only dropouts.
+  assert.equal(slice(periodic(0.1, 600)).waits, undefined); assert.equal(slice(sorted([...periodic(0.1, 600, 0.005), ...events(60, 60)])).waits, undefined);
+  // A multiplexed Signal, in every second frame: broken where its frame waited, not between the frames of one event.
+  const four = [0, 4, 12, 20, 28, 40].flatMap((time) => [time, time + 0.05, time + 0.1, time + 0.15]);
+  assert.deepEqual(lines(four.filter((_, index) => index % 2 === 0), { frameBreaks: () => ({ limit: Infinity, waits: { limit: Infinity, ...dropouts(list(four), joinLimit(list(four))) } }) }), Array(6).fill(2));
+});
+
+test('events of one frame each at irregular times are seldom taken for frames in succession, and rare successions are found', () => {
+  let seed = 11; const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  /** `count` events, each of one frame or (with the chance `share`) `repeat` frames 50 ms apart. */
+  const log = (count: number, share = 0, repeat = 1) => { let time = 0; const events: number[][] = []; for (let index = 0; index < count; index++) { time += 0.3 - Math.log(random()) * 8; const frames = random() < share ? repeat : 1; events.push(Array.from({ length: frames }, (_, at) => time + at * 0.05)); time += (frames - 1) * 0.05; } return events; };
+  const joined = (count: number) => Array.from({ length: 300 }, () => log(count)).filter((events) => { const times = events.flat(); const limit = joinLimit(list(times)); return estimateSendMode(list(times))?.mode === 'event' && times.some((time, index) => index > 0 && time - times[index - 1] <= limit); }).length;
+  assert.deepEqual([joined(13) <= 60, joined(40) <= 15, joined(200) <= 3], [true, true, true], `${joined(13)}, ${joined(40)}, ${joined(200)} of 300`);
+  const cut = Array.from({ length: 300 }, () => log(200, 0.05, 3)).filter((events) => { const limit = joinLimit(list(events.flat())); return events.some((frames) => frames.length > 1) && limit < 0.05; }).length;
+  assert.ok(cut <= 3, `${cut} of 300 logs with a rare succession cut inside it`);
 });
 
 test('a few frames at irregular times are sent on events, not on a cycle they come near by chance; a few regular ones still are periodic', () => {

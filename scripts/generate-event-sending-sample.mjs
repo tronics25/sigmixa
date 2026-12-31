@@ -5,7 +5,7 @@ import { graph, logView, pinned, TRACE_COLUMNS } from './sample-views.mjs';
 
 // sample/event-sending: a Frame sent on events, not in a cycle. Each value is sent three times 50 ms apart, then nothing
 // comes for up to 28 s, to show the receive points of a graph: a dot at both ends of a stretch without values. The same
-// Signal is drawn with gaps connected and not connected (then no line: nothing was received between the values).
+// Signal is drawn with gaps connected and not connected (then a line joins the three values of an event and stops before the next).
 const folder = path.resolve('sample/event-sending');
 const REPEATS = 3; const REPEAT_INTERVAL = 0.05;
 /** [time of the first of the three, Request Level] */

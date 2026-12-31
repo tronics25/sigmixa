@@ -15,7 +15,9 @@
  *   frames must also keep closer to the cycle than chance would have them (see `keepsTime`); else it is sent on events.
  * - With a cycle, frames between two cycle frames are sent on events: more than `EVENT_SHARE` of them makes the mode
  *   periodic + events. Without a cycle the frame is sent on events.
- * Reception broke off where no frame came for `GAP_FACTOR` cycles. A frame sent on events has no such limit.
+ * Reception broke off (a dropout) where no frame came for `GAP_FACTOR` cycles. A frame sent on events has no dropouts, as no
+ * frame was due, but nothing was received between two events either: only the frames sent in quick succession belong on one
+ * line (see `joinLimit`).
  * Only a few runs of frames are read to estimate (`RUN_LENGTH` from the start, the middle and the end), so it costs the
  * same for any number of frames.
  */
@@ -49,6 +51,11 @@ const EVENT_SHARE = 0.02;
 const FEW_FRAMES = 64;
 /** How likely, at most, frames at irregular times may be to keep to a cycle as closely as the frames read. */
 const CHANCE = 0.003;
+/** The usual wait between events is at least this many times longer than the time between frames sent in succession. */
+const WAIT_FACTOR = 5;
+/** Below this share of a frame's intervals, those in succession must also stand clearly apart: every wait `CLEAR_FACTOR` times longer. */
+const USUAL_SHARE = 0.25;
+const CLEAR_FACTOR = 3;
 const RUN_LENGTH = 2048;
 const SPREAD = 1.3;
 const STEADY = 2.5;
@@ -74,18 +81,27 @@ function candidates(times: TimeList, parts: readonly [number, number][]): number
   if (adjacent < MIN_TIMES - 1) return [];
   const least = Math.max(Math.min(RECURRING_MIN, Math.ceil(adjacent / 4)), 3); const result: number[] = [];
   // Each lag is grouped on its own: with jitter, the times to the next frame and to the one after can run into each other.
-  for (let lag = 1; lag <= LAGS; lag++) {
-    const intervals: number[] = [];
-    for (const [from, to] of parts) for (let index = from + lag; index < to; index++) { const value = times.at(index) - times.at(index - lag); if (Number.isFinite(value) && value > 0) intervals.push(value); }
-    const sorted = Float64Array.from(intervals).sort(); let start = 0;
-    for (let index = 1; index <= sorted.length; index++) {
-      if (index < sorted.length && sorted[index] <= sorted[index - 1] * SPREAD) continue;
-      const at = (share: number) => sorted[start + Math.floor((index - 1 - start) * share)];
-      if (index - start >= least && at(0.9) <= at(0.1) * STEADY) result.push(at(0.5));
-      start = index;
-    }
-  }
+  for (let lag = 1; lag <= LAGS; lag++) for (const { usual } of steadyLengths(lagIntervals(times, parts, lag), least)) result.push(usual);
   return result.sort((left, right) => left - right);
+}
+
+/** The times between each frame and the `lag`th after it, ascending. */
+function lagIntervals(times: TimeList, parts: readonly [number, number][], lag: number): Float64Array {
+  const intervals: number[] = [];
+  for (const [from, to] of parts) for (let index = from + lag; index < to; index++) { const value = times.at(index) - times.at(index - lag); if (Number.isFinite(value) && value > 0) intervals.push(value); }
+  return Float64Array.from(intervals).sort();
+}
+
+/** The lengths at which at least `least` of the `sorted` intervals recur steadily, shortest first: the `usual` one, a `long` one (few are longer) and how many there are. */
+function steadyLengths(sorted: Float64Array, least: number): { readonly usual: number; readonly long: number; readonly count: number }[] {
+  const result: { usual: number; long: number; count: number }[] = []; let start = 0;
+  for (let index = 1; index <= sorted.length; index++) {
+    if (index < sorted.length && sorted[index] <= sorted[index - 1] * SPREAD) continue;
+    const at = (share: number) => sorted[start + Math.floor((index - 1 - start) * share)];
+    if (index - start >= least && at(0.9) <= at(0.1) * STEADY) result.push({ usual: at(0.5), long: at(0.9), count: index - start });
+    start = index;
+  }
+  return result;
 }
 
 /**
@@ -156,14 +172,32 @@ export function dropoutLimit(mode: SendMode | undefined, cycle: number | undefin
   return mode === 'event' || !(cycle !== undefined && cycle > 0) ? Infinity : cycle * GAP_FACTOR;
 }
 
-/**
- * Whether each reception stands alone: for a frame sent on events, or received too few times to find a cycle. Nothing
- * says when the next frame was due, so a pause is no dropout, but nothing was received in it either, so no two
- * receptions belong on one line.
- */
-export function receivedSingly(mode: SendMode | undefined): boolean { return mode === undefined || mode === 'event'; }
+/** Whether nothing says when the next frame was due: sent on events, or received too few times to tell. Its line is then joined by `joinLimit`. */
+export function sentOnEvents(mode: SendMode | undefined): boolean { return mode === undefined || mode === 'event'; }
 
-/** The dropouts in `from..to`: each interval longer than `limit`, as its two receive times. */
+/**
+ * For a frame sent on events (see `sentOnEvents`), the longest interval between two frames sent in quick succession, in
+ * seconds; reception broke off in a longer one. 0 when no frames are seen to come in succession: each stands alone.
+ * The shortest interval length that recurs at least three times is such a succession when the waits are clearly longer
+ * (`WAIT_FACTOR`, and `CLEAR_FACTOR` when it is rare). Like a cycle, it may stretch to `GAP_FACTOR` of its length.
+ * Where the frames, or the groups of them, keep coming on a cycle (three frames every 100 ms) for `FEW_FRAMES` or more, that cycle is the limit.
+ */
+export function joinLimit(times: TimeList): number {
+  const parts = runs(times); const limit = successionInterval(lagIntervals(times, parts, 1)) * GAP_FACTOR; const starts: number[] = [];
+  for (const [from, to] of parts) for (let index = from; index < to; index++) if (index === from || times.at(index) - times.at(index - 1) > limit) starts.push(times.at(index));
+  const groups = starts.length < FEW_FRAMES ? undefined : estimateSendMode({ length: starts.length, at: (index) => starts[index] });
+  return groups?.mode === 'periodic' ? Math.max(limit, dropoutLimit(groups.mode, groups.cycle)) : limit;
+}
+
+/** A long interval between frames sent in quick succession, from all `sorted` intervals; 0 when there are none. */
+function successionInterval(sorted: Float64Array): number {
+  const shortest = steadyLengths(sorted, MIN_TIMES - 1)[0]; if (!shortest) return 0;
+  const waits = sorted.filter((value) => value > shortest.long * GAP_FACTOR);
+  if (!waits.length || waits[waits.length >> 1] < shortest.long * WAIT_FACTOR) return 0;
+  return shortest.count < sorted.length * USUAL_SHARE && waits[0] < shortest.long * CLEAR_FACTOR ? 0 : shortest.long;
+}
+
+/** The intervals in `from..to` longer than `limit` (dropouts, or waits between events), each as its two receive times. */
 export function dropouts(times: TimeList, limit: number, from = 0, to = times.length): { readonly starts: Float64Array; readonly ends: Float64Array } {
   const starts: number[] = []; const ends: number[] = [];
   if (Number.isFinite(limit)) for (let index = from + 1; index < to; index++) { const previous = times.at(index - 1); const time = times.at(index); if (time - previous > limit) { starts.push(previous); ends.push(time); } }
