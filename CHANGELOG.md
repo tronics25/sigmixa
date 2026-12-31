@@ -1,5 +1,10 @@
 # Change Log
 
+## Unreleased
+
+- SigMixa now asks before it goes on expanding a CANedge compressed log (`.MFC`) that has grown past 50 times its size, or when less than 1 GB of disk space is left. **Continue** goes on; **Cancel** stops and removes the expanded file. Before, a damaged or crafted file could fill the disk.
+- Fixed the temporary MF4 file of an `.MFC` log being left behind when VS Code was closed right after the log, or when the file could not be removed at first. SigMixa now tries again when it ends.
+
 ## 2.7.0 - 2026-12-13
 
 - Open CANedge compressed logs (`.MFC`) like MF4 logs: in the editor, from **Open CAN Log**, and in analysis groups. SigMixa expands the log to a temporary MF4 file while it is open and removes the file when the log is closed. Encrypted CANedge logs (`.MFE`) are not supported; choosing one shows a message saying so.
