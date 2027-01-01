@@ -70,7 +70,7 @@ export function rawRepeatedPart(parts: readonly (RawFormPart | undefined)[]): nu
 
 /** What the RAW Log filters by: made from the box's text alone, each time, so nothing of an earlier text is left. */
 export interface RawBoxFilter {
-  /** The parts that are no form field (with `or`: the whole text), as one condition. */
+  /** The parts that are no form field and what they are read with (with `or`: the whole text), as one condition. */
   readonly condition: string;
   readonly direction?: 'Rx' | 'Tx'; readonly channel?: number; readonly decoded?: 'true' | 'false' | 'e2e' | 'bus';
   readonly keyword?: string; readonly regex?: boolean;
@@ -111,8 +111,10 @@ export function rawBoxFilter(text: string, toTimestamp: (literal: string) => num
   const pick = <F extends RawFormPart['field']>(field: F) => fields.find((part): part is Extract<RawFormPart, { field: F }> => part?.field === field);
   const { from, to } = rawTimeRange(fields, toTimestamp);
   const dir = pick('dir'); const ch = pick('ch'); const decoded = pick('decoded'); const keyword = pick('keyword');
+  // Beside a condition, CH and direction also choose whose values it reads, and `bus events` which rows it shows.
+  const kept = parts.some((part) => !part.field) ? parts.filter(({ field }) => !field || field.field === 'ch' || field.field === 'dir' || (field.field === 'decoded' && field.value === 'bus')) : [];
   return {
-    condition: parts.filter((part) => !part.field).map((part) => part.text).join(' and '),
+    condition: kept.map((part) => part.text).join(' and '),
     ...(dir ? { direction: dir.value } : {}), ...(ch ? { channel: Number(ch.value) } : {}), ...(decoded ? { decoded: decoded.value } : {}),
     ...(keyword ? { keyword: keyword.value, regex: keyword.regex } : {}),
     ...(from ? { timeStart: toTimestamp(from.value), ...(from.exclusive ? { timeStartExclusive: true as const } : {}) } : {}),

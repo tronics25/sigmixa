@@ -48,9 +48,9 @@ test('the RAW Log keeps the rows a condition matches, each by the values it carr
     const fast = await query('[Engine].[Speed] > 190');
     assert.equal(fast.total, 45, 'speed 191..199 five times; only Engine rows, not every row while it holds');
     assert.ok(fast.rows.every((row) => row.canId === '100'), JSON.stringify(fast.rows[0]));
-    assert.equal((await query('[Speed] > 150 and [Brake].[Pressed] == 1')).total, 0, 'no row carries both');
-    const both = await query('[Speed] > 150 while [Brake].[Pressed] == 1');
-    assert.ok(both.total > 0 && both.rows.every((row) => row.canId === '100'), 'Engine rows, Brake read at its last value');
+    const both = await query('[Speed] > 150 and [Brake].[Pressed] == 1'); const engine = await query('[Engine] and [Speed] > 150 and [Brake].[Pressed] == 1');
+    assert.deepEqual([...new Set(both.rows.map((row) => row.canId))].sort(), ['100', '200'], 'rows of both, each with the other at its last value');
+    assert.ok(engine.total > 0 && engine.total < both.total && engine.rows.every((row) => row.canId === '100'), 'Engine rows alone');
     assert.equal((await query('[0x100].[Speed] > 190')).total, 45, 'a frame can be named by its CAN ID');
     assert.equal((await query('id == 0x200 and data[1] & 0x80 != 0 and dir == Tx')).total, 100, 'frame fields');
     assert.equal((await query('id == 0x200', { channel: 1 })).total, 0, 'with the other filters');
@@ -63,7 +63,7 @@ test('the RAW Log keeps the rows a condition matches, each by the values it carr
     page(0); const first = reads; page(10); page(20);
     assert.ok(first > 0); assert.equal(reads, first, 'the next pages read no Signal again');
     // The Table: rows of the chosen Signals where the condition holds, with every row's count beside.
-    doc.setTableCondition('[Speed] > 190 while [Brake].[Pressed] == 1');
+    doc.setTableCondition('[Speed] > 190 and [Brake].[Pressed] == 1');
     const table = doc.signalTablePage(['speed', 'pressed'], 0, 2000) as { total: number; unfiltered?: number; rows: readonly { timestamp: number }[] };
     assert.ok(table.total > 0 && table.total < 100, String(table.total)); assert.equal(table.unfiltered, 1100);
     doc.setTableCondition(''); assert.equal((doc.signalTablePage(['speed', 'pressed'], 0, 1) as { total: number; unfiltered?: number }).unfiltered, undefined);
@@ -125,7 +125,7 @@ test('a bracketed Signal alone matches the RAW frame that carries it, even if it
     const names = doc.conditionNames();
     const text = 'dir == Tx and [Brake Pressure]';
     const box = rawBoxFilter(text, Number);
-    assert.deepEqual(box, { condition: '[Brake Pressure]', direction: 'Tx' });
+    assert.deepEqual(box, { condition: 'dir == Tx and [Brake Pressure]', direction: 'Tx' });
     assert.equal(conditionProblem(box.condition, names), undefined);
     assert.equal(conditionProblem(text, names, { frameFields: 'direction', signalPresence: true }), undefined);
     assert.ok(conditionProblem(box.condition, names, { frameFields: false }));
@@ -372,6 +372,6 @@ test('C199: a RAW hold sees clock transitions between frames and uses the receiv
     assert.deepEqual(rows('dir == Rx and time >= 10 for 1s'), [15, 25], 'the Tx row between belongs to another stream');
     assert.deepEqual(rows('time >= data[0] for 1s'), [15, 25], 'the boundary can use the previously received payload of the same stream');
     assert.deepEqual(rows('time >= 0 for 1s'), [2, 15, 20, 25], 'a clock-only hold can start before the first frame');
-    assert.deepEqual(rows('not dir == Tx and time >= 0 for 1s'), [15, 25], 'a frame-dependent hold cannot start before the first frame');
+    assert.deepEqual(rows('not dir == Tx and time >= 0 for 1s'), [2, 15, 25], 'what only chooses rows does not delay it');
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });

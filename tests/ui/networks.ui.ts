@@ -71,7 +71,7 @@ for (const language of ['en', 'ja'] as const) test(`two DBCs become two networks
     const log = await harness.openLog('networks/two-networks.asc'); await openView(harness, log.page, 'raw-view');
     await picture(log.page, `raw-${language}`); const text = await log.page.locator('#raw-view').innerText(); assert.ok(text.includes('VehicleSpeed') && text.includes('DoorState'), text.slice(0, 2000));
     // Conditions read CAN ID 100 as the Frame of each row's channel.
-    for (const [condition, count] of [['[DoorState]', '100'], ['[VehicleSpeed]', '500'], ['[DriverDoor] == "Open"', '20'], ['[Speed] > 45', '234'], ['[VehicleSpeed] while [DriverDoor] == "Open"', '100']] as const) {
+    for (const [condition, count] of [['[DoorState]', '100'], ['[VehicleSpeed]', '500'], ['[DriverDoor] == "Open"', '20'], ['[Speed] > 45', '234'], ['[VehicleSpeed] and [DriverDoor] == "Open"', '100']] as const) {
       const box = log.page.locator('#search'); await box.fill(condition); if (await log.page.locator('.condition-choices').count()) await log.page.keyboard.press('Escape');
       await until(async () => new RegExp(`(^|\\D)${count}(\\D|$)`).test((await log.page.locator('#result-status').innerText()).split('/')[0]), `${condition}: ${count} rows`);
     }

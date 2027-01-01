@@ -63,7 +63,7 @@ test('what a Table find marks: its Signals\' columns, or the time cell', () => {
 
 test('the find bar\'s text becomes a frame filter as the filter box\'s does', () => {
   const box = rawBoxFilter('dir == Tx and [Speed] > 1 and "brake"', Number);
-  assert.deepEqual(rawFrameFilter(box, 'decoded'), { condition: '[Speed] > 1', search: 'brake', searchRegex: false, searchContent: 'decoded', direction: 'Tx' });
+  assert.deepEqual(rawFrameFilter(box, 'decoded'), { condition: 'dir == Tx and [Speed] > 1', search: 'brake', searchRegex: false, searchContent: 'decoded', direction: 'Tx' });
   assert.deepEqual(rawFrameFilter(rawBoxFilter('bus events', Number), 'raw'), { busEvents: true });
   assert.ok(rawRangeInvalid(rawBoxFilter('time >= 5 and time <= 2', Number)));
   assert.ok(!rawRangeInvalid(rawBoxFilter('time >= 2 and time <= 5', Number)));

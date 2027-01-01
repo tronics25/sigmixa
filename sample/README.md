@@ -14,7 +14,7 @@ Open this `sample` directory as a VS Code workspace. Each log shows one part of 
 | `bus-errors/bus-errors.asc` (and `.blf`) | bus events: error frames, Error Warning, Error Passive and Bus Off |
 | `networks/two-networks.asc`, `networks/swapped/swapped.asc` | two CAN networks in one log, where one CAN ID means something else on each channel |
 | `j1939/twin-engine.asc` | J1939: Frames matched by PGN, from one source or any, next to standard and extended Frames |
-| `condition-search/conditions.asc` | the condition language on eight rows: names, tags, channels, `and` and `while` |
+| `condition-search/conditions.asc` | the condition language on eight rows: names, tags, channels, and Signals of different Frames joined by `and` |
 
 Each folder is an analysis group. Its logs open with the views the group shares, except the CAN logs in `basic/`, which open with their own views. Switch the view settings between **This file** and **Shared in group** to see the other ones.
 
@@ -121,7 +121,7 @@ Ten seconds of three Frames protected by AUTOSAR E2E, each with a few deliberate
 Open the city drive and write a condition in the box above the RAW log or the Table. Value labels are written as text in quotes.
 
 - `[Brake Phase] == "ABS Active"`: the moments the ABS pulses the front wheels.
-- `[Front Left Wheel Speed] > 55 while [Road Type] == "Highway"`: driving fast on the bridge.
+- `[Front Left Wheel Speed] > 55 and [Road Type] == "Highway"`: driving fast on the bridge.
 - `[Transmission Gear] changes`: each gear change.
 - `[Forward Collision Warning] == "Collision Warning" for 0.5s`: the warning once it has lasted half a second.
 - `id == 0x300 and [Brake Pressure] > 50`: frame fields and Signals together.
@@ -142,11 +142,11 @@ Seven frames and an error frame, few enough to check each result by eye. Write a
 | `tag == "Engine" and [Speed] > 50` | 2, 5, 7 | Frames by their tag |
 | `[*(tag:Engine, tag:Important)]` | 3, 7 | Frames with both tags |
 | `[Speed] > 50 and [Torque] > 50` | 5 | both in the same row |
-| `[Speed] > 50 and [Gear] == 2` | none | no row carries both Signals: use `while` |
-| `[Speed] > 50 while [Gear] == 2` | 5, 7 | rows received while the last Gear is 2 |
-| `(frames or bus events) while [Gear] == "D"` | 4, 5, 5.5, 6, 7 | the error frame too (RAW Log only) |
-| `frames while [Gear] == 2 for 2s` | 6, 7 | the Gear has been 2 for two seconds |
-| `([EEC1] or [EEC2]) while [EEC1].[Speed] > [EEC2].[Speed]` | 3, 5 | two Frames compared by their last values |
-| `[EEC2] while [EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]` | 7 | two channels of one Frame compared |
+| `[Speed] > 50 and [Gear] == 2` | 4, 5, 7 | both hold at the same time: the rows of Speed and of Gear |
+| `[EEC1] and [Gear] == 2` | 5 | only the rows of `EEC1` |
+| `(frames or bus events) and [Gear] == "D"` | 4, 5, 5.5, 6, 7 | every row, the error frame too (RAW Log only) |
+| `frames and [Gear] == 2 for 2s` | 6, 7 | the Gear has been 2 for two seconds |
+| `[EEC1].[Speed] > [EEC2].[Speed]` | 3, 5 | two Frames compared by their last values |
+| `[EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]` | 7 | two channels of one Frame compared |
 
-`and` looks at one row. `while` keeps the rows on its left that are received while the condition on its right holds, read from the last value of every Frame.
+A Signal the row does not carry is read at its last received value, so `and` joins what holds at the same time. The rows shown are those of a Signal or Frame named in `[ ]`.

@@ -149,7 +149,7 @@ test('Table find: the rows of the Table\'s condition the find\'s condition match
     const ids = ['speed', 'pressed'];
     doc.setTableCondition('[Brake].[Pressed] == 1');
     const shown = doc.signalTablePage(ids, 0, 2000) as { total: number; rows: readonly { timestamp: number }[] };
-    const query = 'frames while [Speed] > 190';
+    const query = 'frames and [Speed] > 190';
     const go = (from: number | undefined, direction: 'first' | 'next' | 'previous') => doc.signalTableFind(ids, query, from, direction);
     assert.equal(doc.signalTablePage(ids, 0, 20, query).found, undefined, 'paging does not evaluate the find');
     const first = (await go(undefined, 'first'))!;

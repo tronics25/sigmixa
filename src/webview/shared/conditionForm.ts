@@ -7,19 +7,14 @@ type ConditionJoiner = 'and' | 'or';
 type JoinedConditionPart = { readonly text: string; readonly joiner?: ConditionJoiner };
 type ConditionHold = { readonly value: string; readonly unit: 's' | 'ms' };
 
-const WHILE = /while(?![\w\u00c0-\uffff.])/iy;
-
 /** A top-level term, with its preceding operator and its location in the input. */
 export interface ConditionPart extends JoinedConditionPart {
   readonly start: number;
   readonly end: number;
 }
 
-/**
- * Separates the terms outside brackets, quotes, RAW regex keywords, and parentheses. A text with a `while` of its own is
- * one part (`whole`): its terms belong to one side or the other, and none may be taken out.
- */
-export function splitConditionParts(text: string): { readonly parts: readonly ConditionPart[]; readonly or: boolean; readonly complete: boolean; readonly whole?: true } {
+/** Separates the terms outside brackets, quotes, RAW regex keywords, and parentheses. */
+export function splitConditionParts(text: string): { readonly parts: readonly ConditionPart[]; readonly or: boolean; readonly complete: boolean } {
   const parts: ConditionPart[] = [];
   let joiner: ConditionJoiner | undefined;
   let or = false; let complete = true; let depth = 0; let from = 0; let index = 0;
@@ -44,10 +39,6 @@ export function splitConditionParts(text: string): { readonly parts: readonly Co
     }
     if (char === '(') { depth++; index++; continue; }
     if (char === ')') { depth = Math.max(0, depth - 1); index++; continue; }
-    if (depth === 0 && (char === 'w' || char === 'W') && !/[\w\u00c0-\uffff.]/.test(text[index - 1] ?? '')) {
-      WHILE.lastIndex = index;
-      if (WHILE.test(text)) { const body = text.trim(); const start = text.length - text.trimStart().length; return { parts: [{ text: body, start, end: start + body.length }], or: false, complete: true, whole: true }; }
-    }
     if (depth === 0 && (/\s/.test(char) || char === '&' || char === '|')) {
       separator.lastIndex = index;
       const match = separator.exec(text);
@@ -78,7 +69,7 @@ export function parseSignalPart(text: string, signalPresence = false): { readonl
   if (!match || (!signalPresence && !match[2] && !match[4])) return undefined;
   const value = match[3]?.trim() ?? '';
   const quoted = /^(?:"[^"]*"|'[^']*')$/.test(value);
-  if (match[2] && !quoted && /\s(and|or|for|changes|while)\s|[()&|]/i.test(` ${value} `)) return undefined;
+  if (match[2] && !quoted && /\s(and|or|for|changes)\s|[()&|]/i.test(` ${value} `)) return undefined;
   // Options and `*` are edited in the box: the form has no fields for them.
   if (/[(*]/.test(match[1])) { const { node } = parseCondition(match[1], { signalPresence: true }); if (node?.kind !== 'present' || node.signal.options || /\*/.test(match[1])) return undefined; }
   return { signal: match[1], operator: match[4] ? 'changes' : match[2] ?? '', value };
@@ -218,10 +209,10 @@ export class ConditionForm {
     // A typed RAW hold across frame fields must stay intact. The form's hold applies to Signal rows.
     const signalHold = body.complete && body.parts.length > 0 && body.parts.every((part) => parseSignalPart(part.text, signalPresence));
     this.hold = !owner || signalHold ? outer.hold : undefined;
-    const { parts, or, complete, whole } = outer.hold && !this.hold ? splitConditionParts(text) : body;
+    const { parts, or, complete } = outer.hold && !this.hold ? splitConditionParts(text) : body;
     this.rows = [];
     const rows = parts.map((part) => conditionRow(part, signalPresence));
-    this.uneditableOr = whole ? !owner?.claim(text, true, false) : or && (!complete || rows.some((row) => row.kind !== 'signal'));
+    this.uneditableOr = or && (!complete || rows.some((row) => row.kind !== 'signal'));
     this.locked = !or && owner?.fits?.(parts.map((part) => part.text)) === false;
     if (!this.uneditableOr && !this.locked) {
       if (or) this.rows = rows;

@@ -131,7 +131,7 @@ Each log then checks every frame of the CAN ID, per channel, against the frame b
 The RAW Log handles large captures without slowing down. Narrow it with one search box: write a keyword, a regular expression between slashes (`/Door.*Lock/`), a condition (see **Conditions** below), or a keyword and a condition together.
 
 - **Choose the content.** **RAW** displays the payload bytes. **Decoded** displays Signal values; a Frame with no definition shows its RAW bytes.
-- **Filter with the form.** While the search box has focus, a form opens under it: direction, the kind of frame (decoded or not, E2E errors, bus events), channel, time and keyword, plus Signal conditions. What you choose is written into the box, for example `dir == Tx and ch == 1 and time >= 10 and [Speed] > 50 and "Door"`, and what you type fills the form. A condition the form cannot show, such as `time > 10`, one with `while` or one joined by `or` with a frame field, is edited in the box and applies as written.
+- **Filter with the form.** While the search box has focus, a form opens under it: direction, the kind of frame (decoded or not, E2E errors, bus events), channel, time and keyword, plus Signal conditions. What you choose is written into the box, for example `dir == Tx and ch == 1 and time >= 10 and [Speed] > 50 and "Door"`, and what you type fills the form. A condition the form cannot show, such as `time > 10` or one joined by `or` with a frame field, is edited in the box and applies as written.
 - **Times.** The time fields are inclusive and show times as the table does. Type a time in any form: `10:00:00.123` is clock time on the measurement start's date, a number from 1e9 is Unix seconds, and any other number is seconds from the start. Changing how times are shown never changes what the box filters.
 - **Bus events.** Error frames, overload frames and changes of the error state (Error Warning, Error Passive, Bus Off and back to Error Active) that an ASC, BLF or MF4 log records are shown among the frames at their time, errors in red. **Bus events** under the RAW Log lists them with the frame each error hit, the error (stuff, form, CRC…), the error counters (TEC, REC) and the frames just before and after on the same channel, as far as the log records them. Click one to see its row. Choose **Bus events** in the form to list them alone.
 - **Find rows.** Press ⌘F / Ctrl+F, or click **Find** at the right end of the filter row, to open the find bar at the top right. It takes the same keywords and conditions as the search box, with the same form, but hides nothing: the current match is selected and scrolled into view, and every match is highlighted (the Signal's `Name = value`, the keyword, or the frame field's cell). **n / total** counts the matches, with `…` while a large log is still being searched. Move with ↑ / ↓, Enter / Shift+Enter or F3 / Shift+F3; the search wraps around at either end. Esc or × closes it. The search is not saved.
@@ -254,8 +254,8 @@ Where a CAN ID is another Frame on each channel (see [Networks](#networks)), eve
 ### Comparing values
 
 - **Comparisons.** `>` `>=` `<` `<=` `==` `!=`. Compare a Signal with a value label in quotes, for example `[Gear] == "D"`.
-- **Changes.** `[Gear] changes` is true where a value different from the one before is received.
-- **Duration.** `[Speed] > 50 for 3s` is true where the condition has held for 3 seconds or more.
+- **Changes.** `[Gear] changes` is true in the row that brings a value different from the one received just before.
+- **Duration.** `[Speed] > 50 for 3s` is true where the condition has held for 3 seconds or more. `for` applies to the whole condition before it; use `( )` to apply it to a part.
 
 ### Fields of a row
 
@@ -276,25 +276,29 @@ Where a CAN ID is another Frame on each channel (see [Networks](#networks)), eve
 
 | Write | Rows that stay |
 |---|---|
-| `[Speed] > 50 and [Torque] > 80` | Both hold in the same row |
-| `[Speed] > 50 or [Gear] == 2` | Either holds |
+| `[Speed] > 50 and [Gear] == "D"` | Rows of Speed or Gear where both hold at the same time |
+| `[Speed] > 50 or [Gear] == "D"` | Speed rows above 50 and Gear rows with D |
 | `not [EEC1]` | Every Frame but EEC1 |
-| `[EEC1] while [Gear] == "D"` | EEC1 received while Gear is D |
-| `frames while [Gear] == "D"` | Every Frame received while Gear is D |
+| `[EEC1] and [Gear] == "D"` | EEC1 rows received while Gear is D |
+| `frames and [Gear] == "D"` | Every Frame received while Gear is D |
 
-**`and` or `while`?** A row of the RAW Log or the Table is one received Frame (in a log of measured values, one record). Combine Signals of the same Frame with `and`. Signals of different Frames never arrive in the same row, so use `while` for them.
+**Signals of different Frames.** A row of the RAW Log or the Table is one received Frame (in a log of measured values, one record). A Signal that the row does not carry is read at its last received value, so it does not matter which Frame a Signal is in, nor in which order you write the conditions.
 
-Write the rows you want to see on the left of `while` and the condition on the right. Signals on the right are read at their last received value. Any `and` or `or` after `while` belongs to the condition on the right.
+**Which rows are shown.** Where the condition holds, the rows that carry a Signal, or are of a Frame, that you named in `[ ]`. To choose others, add their name with `and`: `[EEC1]`, `[Speed]`, or `frames` for every Frame. A condition without values, such as `ch == 1`, shows every row that matches.
 
-To see bus events such as error frames as well, write `(frames or bus events) while [Gear] == "D"` in the RAW Log.
+**The same Signal name in several Frames.** A row goes by the value of its own Frame. Add the Frame name to choose one.
+
+**Fields.** `id`, `ch`, `dir`, `tag` and `node` narrow both the rows and the values: `ch == 1 and [Gear] == "D"` looks only at the Gear of channel 1. `dlc`, `data[n]`, `time` and text narrow the rows only.
+
+To see bus events such as error frames as well, write `(frames or bus events) and [Gear] == "D"` in the RAW Log.
 
 ### Finding intervals in Visualize
 
-Condition search in Visualize finds stretches of time, not rows. `[Speed] > 50 and [Gear] == 2` finds where both hold at the same time, even when they come from different Frames; `while` is not used there. For an interval that starts and ends on different conditions, give a start and an end condition.
+Condition search in Visualize finds stretches of time, not rows. `[Speed] > 50 and [Gear] == 2` finds where both hold at the same time. Names alone, such as `[EEC1]` or `frames`, choose rows and are not used there. For an interval that starts and ends on different conditions, give a start and an end condition.
 
 ### Typing help
 
-The box offers Signal names, then comparisons, and the values of `dir` and `ch`. Click a part of a condition to pick a different one. A condition that cannot be used turns the box red and says why. Put a Signal named like a SigMixa word, such as `tag`, `node`, `while` or `frames`, in brackets: `[tag] > 5`.
+The box offers Signal names, then comparisons, and the values of `dir` and `ch`. Click a part of a condition to pick a different one. A condition that cannot be used turns the box red and says why. Put a Signal named like a SigMixa word, such as `tag`, `node` or `frames`, in brackets: `[tag] > 5`.
 
 ## 8. Clips and comparison
 

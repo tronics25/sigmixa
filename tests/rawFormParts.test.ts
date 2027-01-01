@@ -59,7 +59,7 @@ test('C189: the box is the only source of the RAW filter: an expression replaced
   assert.deepEqual(rawBoxFilter('', seconds), { condition: '' });
   // The form's own parts, when each is written once, are filters; the rest is the condition.
   assert.deepEqual(rawBoxFilter('dir == Rx and ch == 2 and time >= 1 and time <= 3 and decoded and [Speed] > 1 and "Door"', seconds), {
-    condition: '[Speed] > 1', direction: 'Rx', channel: 2, timeStart: 1, timeEnd: 3, decoded: 'true', keyword: 'Door', regex: false,
+    condition: 'dir == Rx and ch == 2 and [Speed] > 1', direction: 'Rx', channel: 2, timeStart: 1, timeEnd: 3, decoded: 'true', keyword: 'Door', regex: false,
   });
   // Edited in the box: dir and ch stay the condition, the time range is the strictest bound of each side.
   assert.deepEqual(rawBoxFilter('dir == Rx and time > 10 and time >= 12 and /Lo+ck/', seconds), { condition: 'dir == Rx', timeStart: 12, keyword: 'Lo+ck', regex: true });
@@ -82,8 +82,9 @@ test('RAW form filters apply to all the branches of its Signal OR', () => {
   const text = joinConditionForm(['dir == Rx', 'time >= 1'], signals, ['/Door and Lock/']);
   assert.equal(text, 'dir == Rx and time >= 1 and ([Speed] > 10 or [Gear] == 2 and [Speed] < 5) and /Door and Lock/');
   const filter = rawBoxFilter(text, seconds);
-  assert.deepEqual(filter, { direction: 'Rx', timeStart: 1, condition: '([Speed] > 10 or [Gear] == 2 and [Speed] < 5)', keyword: 'Door and Lock', regex: true });
-  assert.equal(parseCondition(filter.condition).node?.kind, 'or');
+  assert.deepEqual(filter, { direction: 'Rx', timeStart: 1, condition: 'dir == Rx and ([Speed] > 10 or [Gear] == 2 and [Speed] < 5)', keyword: 'Door and Lock', regex: true });
+  const node = parseCondition(filter.condition).node;
+  assert.ok(node?.kind === 'and'); assert.equal(node.items.at(-1)!.kind, 'or');
 });
 
 test('the RAW duration field holds the Signal expression while frame and keyword filters stay outside it', () => {
@@ -92,9 +93,10 @@ test('the RAW duration field holds the Signal expression while frame and keyword
   const grouped = '([Speed] > 20 or [Gear] == 2 for 500ms)';
   const withFilters = joinConditionForm(['dir == Rx', 'time >= 10'], rows, ['/Door/'], hold);
   assert.equal(withFilters, `dir == Rx and time >= 10 and ${grouped} and /Door/`);
-  assert.deepEqual(rawBoxFilter(withFilters, seconds), { condition: grouped, direction: 'Rx', timeStart: 10, keyword: 'Door', regex: true });
+  assert.deepEqual(rawBoxFilter(withFilters, seconds), { condition: `dir == Rx and ${grouped}`, direction: 'Rx', timeStart: 10, keyword: 'Door', regex: true });
   const parsed = parseCondition(rawBoxFilter(withFilters, seconds).condition).node;
-  assert.equal(parsed?.kind === 'hold' && parsed.item.kind, 'or');
+  assert.ok(parsed?.kind === 'and'); const last = parsed.items.at(-1)!;
+  assert.equal(last.kind === 'hold' && last.item.kind, 'or');
   const withOnlyKeyword = joinConditionForm([], rows, ['/Door/'], hold);
   assert.equal(rawBoxParts(withOnlyKeyword).locked, false, 'a parenthesized hold and keyword can both be edited');
   assert.deepEqual(rawBoxFilter(withOnlyKeyword, seconds), { condition: grouped, keyword: 'Door', regex: true });

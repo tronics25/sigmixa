@@ -1,8 +1,8 @@
 /**
  * The condition language shared by the RAW Log, the Table and Visualize's condition search, e.g.
- * `[EngineData].[EngSpeed] > 3000 while [Gear] == "D" for 3s`.
+ * `[EngineData].[EngSpeed] > 3000 and [Gear] == "D" for 3s`.
  *
- *     expr = cond [ "while" cond ] ;          cond = or [ "for" duration ] ;
+ *     expr = or [ "for" duration ] ;
  *     or = and { "or" and } ;                 and = not { "and" not } ;            not = "not" not | primary ;
  *     primary = "(" expr ")" | "frames" | element | comparison | text | regex | state word ;
  *     comparison = value op value | element "changes" ;    value = unary [ "&" unary ] ;
@@ -15,7 +15,8 @@
  *   wall-clock time, a number from 1e9 on Unix seconds, any other number seconds from the measurement start.
  * - Compare: `>` `>=` `<` `<=` `==` (`=`) `!=`; `&` masks bits (`data[0] & 0x80`); `changes` (the value changed).
  * - Combine: `and` `or` `not` `( )` (also `&&` `||` `!`); `for 3s` (also `ms`) means "has held for at least that long".
- * - `A while B`: A judged by the row itself, B by the values last received up to it.
+ * - A Signal is read from the row itself, or as last received when the row does not carry it, so `and` joins what holds at
+ *   the same time. Rows are shown where the condition holds and they carry a Signal, or are of a Frame, it names.
  *
  * Parsing gives every token with its place, so the input box can colour it and let a part be picked again.
  */
@@ -68,8 +69,7 @@ export type ConditionNode =
   | { readonly kind: 'state'; readonly state: 'decoded' | 'e2e' | 'bus' }
   | { readonly kind: 'and' | 'or'; readonly items: readonly ConditionNode[] }
   | { readonly kind: 'not'; readonly item: ConditionNode }
-  | { readonly kind: 'hold'; readonly item: ConditionNode; readonly seconds: number }
-  | { readonly kind: 'while'; readonly left: ConditionNode; readonly right: ConditionNode };
+  | { readonly kind: 'hold'; readonly item: ConditionNode; readonly seconds: number };
 
 export interface ParsedCondition { readonly tokens: readonly ConditionToken[]; readonly node?: ConditionNode; readonly error?: ConditionError }
 export interface ParseOptions {
@@ -83,10 +83,10 @@ export interface ParseOptions {
 export const CONDITION_MAX_LENGTH = 2000;
 const MAX_DEPTH = 64;
 const CLOCK_TOKEN = new RegExp(`^${CLOCK_LITERAL_SOURCE}(?![\\w.:])`);
-const KEYWORDS = new Set(['and', 'or', 'not', 'for', 'changes', 'while']);
+const KEYWORDS = new Set(['and', 'or', 'not', 'for', 'changes']);
 const FIELDS = new Set<string>(['id', 'ch', 'dir', 'dlc', 'time', 'tag', 'node']);
 /** Words a Frame definition's own condition keeps as Signal names. */
-const ROW_WORDS = new Set(['while', 'tag', 'node', 'frames']);
+const ROW_WORDS = new Set(['tag', 'node', 'frames']);
 const BARE_WORD = '[A-Za-z_\u00c0-\uffff][\\w\u00c0-\uffff]*';
 const WORD = new RegExp(`^${BARE_WORD}(?:\\.${BARE_WORD})?(?:\\[\\d+\\])?`);
 const LAST_WORD = new RegExp(`^\\.${BARE_WORD}`);
@@ -169,41 +169,27 @@ export function parseCondition(text: string, options: ParseOptions = {}): Parsed
   const isAnd = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'and' || token.text === '&&');
   const isOr = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'or' || token.text === '||');
   const isNot = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'not' || token.text === '!');
-  const isWhile = (token?: ConditionToken) => token?.kind === 'keyword' && word(token) === 'while';
+  /** `while`, as other tools join conditions: here `and` does. */
+  const refuseWhile = () => { const token = peek(); if (token?.kind === 'signal' && word(token) === 'while') errorAt(token, 'Write "and" instead of "while".', '「while」の代わりに「and」と書いてください'); };
   /** Whether what was just read stands alone: nothing compares it. */
-  const standsAlone = () => { const next = peek(); return !next || isAnd(next) || isOr(next) || isWhile(next) || word(next) === 'for' || (next.kind === 'paren' && next.text === ')'); };
+  const standsAlone = () => { const next = peek(); return !next || isAnd(next) || isOr(next) || word(next) === 'for' || (next.kind === 'paren' && next.text === ')'); };
   const spanned = <T extends ConditionNode>(node: T, from: number): T => { spans.set(node, { start: from, end: tokens[at - 1].end }); return node; };
   const startOf = () => peek()?.start ?? end;
 
   const expression = (): ConditionNode => {
     if (++depth > MAX_DEPTH) errorAt(peek(), 'The condition is nested too deeply.', '条件の入れ子が深すぎます');
     const from = startOf();
-    if (isWhile(peek())) {
-      const rest = text.slice(peek().end).trim();
-      errorAt(peek(), `Nothing to show before "while". Write: frames while ${rest || '…'}`, `「while」の前に、表示する行の条件がありません。例: frames while ${rest || '…'}`);
-    }
-    let node = condition();
-    if (isWhile(peek())) {
-      at++; const right = condition();
-      if (isWhile(peek())) errorAt(peek(), 'Write "while" once; use ( ) for another.', '「while」は1つだけ書けます。もう1つ使うときは ( ) で分けてください');
-      const problem = momentProblem(right, text, 'while'); if (problem) throw problem;
-      node = spanned({ kind: 'while', left: node, right }, from);
-    }
-    depth--; return node;
-  };
-  const condition = (): ConditionNode => {
-    const from = startOf(); let node = orExpression();
+    let node = orExpression();
     if (peek()?.kind === 'keyword' && word(peek()) === 'for') {
       const forToken = tokens[at++]; const duration = peek();
       if (duration?.kind !== 'duration' && duration?.kind !== 'number') errorAt(duration ?? forToken, 'Write a time after "for", e.g. for 3s.', '「for」の後に時間を書いてください（例 for 3s）');
       at++; const seconds = durationSeconds(duration!.text);
       if (!(seconds >= 0) || !Number.isFinite(seconds)) errorAt(duration, 'The time must be zero or more.', '時間は 0 以上にしてください');
-      if (containsWhile(node)) errorAt(forToken, '"for" cannot be put on ( … while … ). Put it on one side of "while".', '( … while … ) に「for」は付けられません。「while」のどちらかの側に付けてください');
       const lacking = withoutValue(node);
       if (lacking) errorAt(conditionSpan(lacking), `"for" needs a value condition${node.kind === 'or' ? ' on every side of "or"' : ''}, e.g. [Speed] > 50 for 3s.`, `「for」には値の条件が必要です${node.kind === 'or' ? '（or のどちら側にも）' : ''}。例: [Speed] > 50 for 3s`);
       node = spanned({ kind: 'hold', item: node, seconds }, from);
     }
-    return node;
+    depth--; return node;
   };
   const orExpression = (): ConditionNode => {
     const from = startOf(); const items = [andExpression()];
@@ -224,12 +210,9 @@ export function parseCondition(text: string, options: ParseOptions = {}): Parsed
     if (!token) errorAt(undefined, 'The condition ends too early.', '条件が途中で終わっています');
     if (token!.kind === 'paren' && token!.text === '(') {
       at++; const node = expression();
+      refuseWhile();
       if (peek()?.kind !== 'paren' || peek()!.text !== ')') errorAt(peek(), 'Missing ")".', '「)」がありません');
       at++; return node;
-    }
-    if (isWhile(token)) {
-      const before = tokens[at - 1]; const name = before?.text ?? '';
-      errorAt(before, `Remove "${name}": "while" already joins both sides.`, `「${name}」は不要です。「while」だけで左右をつなぎます`);
     }
     if (!options.definition) { const alone = wordOrText(); if (alone) return spanned(alone, from); }
     const left = operand();
@@ -239,6 +222,7 @@ export function parseCondition(text: string, options: ParseOptions = {}): Parsed
       return spanned({ kind: 'changes', signal: left as SignalOperand }, from);
     }
     if (options.signalPresence && left.kind === 'signal' && standsAlone()) return spanned({ kind: 'present', signal: left }, from);
+    refuseWhile();
     if (next?.kind !== 'operator' || next.text === '&') errorAt(next, next ? `Expected a comparison (> >= < <= == !=) before "${next.text}".` : 'Add a comparison, e.g. > 100.', next ? `「${next.text}」の前に比較（> >= < <= == !=）が必要です` : '比較を書いてください（例 > 100）');
     at++; const operator = (next!.text === '=' ? '==' : next!.text) as CompareOperator;
     const rightToken = peek(); const right = operand();
@@ -310,6 +294,7 @@ export function parseCondition(text: string, options: ParseOptions = {}): Parsed
 
   try {
     const node = expression();
+    refuseWhile();
     if (at < tokens.length) errorAt(tokens[at], `Unexpected "${tokens[at].text}". Join conditions with and / or.`, `「${tokens[at].text}」は読めません。条件は and / or でつないでください`);
     return { tokens, node };
   } catch (caught) {
@@ -418,11 +403,10 @@ function durationSeconds(text: string): number {
 
 /** The conditions a condition is made of, one level down. */
 export function conditionParts(node: ConditionNode): readonly ConditionNode[] {
-  return node.kind === 'and' || node.kind === 'or' ? node.items : node.kind === 'not' || node.kind === 'hold' ? [node.item] : node.kind === 'while' ? [node.left, node.right] : [];
+  return node.kind === 'and' || node.kind === 'or' ? node.items : node.kind === 'not' || node.kind === 'hold' ? [node.item] : [];
 }
 /** Calls `visit` for the condition and everything in it. */
 export function walkCondition(node: ConditionNode, visit: (node: ConditionNode) => void): void { visit(node); for (const part of conditionParts(node)) walkCondition(part, visit); }
-export function containsWhile(node: ConditionNode): boolean { return node.kind === 'while' || conditionParts(node).some(containsWhile); }
 
 /** The operands of a comparison, those of its masks included. */
 export function compareOperands(node: Extract<ConditionNode, { kind: 'compare' }>): readonly ConditionOperand[] {
@@ -436,16 +420,15 @@ export function isFilterComparison(node: Extract<ConditionNode, { kind: 'compare
   return operands.some((item) => item.kind === 'field' && SELECTING_FIELDS.has(item.field))
     && operands.every((item) => item.kind === 'number' || item.kind === 'string' || (item.kind === 'field' && SELECTING_FIELDS.has(item.field)) || (item.kind === 'signal' && directions.has(item)));
 }
-/** What a condition judges by: which frames (a filter), or values. */
+/** Whether a condition is made of such comparisons alone: it then also chooses whose values the parts beside it read. */
 export function isFilter(node: ConditionNode): boolean {
   if (node.kind === 'compare') return isFilterComparison(node);
-  if (node.kind === 'changes' || node.kind === 'hold' || node.kind === 'while') return false;
-  return conditionParts(node).every(isFilter);
+  return (node.kind === 'and' || node.kind === 'or' || node.kind === 'not') && conditionParts(node).every(isFilter);
 }
 /** The parts of nested `and`s as one list: `a and (b and c)`. */
 export function joinedByAnd(node: ConditionNode): readonly ConditionNode[] { return node.kind === 'and' ? node.items.flatMap(joinedByAnd) : [node]; }
 /**
- * Whose values each Signal operand of a condition at a point in time reads: the filters joined to it by `and`, all of
+ * Whose values each Signal operand of a condition reads: the filters joined to it by `and`, all of
  * which a reception must fit.
  */
 export function operandFilters(node: ConditionNode): ReadonlyMap<SignalOperand, readonly ConditionNode[]> {
@@ -469,29 +452,21 @@ function withoutValue(node: ConditionNode): ConditionNode | undefined {
 }
 
 /**
- * Why a condition cannot be judged at a point in time (the right side of `while`, Visualize's search); undefined when it
- * can. It needs a value condition, on every side of an `or` that is no filter; what only a row has cannot be read there.
+ * Why Visualize's search, which has no rows, cannot read a condition; undefined when it can. It needs a value condition,
+ * on every side of an `or` that is no filter.
  */
-export function momentProblem(node: ConditionNode, text: string, place: 'while' | 'search'): ConditionError | undefined {
+export function momentProblem(node: ConditionNode, text: string): ConditionError | undefined {
   const written = (item: ConditionNode) => { const { start, end } = conditionSpan(item); return { start, end, text: text.slice(start, end) }; };
   let problem: ConditionError | undefined;
   walkCondition(node, (item) => {
     if (problem) return;
     const at = written(item);
-    if (item.kind === 'while') {
-      const right = written(item.right).text;
-      problem = place === 'search' ? fail(`"while" chooses rows. Here, write only the condition: ${right}`, `「while」は行を選ぶ書き方です。ここでは条件だけを書いてください: ${right}`, at.start, at.end)
-        : fail('The right side of "while" cannot hold another "while".', '「while」の右側に別の「while」は書けません', at.start, at.end);
-    } else if (item.kind === 'text' || item.kind === 'state') problem = place === 'search'
-      ? fail(`${at.text}: for RAW Log rows only`, `${at.text}: RAW ログでだけ使えます`, at.start, at.end)
-      : fail(`${at.text}: write it on the left of "while"`, `${at.text}: 「while」の左側に書いてください`, at.start, at.end);
+    if (item.kind === 'present' || item.kind === 'frames') problem = fail(`${at.text}: not needed here: it chooses rows, and a search finds times. Write only conditions on values, e.g. [Speed] > 50`, `${at.text}: ここでは不要です。行を選ぶ書き方で、この検索は時間の区間を探します。値の条件だけを書いてください（例 [Speed] > 50）`, at.start, at.end);
+    else if (item.kind === 'text' || item.kind === 'state') problem = fail(`${at.text}: for RAW Log rows only`, `${at.text}: RAW ログでだけ使えます`, at.start, at.end);
     else if (item.kind === 'compare') {
       const operands = compareOperands(item); const row = operands.find((operand) => operand.kind === 'data' || (operand.kind === 'field' && operand.field === 'dlc'));
-      if (row) {
-        const name = row.kind === 'data' ? `data[${row.index}]` : 'dlc';
-        problem = place === 'search' ? fail(`${name}: for the rows of the RAW Log and the Table`, `${name}: RAW ログとテーブルの行でだけ使えます`, at.start, at.end)
-          : fail(`${name} is read from the row itself: write it on the left, … and ${at.text} while …`, `${name} は行そのものの値です。左側に書いてください: … and ${at.text} while …`, at.start, at.end);
-      } else if (!isFilterComparison(item) && operands.some((operand) => operand.kind === 'field' && operand.field !== 'time')) problem = fail(`${at.text}: compare it with a fixed value here`, `${at.text}: ここでは決まった値と比べてください`, at.start, at.end);
+      if (row) { const name = row.kind === 'data' ? `data[${row.index}]` : 'dlc'; problem = fail(`${name}: for the rows of the RAW Log and the Table`, `${name}: RAW ログとテーブルの行でだけ使えます`, at.start, at.end); }
+      else if (!isFilterComparison(item) && operands.some((operand) => operand.kind === 'field' && operand.field !== 'time')) problem = fail(`${at.text}: compare it with a fixed value here`, `${at.text}: ここでは決まった値と比べてください`, at.start, at.end);
     }
   });
   if (problem) return problem;
@@ -504,9 +479,7 @@ export function momentProblem(node: ConditionNode, text: string, place: 'while' 
   };
   const found = lacking(node); if (!found) return undefined;
   const at = written(found);
-  if (place === 'search') return fail(`${at.text}: add a condition on a value, e.g. [Speed] > 50${found === node ? '' : ' (every side of "or" needs one)'}`, `${at.text}: 値の条件が必要です（例 [Speed] > 50）${found === node ? '' : '。or のどちら側にも必要です'}`, at.start, at.end);
-  return found === node ? fail(`The right side of "while" needs a value condition, e.g. [Gear] == 2. To narrow the rows, use "and": … and ${at.text}`, `「while」の右側には値の条件が必要です（例 [Gear] == 2）。行を絞るだけなら and を使ってください: … and ${at.text}`, at.start, at.end)
-    : fail(`${at.text}: on the right side of "while", every side of "or" needs a value condition, e.g. [Gear] == 2`, `${at.text}: 「while」の右側では、or のどちら側にも値の条件が必要です（例 [Gear] == 2）`, at.start, at.end);
+  return fail(`${at.text}: add a condition on a value, e.g. [Speed] > 50${found === node ? '' : ' (every side of "or" needs one)'}`, `${at.text}: 値の条件が必要です（例 [Speed] > 50）${found === node ? '' : '。or のどちら側にも必要です'}`, at.start, at.end);
 }
 
 /** Every Signal the condition reads, in order of appearance. */
@@ -547,6 +520,7 @@ export interface ConditionFrameName {
 const canKeyOf = (frame: { readonly canId: number; readonly extended?: boolean }) => `${frame.extended ? 'e' : 's'}:${frame.canId}`;
 /** What tells frames apart (`e:217056256`, on some channels `s:256@1,3`): Signals with the same key come in the same frame. */
 export function frameKeyOf(frame: Pick<ReceivedFrames, 'canId' | 'channels'> & { readonly extended?: boolean }): string { return frame.channels ? `${canKeyOf(frame)}@${frame.channels.join(',')}` : canKeyOf(frame); }
+export function canIdOfKey(key: string): number | undefined { const match = /^[es]:(\d+)/.exec(key); return match ? Number(match[1]) : undefined; }
 /** The key (`frameKeyOf`) of a received frame, by its channel where that decides which Frame a CAN ID is. */
 export function receivedKeys(names: readonly ConditionSignalName[]): (frame: { readonly canId: number; readonly extended?: boolean; readonly channel?: number }) => string {
   const split = new Map<string, Map<number, string>>();

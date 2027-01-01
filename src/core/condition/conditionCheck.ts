@@ -19,7 +19,7 @@ export function readCondition(text: string, place: ConditionPlace, names: readon
 }
 
 function placeProblem(node: ConditionNode, text: string, place: ConditionPlace): ConditionError | undefined {
-  if (place === 'search') return momentProblem(node, text, 'search');
+  if (place === 'search') return momentProblem(node, text);
   if (place === 'raw') return undefined;
   let found: ConditionError | undefined;
   walkCondition(node, (item) => {
@@ -32,7 +32,6 @@ function placeProblem(node: ConditionNode, text: string, place: ConditionPlace):
 
 function nameProblem(node: ConditionNode, place: ConditionPlace, names: readonly ConditionSignalName[]): ConditionError | undefined {
   const resolved = resolveConditionSignals(node, names); if ('error' in resolved) return resolved.error;
-  const moments: ConditionNode[] = place === 'search' ? [node] : []; walkCondition(node, (item) => { if (item.kind === 'while') moments.push(item.right); });
-  for (const moment of moments) { const combined = conditionCombinations([moment], names); if ('error' in combined) return combined.error; }
-  return place === 'search' ? undefined : rowChoiceError(node, resolved);
+  if (place !== 'search') return rowChoiceError(node, resolved, names);
+  const combined = conditionCombinations([node], names); return 'error' in combined ? combined.error : undefined;
 }

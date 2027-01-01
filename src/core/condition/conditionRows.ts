@@ -1,12 +1,12 @@
-import { conditionCombinations, tooManyCombinations } from './conditionCombinations';
-import { compareTruth, nextClockChange, operandValue, startHold, truthOf, type ConditionFrame, type ConditionValue, type RunningHold, type Truth } from './conditionEngine';
-import { ANY, asksReception, constant, fitsReception, FrameFacts, NEITHER, possible, type Possible } from './conditionFilter';
-import { compareOperands, conditionParts, conditionSignals, frameKeyOf, resolveConditionSignals, signalFrameKey, walkCondition, type ConditionError, type ConditionNode, type ConditionSignalName, type ResolvedCondition, type SignalOperand } from './conditionExpression';
-import { mergedOrdinals, MomentSide, seriesOrdinals, StreamNumbers, type ConditionLog } from './conditionMoment';
-import { conditionClockComparisons, conditionTimeValues, type ClockComparison } from './conditionTime';
-import { compareTimes, timeFromStart } from '../time/timeLiteral';
+import { combineChoices, CONDITION_COMBINATION_LIMIT, namedChoices, type Choice } from './conditionCombinations';
+import { compareTruth, momentPlan, operandValue, truthOf, type ConditionFrame, type ConditionValue, type HeldCell, type MomentPlan, type Truth } from './conditionEngine';
+import { ANY, asksReception, constant, filterTruth, fitsReception, FrameFacts, NEITHER, possible } from './conditionFilter';
+import { compareOperands, conditionFrames, conditionParts, conditionSignals, frameKeyOf, isFilterComparison, resolveConditionSignals, signalFrameKey, walkCondition, type ConditionError, type ConditionNode, type ConditionSignalName, type ResolvedCondition, type SignalOperand } from './conditionExpression';
+import { LastReceived, mergedOrdinals, RowHold, RowReceptions, seriesOrdinals, StreamNumbers, type ConditionLog, type Receptions } from './conditionMoment';
+import { conditionClockComparisons, conditionTimeValues } from './conditionTime';
+import { timeFromStart } from '../time/timeLiteral';
 
-/** One row reads a condition with at most this many choices of its own Signals (`[Wheel*]` stands for one at a time). */
+/** A row whose Frame has every Signal a condition names reads it with at most this many choices of them (`[Wheel*]` stands for one at a time). */
 export const ROW_CHOICE_LIMIT = 10_000;
 
 export interface ConditionRowOptions {
@@ -16,261 +16,293 @@ export interface ConditionRowOptions {
   readonly read: (row: number, signal: number) => ConditionValue;
   /** Keywords and state words, which the RAW Log alone has. */
   readonly special?: (node: Extract<ConditionNode, { kind: 'text' | 'state' }>, row: number, frame: ConditionFrame) => boolean;
+  /** What a bus event says of a part without Signals. */
+  readonly event?: (node: ConditionNode, row: number) => Truth;
   /** The last frame received at a row. */
   readonly ordinalOf: (row: number, time: number) => number;
 }
 
-/** What rows of one frame (or one group of measured values) read a condition with. */
-interface Plan {
-  readonly keys: readonly string[]; readonly constants: ReadonlyMap<ConditionNode, Truth>;
-  /** Per choice of Signals: the number of the one each operand stands for. */
-  readonly bindings: readonly ReadonlyMap<SignalOperand, number>[];
-  readonly possible: Possible; readonly changing: readonly number[]; readonly read: readonly number[];
-}
-/** What is kept of the rows of one frame, channel and direction. */
-interface Stream {
-  readonly plan: Plan; readonly holds: readonly Map<ConditionNode, RunningHold>[];
-  readonly previous: Map<number, number>; readonly changes: Map<number, Truth>;
-  readonly values: Map<number, ConditionValue>; frame?: ConditionFrame; row: number; time: number;
-}
+/** A row: of a frame, of a group of measured values, or a bus event (`event`: its channel and direction). */
+export interface ConditionRow { readonly row: number; readonly time: number; readonly frame?: ConditionFrame; readonly group?: string; readonly event?: string }
 
 /**
- * A condition judged row by row: a Signal has a value only in the rows that carry it, and what reads another one is
- * neither true nor false there. `changes` and `for` follow the rows of the same frame, channel and direction. Rows are
- * asked for in the order they were received.
+ * What a condition says at a row: false (-1), neither (0), or true. True at the same time (1) is not enough to show the
+ * row: it also has to carry a Signal or be of a Frame that is named there (3). What tells of the row alone (`dlc == 8`,
+ * `ch == 1`, a text) names nothing and needs nothing (2).
+ */
+type Code = -1 | 0 | 1 | 2 | 3;
+const both = (a: Code, b: Code): Code => Math.min(a, b) < 1 ? Math.min(a, b) as Code : a === 3 || b === 3 ? 3 : Math.min(a, b) as Code;
+const either = (a: Code, b: Code): Code => Math.max(a, b) as Code;
+/** What a condition can say at the rows of a Frame, a bit per code. */
+const codes = (...list: readonly Code[]): number => list.reduce<number>((bits, code) => bits | 1 << (code + 1), 0);
+const SHOWN = codes(2, 3);
+const ALL: readonly Code[] = [-1, 0, 1, 2, 3];
+const combined = (a: number, b: number, join: (a: Code, b: Code) => Code): number => {
+  let bits = 0; for (const one of ALL) if (a & codes(one)) for (const other of ALL) if (b & codes(other)) bits |= codes(join(one, other)); return bits;
+};
+
+/** A Signal as the rows of one frame, channel and direction (or group) carry it. */
+class OwnValue implements HeldCell { has = false; value = Number.NaN; label: string | undefined; changed = false; row = -1; constructor(readonly number: number) {} }
+type Cell = OwnValue | LastReceived;
+interface Binding { readonly cells: ReadonlyMap<SignalOperand, Cell>; readonly holds: ReadonlyMap<ConditionNode, RowHold> }
+/** The rows of one frame, channel and direction, or of one group of measured values. */
+interface Stream {
+  readonly number: number; readonly key: string; readonly constants: Map<ConditionNode, Truth>;
+  own: readonly OwnValue[]; last: readonly LastReceived[]; holds: readonly RowHold[]; bindings: readonly Binding[];
+  /** What the last row said of the parts of a `for` that only it can tell. */
+  readonly said: Map<ConditionNode, Truth>; frame?: ConditionFrame;
+}
+interface HoldNode { readonly node: ConditionNode; readonly plan: MomentPlan; readonly signals: readonly SignalOperand[]; readonly parts: readonly ConditionNode[]; readonly between: boolean }
+
+const ownSignal = (signal: ConditionSignalName, key: string | undefined, group: string | undefined): boolean => !signal.absent
+  && (signal.frameRef ? key !== undefined && signalFrameKey(signal) === key : key === undefined && (!group || signal.frame === undefined || signal.frame === group));
+
+/**
+ * A condition judged row by row: a Signal has the value the row carries, else the one last received, so `and` joins what
+ * holds at the same time. A name several Frames have is read from the row's own Frame where it has it. `changes` and
+ * `for` follow the rows of the same frame, channel and direction for its own Signals. Rows are asked for in the order
+ * they were received.
  */
 export class RowCondition {
-  /** The Signals it reads, in the order `read` and `carries` number them. */
+  /** The Signals rows carry, in the order `read` and `carries` number them. */
   readonly signalIds: readonly string[];
   private readonly signals: readonly ConditionSignalName[]; private readonly numbers: ReadonlyMap<string, number>;
-  private readonly facts: FrameFacts; private readonly timeValues: ReturnType<typeof conditionTimeValues>;
-  private readonly operands: readonly SignalOperand[]; private readonly stateful: boolean;
-  /** Set when a `for` may start or be met between rows: it reads the clock, or holds another `for`. */
-  private readonly between: readonly ClockComparison[] | undefined;
-  private readonly sides = new Map<ConditionNode, MomentSide>();
-  private readonly plans = new Map<string, Plan>(); private readonly numbersOfStreams = new StreamNumbers();
-  private readonly streams: Stream[] = []; private readonly groups = new Map<string, Stream>();
+  private readonly facts: FrameFacts; private readonly timeValues: ReturnType<typeof conditionTimeValues>; private readonly receptions: RowReceptions;
+  private readonly holdNodes: readonly HoldNode[]; private readonly sharedHolds = new Map<string, RowHold>(); private readonly lastReceived = new Map<Receptions, LastReceived>();
+  private readonly streamNumbers = new StreamNumbers(); private readonly streams: Stream[] = []; private readonly groups = new Map<string, Stream>(); private count = 0;
+  private readonly possibleKeys = new Map<string, boolean>();
   // Where it is.
-  private row = 0; private time = 0; private frame?: ConditionFrame; private stream!: Stream; private choice = 0; private held = false;
+  private row = 0; private time = 0; private ordinal = -1; private frame?: ConditionFrame; private event = false; private stream!: Stream; private binding!: Binding;
 
-  private constructor(private readonly node: ConditionNode, private readonly resolved: ResolvedCondition, private readonly log: ConditionLog) {
-    this.facts = new FrameFacts(node, resolved, log.names); this.timeValues = conditionTimeValues(node, log.reference, log.end);
-    const signals = new Map<string, ConditionSignalName>(); const own = rowOperands(node);
-    for (const operand of own) for (const signal of resolved.signals.get(operand) ?? []) signals.set(signal.id, signal);
+  private constructor(private readonly node: ConditionNode, private readonly resolved: ResolvedCondition, private readonly choices: readonly Choice[], private readonly log: ConditionLog) {
+    this.facts = new FrameFacts(node, resolved, log.names); this.timeValues = conditionTimeValues(node, log.reference, log.end); this.receptions = new RowReceptions(node, log);
+    const signals = new Map<string, ConditionSignalName>(); for (const list of resolved.signals.values()) for (const signal of list) signals.set(signal.id, signal);
     this.signals = [...signals.values()]; this.signalIds = [...signals.keys()]; this.numbers = new Map(this.signalIds.map((id, index) => [id, index]));
-    this.operands = own; const holds: ConditionNode[] = []; let stateful = false;
-    walkRow(node, (item) => { if (item.kind === 'hold') holds.push(item); if (item.kind === 'hold' || item.kind === 'changes') stateful = true; });
-    this.stateful = stateful;
-    const clock = holds.flatMap((hold) => conditionClockComparisons(hold)); const nested = holds.some((hold) => conditionParts(hold).some((item) => { let found = false; walkCondition(item, (part) => { found ||= part.kind === 'hold'; }); return found; }));
-    this.between = clock.length || nested ? clock : undefined;
+    this.holdNodes = outerHolds(node).map((hold) => {
+      const parts: ConditionNode[] = []; let nested = false; walkCondition(hold, (item) => { if (!conditionParts(item).length) parts.push(item); nested ||= item !== hold && item.kind === 'hold'; });
+      return { node: hold, plan: momentPlan(hold, log.reference, log.end), signals: conditionSignals(hold, false).filter((operand) => resolved.signals.has(operand)), parts, between: nested || conditionClockComparisons(hold).length > 0 };
+    });
   }
 
   /** A checked condition over a log; undefined when it cannot be read there. */
   static of(node: ConditionNode, log: ConditionLog): RowCondition | undefined {
-    const resolved = resolveConditionSignals(node, log.names); if ('error' in resolved) return undefined;
-    const made = new RowCondition(node, resolved, log); if (made.choiceError()) return undefined;
-    let valid = true;
-    walkCondition(node, (item) => {
-      if (item.kind !== 'while') return;
-      const combined = conditionCombinations([item.right], log.names); if ('error' in combined) { valid = false; return; }
-      made.sides.set(item, new MomentSide(item.right, combined.combinations, log));
-    });
-    return valid ? made : undefined;
+    const resolved = resolveConditionSignals(node, log.names); const choices = namedChoices([node], log.names);
+    return 'error' in resolved || 'error' in choices ? undefined : new RowCondition(node, resolved, choices.list, log);
   }
-
-  /** Why its names stand for too many Signals of one frame; undefined when they do not. */
-  private choiceError(): ConditionError | undefined { return rowChoiceError(this.node, this.resolved); }
 
   private options!: ConditionRowOptions;
   use(options: ConditionRowOptions): this { this.options = options; return this; }
 
   /** The frames whose rows it can match, ascending; undefined when that is every one. */
   candidates(): Uint32Array | undefined {
-    const refs = this.log.canRefs; const lists: Uint32Array[] = []; let every = true; const received = new Map<string, Uint32Array>();
+    const lists: Uint32Array[] = []; let every = true; const received = new Map<string, Uint32Array>();
     for (const signal of this.signals) if (!signal.frameRef) { const series = this.log.series(signal.id); const list = series && seriesOrdinals(series, this.log.count); if (list?.length) received.set(signal.id, list); }
-    const matching = refs.filter((ref) => {
-      const key = frameKeyOf(ref); if (this.possibleOf(ref, key, this.planSignals(key, undefined).filter((signal) => signal.frameRef)).yes) return true;
-      if (received.size && this.possibleOf(ref, key, this.planSignals(key, undefined)).yes) { if (this.stateful) return true; every = false; for (const list of received.values()) lists.push(list); return false; }
+    const matching = this.log.canRefs.filter((ref) => {
+      const key = frameKeyOf(ref); if (this.possibleAt(key, false)) return true;
+      // Rows a Signal without a Frame (of a Plugin) comes with.
+      if (received.size && this.possibleAt(key, true)) { if (this.holdNodes.length) return true; lists.push(...received.values()); }
       every = false; return false;
     });
     if (every) return undefined;
     return mergedOrdinals([...matching.map((ref) => this.log.ordinals(ref)), ...new Set(lists)], this.log.count);
   }
-
-  /** Gets what the next row needs ready until `deadline`; true once it is. */
-  prepare(row: number, time: number, deadline: number): boolean {
-    if (this.sides.size) { const ordinal = this.options.ordinalOf(row, time); for (const side of this.sides.values()) if (!side.prepare(ordinal, deadline)) return false; }
-    return true;
+  private possibleAt(key: string, carried: boolean): boolean {
+    const name = `${carried}:${key}`; let known = this.possibleKeys.get(name); if (known === undefined) { known = (possibleCodes(this.node, this.resolved, this.facts, key, carried) & SHOWN) !== 0; this.possibleKeys.set(name, known); } return known;
   }
 
-  /** Whether the next row (of a frame, or of the group of measured values `group`) matches. */
-  matches(row: number, time: number, frame: ConditionFrame | undefined, group?: string): boolean {
-    const stream = frame ? this.streams[this.numbersOfStreams.of(frame)] ??= this.open(this.planOf(this.facts.keyOf(frame), frame, undefined)) : this.streamOf(group);
-    const { plan } = stream; if (!plan.possible.yes) return false;
-    this.stream = stream;
-    if (this.between) this.advance(stream, time);
-    this.row = row; this.time = time; this.frame = frame; this.held = false;
-    for (const signal of plan.changing) {
-      const value = this.options.read(row, signal)?.number; const before = stream.previous.get(signal);
-      stream.changes.set(signal, value === undefined ? 0 : truthOf(before !== undefined && before !== value));
-      if (value !== undefined) stream.previous.set(signal, value);
+  /** Gets what the next row needs ready until `deadline` (as `performance.now()` counts); true once it is. */
+  prepare(at: ConditionRow, deadline: number): boolean {
+    const stream = this.streamOf(at); if (!stream) return true;
+    const ordinal = this.options.ordinalOf(at.row, at.time); const before = at.frame ? ordinal - 1 : ordinal;
+    return stream.last.every((last) => last.to(ordinal, at.time, deadline)) && stream.holds.every((hold) => hold.before(before, at.time, deadline));
+  }
+
+  /** Whether the next row matches. */
+  matches(at: ConditionRow): boolean {
+    const stream = this.streamOf(at); if (!stream) return false;
+    const { row, time, frame } = at; const ordinal = this.options.ordinalOf(row, time);
+    for (const hold of stream.holds) hold.before(frame ? ordinal - 1 : ordinal, time, Infinity);
+    this.stream = stream; this.row = row; this.time = time; this.ordinal = ordinal; this.frame = frame; this.event = at.event !== undefined; stream.frame = frame;
+    for (const own of stream.own) {
+      const value = this.options.read(row, own.number); if (!value) continue;
+      own.changed = own.has && own.value !== value.number; own.has = true; own.value = value.number!; own.label = value.text; own.row = row;
     }
-    let matched = false;
-    for (this.choice = 0; this.choice < plan.bindings.length; this.choice++) if (this.test(this.node) === 1) { matched = true; if (!this.stateful) break; }
-    if (this.between) { for (const signal of plan.read) { const value = this.options.read(row, signal); if (value) stream.values.set(signal, value); } stream.frame = frame; stream.row = row; }
-    stream.time = time;
-    return matched;
+    if (stream.holds.length) {
+      for (const { parts } of this.holdNodes) for (const part of parts) if (!stream.constants.has(part) && (part.kind === 'present' || part.kind === 'text' || part.kind === 'state')) stream.said.set(part, Math.min(1, this.test(part, true)) as Truth);
+      for (const hold of stream.holds) hold.at(ordinal, time);
+    }
+    for (const binding of stream.bindings) { this.binding = binding; if (this.test(this.node, true) > 1) return true; }
+    return false;
   }
 
-  private streamOf(group = ''): Stream { let stream = this.groups.get(group); if (!stream) { stream = this.open(this.planOf(`group:${group}`, undefined, group)); this.groups.set(group, stream); } return stream; }
-  private open(plan: Plan): Stream { return { plan, holds: plan.bindings.map(() => new Map()), previous: new Map(), changes: new Map(), values: new Map(), row: -1, time: Number.NaN }; }
+  /** The stream of a row; undefined when none of its rows can match. */
+  private streamOf({ row, frame, group = '', event }: ConditionRow): Stream | undefined {
+    if (frame) {
+      const number = this.streamNumbers.of(frame); const known = this.streams[number]; if (known) return known.bindings.length ? known : undefined;
+      const key = this.facts.keyOf(frame); const stream = this.open(key, this.possibleAt(key, true), (signal) => ownSignal(signal, key, undefined), frame, undefined); this.streams[number] = stream; return stream.bindings.length ? stream : undefined;
+    }
+    const key = event === undefined ? `group:${group}` : `event:${event}`; let stream = this.groups.get(key);
+    if (!stream) { stream = this.open(key, true, (signal) => event === undefined && ownSignal(signal, undefined, group), undefined, event === undefined ? undefined : row); this.groups.set(key, stream); }
+    return stream;
+  }
 
-  /** Lets time pass between two rows of a stream, their values staying as last received. */
-  private advance(stream: Stream, time: number): void {
-    const { reference, start } = this.log; this.held = true; this.frame = stream.frame; this.row = stream.row;
-    const judge = (at: number) => { this.time = at; stream.time = at; for (this.choice = 0; this.choice < stream.plan.bindings.length; this.choice++) this.test(this.node); };
-    if (Number.isNaN(stream.time)) { if (compareTimes(start, time, reference) >= 0) return; judge(start); }
-    for (;;) {
-      let next = Infinity;
-      for (this.choice = 0; this.choice < stream.plan.bindings.length; this.choice++) {
-        if (this.between!.length) { this.time = stream.time; next = Math.min(next, nextClockChange(stream.time, this.between!, (operand) => this.value(operand), reference)); }
-        for (const { deadline } of stream.holds[this.choice].values()) if (compareTimes(deadline, stream.time, reference) > 0) next = Math.min(next, deadline);
+  private open(key: string, canMatch: boolean, has: (signal: ConditionSignalName) => boolean, frame: ConditionFrame | undefined, event: number | undefined): Stream {
+    const stream: Stream = { number: this.count++, key, constants: new Map(), own: [], last: [], holds: [], bindings: [], said: new Map(), frame: undefined };
+    if (!canMatch) return stream;
+    const { constants } = stream;
+    walkCondition(this.node, (node) => {
+      if (node.kind === 'frames') constants.set(node, event === undefined ? 1 : -1);
+      else if (node.kind === 'compare' && isFilterComparison(node)) constants.set(node, event === undefined ? filterTruth(node, this.facts, frame) : this.options.event!(node, event));
+      else if (event !== undefined && (node.kind === 'present' || node.kind === 'state')) constants.set(node, node.kind === 'state' ? this.options.event!(node, event) : 0);
+      else if (node.kind === 'present' && this.facts.names(node.signal, key)) constants.set(node, truthOf(fitsReception(node.signal, frame)));
+    });
+    const owns = (operand: SignalOperand, signal: ConditionSignalName) => has(signal) && this.receptions.of(operand, signal).accepts(frame);
+    const made = combineChoices(this.choices, ROW_CHOICE_LIMIT, (choice, signal) => choice.operands.some((operand) => owns(operand, signal)));
+    const found = 'error' in made ? [] : made.combinations.length ? made.combinations : [{ ids: new Map<SignalOperand, string>(), signals: [] as readonly ConditionSignalName[] }];
+    const own = new Map<string, OwnValue>(); const last = new Set<LastReceived>(); const holds = new Set<RowHold>(); const bindings: Binding[] = [];
+    for (const { ids, signals } of found) {
+      const byId = new Map(signals.map((signal) => [signal.id, signal])); const cells = new Map<SignalOperand, Cell>();
+      for (const [operand, id] of ids) {
+        const signal = byId.get(id)!;
+        if (owns(operand, signal)) { let cell = own.get(id); if (!cell) { cell = new OwnValue(this.numbers.get(id)!); own.set(id, cell); } cells.set(operand, cell); continue; }
+        const receptions = this.receptions.of(operand, signal); let cell = this.lastReceived.get(receptions); if (!cell) { cell = this.receptions.last(receptions); this.lastReceived.set(receptions, cell); }
+        last.add(cell); cells.set(operand, cell);
       }
-      if (next === Infinity || compareTimes(next, time, reference) >= 0) return;
-      judge(next);
+      const ofNodes = new Map<ConditionNode, RowHold>();
+      for (const node of this.holdNodes) { const hold = this.holdOf(node, stream, cells); holds.add(hold); walkCondition(node.node, (item) => { if (item.kind === 'hold') ofNodes.set(item, hold); }); }
+      bindings.push({ cells, holds: ofNodes });
     }
+    stream.own = [...own.values()]; stream.last = [...last]; stream.holds = [...holds]; stream.bindings = bindings; return stream;
   }
 
-  private test(node: ConditionNode): Truth {
+  /** The `for` as the rows of a stream read it; one that reads nothing of these rows is the same for others. */
+  private holdOf({ node, plan, signals, parts, between }: HoldNode, stream: Stream, cells: ReadonlyMap<SignalOperand, Cell>): RowHold {
+    const { constants } = stream; const own = signals.some((operand) => cells.get(operand) instanceof OwnValue); const ofRow = (part: ConditionNode) => !constants.has(part) && (part.kind === 'present' || part.kind === 'text' || part.kind === 'state' || (part.kind === 'compare' && compareOperands(part).some((item) => item.kind === 'data' || (item.kind === 'field' && item.field !== 'time'))));
+    const key = JSON.stringify([this.holdNodes.findIndex((item) => item.node === node), own || parts.some(ofRow) ? stream.number : -1, signals.map((operand) => { const cell = cells.get(operand); return cell instanceof LastReceived ? this.receptions.numberOf(cell.receptions) : cell ? -2 - cell.number : -1; }), parts.map((part) => constants.get(part) ?? 9)]);
+    const known = this.sharedHolds.get(key); if (known) return known;
+    const values = new Map<SignalOperand, HeldCell>(); const sources = new Map<Receptions, LastReceived>();
+    for (const operand of signals) {
+      const cell = cells.get(operand); if (!cell) continue;
+      if (cell instanceof OwnValue) { values.set(operand, cell); continue; }
+      let source = sources.get(cell.receptions); if (!source) { source = this.receptions.last(cell.receptions); sources.set(cell.receptions, source); } values.set(operand, source);
+    }
+    const history = possible(node, (part) => constants.has(part) ? constant(constants.get(part)!) : ofRow(part) || conditionSignals(part, false).some((operand) => values.get(operand) instanceof OwnValue) ? NEITHER : ANY).yes;
+    const rows = (part: ConditionNode): Truth | undefined => constants.get(part) ?? (part.kind === 'present' || part.kind === 'text' || part.kind === 'state' ? stream.said.get(part) ?? 0 : undefined);
+    const hold = new RowHold(plan, values, [...sources.values()], rows, () => stream.frame, this.log, history, between); this.sharedHolds.set(key, hold); return hold;
+  }
+
+  /** `wanted` false: what its opposite says. */
+  private test(node: ConditionNode, wanted: boolean): Code {
     switch (node.kind) {
-      // Where `for` or `changes` is used, every part is evaluated for every row, so each sees them all.
-      case 'and': { let all: Truth = 1; for (const item of node.items) { const one = this.test(item); if (one < all) { all = one; if (all === -1 && !this.stateful) break; } } return all; }
-      case 'or': { let any: Truth = -1; for (const item of node.items) { const one = this.test(item); if (one > any) { any = one; if (any === 1 && !this.stateful) break; } } return any; }
-      case 'not': return -this.test(node.item) as Truth;
-      case 'while': {
-        const left = this.test(node.left); if (left === -1 || this.held) return left;
-        return Math.min(left, this.sides.get(node)!.at(this.options.ordinalOf(this.row, this.time), this.time)) as Truth;
+      case 'and': case 'or': {
+        if ((node.kind === 'and') === wanted) { let all: Code = 2; for (const item of node.items) { all = both(all, this.test(item, wanted)); if (all === -1) break; } return all; }
+        let any: Code = -1; for (const item of node.items) { any = either(any, this.test(item, wanted)); if (any === 3) break; } return any;
       }
-      case 'hold': return this.hold(node);
-      case 'changes': { const signal = this.stream.plan.bindings[this.choice].get(node.signal); return signal === undefined ? 0 : this.stream.changes.get(signal) ?? 0; }
+      case 'not': return this.test(node.item, !wanted);
+      case 'hold': {
+        const now = this.test(node.item, true); if (now === 0) return 0;
+        const met = now > 0 && this.binding.holds.get(node)!.met(node);
+        if (wanted) return met ? now : -1;
+        return met ? -1 : conditionSignals(node).some((operand) => this.carried(operand)) ? 3 : 1;
+      }
       case 'compare': {
-        const known = this.constant(node); if (known !== undefined) return known;
-        return compareTruth(this.value(node.left), node.operator, this.value(node.right));
+        const known = this.stream.constants.get(node); if (known !== undefined) return told(known, wanted, 2);
+        const signals = compareOperands(node).filter((operand): operand is SignalOperand => operand.kind === 'signal' && this.resolved.signals.has(operand));
+        const truth = compareTruth(this.value(node.left), node.operator, this.value(node.right));
+        return told(truth, wanted, !signals.length ? 2 : truth && signals.some((operand) => this.carried(operand)) ? 3 : 1);
       }
+      case 'changes': {
+        const cell = this.cell(node.signal); if (!cell?.has) return 0;
+        const carried = this.carried(node.signal); return told(truthOf(carried && cell.changed), wanted, carried ? 3 : 1);
+      }
+      case 'frames': return told(this.stream.constants.get(node)!, wanted, wanted ? 3 : 2);
       case 'present': {
-        const known = this.constant(node); if (known !== undefined) return known;
-        if (this.row < 0) return 0;
-        if (!fitsReception(node.signal, this.frame)) return -1;
-        return truthOf(this.stream.plan.keys.some((key) => this.facts.names(node.signal, key))
-          || (this.resolved.signals.get(node.signal) ?? []).some((signal) => { const number = this.numbers.get(signal.id); return number !== undefined && this.stream.plan.read.includes(number) && this.options.carries(this.row, number); }));
+        const truth = this.stream.constants.get(node) === 1 ? 1 : this.stream.constants.get(node) === 0 ? 0 : truthOf(fitsReception(node.signal, this.frame) && this.named(node.signal));
+        return told(truth, wanted, wanted ? 3 : 2);
       }
-      case 'frames': return this.constant(node) ?? 1;
-      case 'text': case 'state': return !this.frame || !this.options.special ? 0 : truthOf(this.options.special(node, this.row, this.frame));
+      case 'text': case 'state': {
+        if (this.event) return told(this.options.event!(node, this.row), wanted, wanted && node.kind === 'state' ? 3 : 2);
+        return told(!this.frame || !this.options.special ? 0 : truthOf(this.options.special(node, this.row, this.frame)), wanted, 2);
+      }
     }
   }
 
-  /** What is the same for every row of the frame; before its first row nothing of it is known. */
-  private constant(node: ConditionNode): Truth | undefined { const known = this.stream.plan.constants.get(node); return known !== undefined && this.row < 0 ? 0 : known; }
-
-  /** Neither at a row that does not carry the Signal, which does not end a `for` either. */
-  private hold(node: Extract<ConditionNode, { kind: 'hold' }>): Truth {
-    const holds = this.stream.holds[this.choice]; const inner = this.test(node.item); const { reference } = this.log;
-    let hold = holds.get(node);
-    if (hold && compareTimes(this.time, hold.since, reference) < 0) { holds.delete(node); hold = undefined; }
-    if (inner === 0) return 0;
-    if (inner === -1) { holds.delete(node); return -1; }
-    if (!hold) { hold = startHold(this.time, node.seconds, reference); holds.set(node, hold); }
-    return truthOf(compareTimes(this.time, hold.deadline, reference) >= 0);
+  /** Whether the row carries a Signal that an element alone stands for, or one of the group it names. */
+  private named(operand: SignalOperand): boolean {
+    for (const signal of this.resolved.signals.get(operand) ?? []) if (this.comesWith(signal) && this.options.carries(this.row, this.numbers.get(signal.id)!)) return true;
+    return this.resolved.frames.has(operand) && this.signals.some((signal) => !signal.frameRef && this.facts.names(operand, signalFrameKey(signal)) && this.options.read(this.row, this.numbers.get(signal.id)!) !== undefined);
   }
+  private comesWith(signal: ConditionSignalName): boolean { return signal.frameRef ? signalFrameKey(signal) === this.stream.key : true; }
 
-  private value(operand: Parameters<typeof operandValue>[0]): ConditionValue {
-    return operandValue(operand, this.timeValues, this.signalValue, this.frame, this.seconds);
+  /** Whether the row carries the value an operand reads. */
+  private carried(operand: SignalOperand): boolean {
+    const cell = this.binding.cells.get(operand); if (!cell) return false;
+    if (cell instanceof OwnValue) return cell.row === this.row;
+    const { signal } = cell.receptions; return !signal.frameRef && !this.event && cell.receptions.accepts(this.frame) && this.options.read(this.row, this.numbers.get(signal.id)!) !== undefined;
   }
+  private cell(operand: SignalOperand): Cell | undefined { const cell = this.binding.cells.get(operand); if (cell instanceof LastReceived) cell.to(this.ordinal, this.time); return cell; }
+  private value(operand: Parameters<typeof operandValue>[0]): ConditionValue { return operandValue(operand, this.timeValues, this.signalValue, this.frame, this.seconds); }
   private readonly signalValue = (operand: SignalOperand): ConditionValue => {
     if (!this.resolved.signals.has(operand)) return { text: operand.name }; // Rx / Tx beside `dir`
-    const signal = this.stream.plan.bindings[this.choice].get(operand); if (signal === undefined || !fitsReception(operand, this.frame)) return undefined;
-    return this.held ? this.stream.values.get(signal) : this.options.read(this.row, signal);
+    const cell = this.cell(operand); return cell?.has ? { number: cell.value, text: cell.label } : undefined;
   };
   private readonly seconds = (): number => timeFromStart(this.time, this.log.reference);
+}
 
-  /** The Signals rows of a frame (`group`: of measured values) may carry; those of a Plugin may come with any frame. */
-  private planSignals(key: string, group: string | undefined): readonly ConditionSignalName[] {
-    return this.signals.filter((signal) => signal.frameRef ? signalFrameKey(signal) === key : !group || signal.frame === undefined || signal.frame === group);
-  }
+/** A truth, or its opposite, as the code `shown` when it is true. */
+function told(truth: Truth, wanted: boolean, shown: 1 | 2 | 3): Code { const said = wanted ? truth : -truth as Truth; return said === 1 ? shown : said === 0 ? 0 : -1; }
 
-  private possibleOf(frame: { readonly canId: number; readonly extended?: boolean } | undefined, key: string | undefined, signals: readonly ConditionSignalName[]): Possible {
-    const ids = new Set(signals.map((signal) => signal.id)); const carries = (operand: SignalOperand) => (this.resolved.signals.get(operand) ?? []).some((signal) => ids.has(signal.id));
-    return possible(this.node, (node) => {
-      if (node.kind === 'frames') return constant(1);
-      if (node.kind === 'present') return frame && this.facts.names(node.signal, key!) ? asksReception(node.signal) ? ANY : constant(1) : carries(node.signal) || !frame ? ANY : constant(-1);
-      if (node.kind === 'changes') return carries(node.signal) ? ANY : NEITHER;
-      if (node.kind !== 'compare') return ANY;
-      const known = key === undefined ? undefined : this.facts.classTruth(node, key); if (known !== undefined) return constant(known);
-      if (compareOperands(node).some((operand) => operand.kind === 'signal' && this.resolved.signals.has(operand) && !carries(operand))) return NEITHER;
-      const { left, operator, right } = node; const fixed = [left, right].every((operand) => operand.kind === 'number' || (operand.kind === 'field' && operand.field === 'id'));
-      if (frame && fixed) { const read = (operand: typeof left) => ({ number: operand.kind === 'number' ? operand.value : frame.canId }); return constant(compareTruth(read(left), operator, read(right))); }
-      return ANY;
-    });
-  }
+/** Each `for` that is in no other. */
+function outerHolds(node: ConditionNode): readonly ConditionNode[] { return node.kind === 'hold' ? [node] : conditionParts(node).flatMap(outerHolds); }
 
-  private planOf(key: string, frame: ConditionFrame | undefined, group: string | undefined): Plan {
-    const known = this.plans.get(key); if (known) return known;
-    const signals = this.planSignals(key, group); const ids = new Set(signals.map((signal) => signal.id)); const constants = new Map<ConditionNode, Truth>(); const changing = new Set<number>();
-    const keys = frame ? [key, ...new Set(signals.filter((signal) => !signal.frameRef).map(signalFrameKey))] : [key];
-    walkRow(this.node, (node) => {
-      if (node.kind === 'frames') constants.set(node, 1);
-      else if (node.kind === 'compare' && this.facts.isClass(node)) constants.set(node, frame ? this.facts.classTruth(node, key)! : 0);
-      else if (node.kind === 'present' && !asksReception(node.signal)) {
-        if (this.facts.names(node.signal, key)) constants.set(node, 1);
-        else if (!(this.resolved.signals.get(node.signal) ?? []).some((signal) => ids.has(signal.id)) && !keys.some((item) => this.facts.names(node.signal, item))) constants.set(node, -1);
+/** What a condition can say (`codes`) at the rows of a Frame. `carried`: these may also carry Signals without a Frame. */
+function possibleCodes(root: ConditionNode, resolved: ResolvedCondition, facts: FrameFacts, key: string, carried: boolean): number {
+  const shows = (operand: SignalOperand) => (resolved.signals.get(operand) ?? []).some((signal) => signal.frameRef ? !signal.absent && signalFrameKey(signal) === key : carried);
+  const fixed = (truth: Truth, wanted: boolean, shown: 2 | 3) => codes(told(truth, wanted, wanted ? shown : 2));
+  const visit = (node: ConditionNode, wanted: boolean): number => {
+    switch (node.kind) {
+      case 'and': case 'or': return node.items.map((item) => visit(item, wanted)).reduce((a, b) => combined(a, b, (node.kind === 'and') === wanted ? both : either));
+      case 'not': return visit(node.item, !wanted);
+      case 'hold': return wanted ? visit(node.item, true) | codes(-1) : codes(-1, 0, 1, ...(conditionSignals(node).some(shows) ? [3 as const] : []));
+      case 'frames': return fixed(1, wanted, 3);
+      case 'present': return facts.names(node.signal, key) && !asksReception(node.signal) ? fixed(1, wanted, 3) : facts.names(node.signal, key) || shows(node.signal) || (carried && resolved.frames.has(node.signal)) ? codes(-1, wanted ? 3 : 2) : fixed(-1, wanted, 3);
+      case 'text': case 'state': return codes(-1, 0, 2);
+      case 'changes': return shows(node.signal) ? codes(-1, 0, 3, ...(wanted ? [] : [1 as const])) : codes(0, wanted ? -1 : 1);
+      case 'compare': {
+        const known = facts.classTruth(node, key) ?? facts.idTruth(node, key); if (known !== undefined) return fixed(known, wanted, 2);
+        const signals = compareOperands(node).filter((operand): operand is SignalOperand => operand.kind === 'signal' && resolved.signals.has(operand));
+        return signals.length ? codes(-1, 0, 1, ...(signals.some(shows) ? [3 as const] : [])) : codes(-1, 0, 2);
       }
-      else if (node.kind === 'changes') for (const signal of this.resolved.signals.get(node.signal) ?? []) if (ids.has(signal.id)) changing.add(this.numbers.get(signal.id)!);
-    });
-    const plan: Plan = { keys, constants, bindings: rowChoices(this.operandsWithValues(), this.resolved, (signal) => ids.has(signal.id)).map((choice) => new Map([...choice].map(([operand, signal]) => [operand, this.numbers.get(signal.id)!]))),
-      possible: this.possibleOf(frame, frame && key, signals), changing: [...changing], read: signals.map((signal) => this.numbers.get(signal.id)!) };
-    this.plans.set(key, plan); return plan;
-  }
-  private operandsWithValues(): readonly SignalOperand[] { const alone = new Set<SignalOperand>(); walkRow(this.node, (node) => { if (node.kind === 'present') alone.add(node.signal); }); return this.operands.filter((operand) => !alone.has(operand)); }
+    }
+  };
+  return visit(root, true);
 }
 
-/** Visits what the rows themselves are judged by: not the right side of `while`. */
-function walkRow(node: ConditionNode, visit: (node: ConditionNode) => void): void { visit(node); for (const part of node.kind === 'while' ? [node.left] : conditionParts(node)) walkRow(part, visit); }
-function rowOperands(node: ConditionNode): SignalOperand[] {
-  const result: SignalOperand[] = []; walkRow(node, (item) => { if (item.kind === 'compare' || item.kind === 'changes' || item.kind === 'present') result.push(...conditionSignals(item)); }); return result;
-}
-
-/** Each way the names of a condition stand for one Signal each of a frame; a name the frame does not have is left out. */
-function rowChoices(operands: readonly SignalOperand[], resolved: ResolvedCondition, has: (signal: ConditionSignalName) => boolean): ReadonlyMap<SignalOperand, ConditionSignalName>[] {
-  let choices: Map<SignalOperand, ConditionSignalName>[] = [new Map()];
-  for (const { operands: same, signals } of rowNames(operands, resolved)) {
-    const own = signals.filter(has); if (!own.length) continue;
-    choices = choices.flatMap((choice) => own.map((signal) => { const next = new Map(choice); for (const operand of same) next.set(operand, signal); return next; }));
+/** Why the names of a row condition stand for too many Signals at the rows of some Frame; undefined when they do not. */
+export function rowChoiceError(node: ConditionNode, resolved: ResolvedCondition, names: readonly ConditionSignalName[]): ConditionError | undefined {
+  const choices = namedChoices([node], names); if ('error' in choices) return choices.error;
+  const { list } = choices; if (list.reduce((total, { usable }) => total * Math.max(1, usable.length), 1) <= CONDITION_COMBINATION_LIMIT) return undefined;
+  const facts = new FrameFacts(node, resolved, names); let others = false;
+  const check = (has: (signal: ConditionSignalName) => boolean): ConditionError | undefined => {
+    const own = list.map(({ usable }) => usable.filter(has).length); const limit = own.every(Boolean) ? ROW_CHOICE_LIMIT : CONDITION_COMBINATION_LIMIT;
+    if (own.reduce((total, count, index) => total * (count || Math.max(1, list[index].usable.length)), 1) <= limit) return undefined;
+    const made = combineChoices(list, limit, (_, signal) => has(signal)); return 'error' in made ? made.error : undefined;
+  };
+  for (const { key, frameRef } of conditionFrames(names).values()) {
+    if (!frameRef || !(possibleCodes(node, resolved, facts, key, true) & SHOWN)) continue;
+    const has = (signal: ConditionSignalName) => ownSignal(signal, key, undefined);
+    if (!list.some(({ usable }) => usable.some(has))) { if (others) continue; others = true; }
+    const error = check(has); if (error) return error;
   }
-  return choices;
-}
-/** Operands that stand for the same Signals are one name. */
-function rowNames(operands: readonly SignalOperand[], resolved: ResolvedCondition): Iterable<{ readonly operands: SignalOperand[]; readonly signals: readonly ConditionSignalName[] }> {
-  const names = new Map<string, { readonly operands: SignalOperand[]; readonly signals: readonly ConditionSignalName[] }>();
-  for (const operand of operands) {
-    const signals = resolved.signals.get(operand); if (!signals) continue;
-    const key = JSON.stringify(signals.map((signal) => signal.id).sort()); const known = names.get(key); if (known) known.operands.push(operand); else names.set(key, { operands: [operand], signals });
-  }
-  return names.values();
-}
-
-/** Why the names of a row condition stand for too many Signals of one frame; undefined when they do not. */
-export function rowChoiceError(node: ConditionNode, resolved: ResolvedCondition): ConditionError | undefined {
-  const alone = new Set<SignalOperand>(); walkRow(node, (item) => { if (item.kind === 'present') alone.add(item.signal); });
-  const names = [...rowNames(rowOperands(node).filter((operand) => !alone.has(operand)), resolved)]; const totals = new Map<string, number>();
-  const counts = names.map(({ signals }) => { const found = new Map<string, number>(); for (const signal of signals) { const key = signalFrameKey(signal); found.set(key, (found.get(key) ?? 0) + 1); } return found; });
-  for (const found of counts) for (const [key, count] of found) totals.set(key, (totals.get(key) ?? 1) * count);
-  const widest = names.reduce<typeof names[number] | undefined>((a, b) => !a || b.signals.length > a.signals.length ? b : a, undefined);
-  return widest && [...totals.values()].some((total) => total > ROW_CHOICE_LIMIT) ? tooManyCombinations(widest.operands[0], ROW_CHOICE_LIMIT) : undefined;
+  const measured = names.filter((signal) => !signal.frameRef && !signal.absent);
+  for (const group of new Set(measured.map((signal) => signal.frame ?? ''))) { const error = check((signal) => ownSignal(signal, undefined, group)); if (error) return error; }
+  return undefined;
 }
 
 /**
  * Which RAW Log rows a condition matches. Rows are decided in order of their ordinals, from the first on, however the
- * screen asks for them, so `changes`, `for` and `while` see every row once and the same row always gives the same answer.
+ * screen asks for them, so `changes`, `for` and the values last received see every row once and the same row always gives
+ * the same answer.
  */
 export class ConditionFrameMatcher {
   private readonly found: Uint8Array;
@@ -298,8 +330,9 @@ export class ConditionFrameMatcher {
       if (candidate > ordinal) break;
       const frame = this.frameAt(candidate);
       if (frame) {
-        if (deadline !== Infinity && !this.condition.prepare(candidate, frame.timestamp, deadline)) return false;
-        if (this.condition.matches(candidate, frame.timestamp, frame)) this.found[candidate >> 3] |= 1 << (candidate & 7);
+        const row = { row: candidate, time: frame.timestamp, frame };
+        if (deadline !== Infinity && !this.condition.prepare(row, deadline)) return false;
+        if (this.condition.matches(row)) this.found[candidate >> 3] |= 1 << (candidate & 7);
       }
       this.next++;
       if (++read % 256 === 0 && performance.now() >= deadline) return false;

@@ -1,7 +1,7 @@
-import { MomentCondition, momentPlan, type ConditionFrame, type ConditionSeries, type ConditionValue, type HeldCell, type Truth } from './conditionEngine';
+import { MomentCondition, type ConditionFrame, type ConditionSeries, type ConditionValue, type HeldCell, type MomentPlan, type Truth } from './conditionEngine';
 import type { ConditionCombination } from './conditionCombinations';
 import { asksReception, filterPossible, filterTruth, fitsReception, FrameFacts } from './conditionFilter';
-import { conditionSignals, frameKeyOf, operandFilters, receivedKeys, resolveConditionSignals, signalFrameKey, type ConditionNode, type ConditionSignalName, type ReceivedFrames, type SignalOperand } from './conditionExpression';
+import { operandFilters, resolveConditionSignals, type ConditionNode, type ConditionSignalName, type ReceivedFrames, type SignalOperand } from './conditionExpression';
 import type { TimeReference } from '../time/timeFormat';
 import { compareTimes } from '../time/timeLiteral';
 
@@ -38,36 +38,28 @@ export class StreamNumbers {
 }
 
 /** Whose values an operand reads: a Signal, from the receptions that fit the filters around it and its own options. */
-class Receptions {
-  readonly keys: readonly string[]; readonly all: boolean; readonly none: boolean;
+export class Receptions {
+  readonly all: boolean; readonly none: boolean;
   constructor(readonly signal: ConditionSignalName, private readonly operand: SignalOperand, private readonly filters: readonly ConditionNode[], private readonly facts: FrameFacts) {
-    this.keys = [signalFrameKey(signal)];
     const states = filters.map((filter) => signal.frameRef ? filterPossible(filter, facts, signal) : { yes: true, no: true });
     this.none = states.some((state) => !state.yes); this.all = !this.none && !asksReception(operand) && states.every((state) => !state.no);
   }
   accepts(frame: ConditionFrame | undefined): boolean {
     if (this.all) return true;
     if (this.none || !fitsReception(this.operand, frame)) return false;
-    const keys = frame && !this.signal.frameRef ? [this.facts.keyOf(frame), ...this.keys] : this.keys;
-    return this.filters.every((filter) => filterTruth(filter, this.facts, frame, keys) === 1);
+    return this.filters.every((filter) => filterTruth(filter, this.facts, frame) === 1);
   }
 }
 
-/** The receptions each operand of a condition reads in a combination of frames; the same ones are the same object. */
-function receptionsOf(node: ConditionNode, names: readonly ConditionSignalName[]): (combination: ConditionCombination) => ReadonlyMap<SignalOperand, Receptions> {
+/** The receptions an operand of a condition reads of a Signal; the same ones are the same object. */
+function receptionsOf(node: ConditionNode, names: readonly ConditionSignalName[]): (operand: SignalOperand, signal: ConditionSignalName) => Receptions {
   const resolved = resolveConditionSignals(node, names); const facts = new FrameFacts(node, 'error' in resolved ? { signals: new Map(), frames: new Map() } : resolved, names);
-  const filters = operandFilters(node); const operands = conditionSignals(node, false); const made = new Map<string, Receptions>(); const scopes: (readonly ConditionNode[])[] = [];
-  const scopeOf = (operand: SignalOperand) => { const scope = filters.get(operand) ?? []; let at = scopes.findIndex((item) => item.length === scope.length && item.every((filter, index) => filter === scope[index])); if (at < 0) at = scopes.push(scope) - 1; return { scope, key: `${at}:${operand.options?.channel ?? ''}:${operand.options?.direction ?? ''}` }; };
-  const scoped = operands.map((operand) => ({ operand, ...scopeOf(operand) }));
-  return ({ ids, signals }) => {
-    const result = new Map<SignalOperand, Receptions>(); const byId = new Map(signals.map((signal) => [signal.id, signal]));
-    for (const { operand, scope, key } of scoped) {
-      const signal = byId.get(ids.get(operand) ?? ''); if (!signal) continue;
-      const whole = `${key}:${signal.id}`; let receptions = made.get(whole);
-      if (!receptions) { receptions = new Receptions(signal, operand, scope, facts); made.set(whole, receptions); }
-      result.set(operand, receptions);
-    }
-    return result;
+  const filters = operandFilters(node); const made = new Map<string, Receptions>(); const scopes: (readonly ConditionNode[])[] = []; const keys = new Map<SignalOperand, string>();
+  const scopeOf = (scope: readonly ConditionNode[]) => { const at = scopes.findIndex((item) => item.length === scope.length && item.every((filter, index) => filter === scope[index])); return at < 0 ? scopes.push(scope) - 1 : at; };
+  return (operand, signal) => {
+    const scope = filters.get(operand) ?? []; let key = keys.get(operand); if (key === undefined) { key = `${scopeOf(scope)}:${operand.options?.channel ?? ''}:${operand.options?.direction ?? ''}`; keys.set(operand, key); }
+    const whole = `${key}:${signal.id}`; let receptions = made.get(whole); if (!receptions) { receptions = new Receptions(signal, operand, scope, facts); made.set(whole, receptions); }
+    return receptions;
   };
 }
 
@@ -89,9 +81,9 @@ function changesOf(series: ConditionSeries): ConditionSeries {
 export function momentSeries(node: ConditionNode, log: ConditionLog): (combination: ConditionCombination) => (signalId: string, operand: SignalOperand) => ConditionSeries | undefined {
   const receptions = receptionsOf(node, log.names); const made = new Map<Receptions, { series: ConditionSeries | undefined; readonly by: ConditionCombination; short?: boolean }>();
   return (combination) => {
-    const own = receptions(combination);
+    const byId = new Map(combination.signals.map((signal) => [signal.id, signal]));
     return (signalId, operand) => {
-      const wanted = own.get(operand); if (!wanted) return undefined;
+      const signal = byId.get(signalId); const wanted = signal && receptions(operand, signal); if (!wanted) return undefined;
       const before = made.get(wanted);
       if (before) {
         // Read again by another combination: from now on only where its value changes.
@@ -109,139 +101,96 @@ export function momentSeries(node: ConditionNode, log: ConditionLog): (combinati
   };
 }
 
-/** A combination of frames the right side of `while` is read with. */
-interface Lane { readonly condition: MomentCondition; truth: Truth; due: number; stamp: number }
-/** The value last received of what operands read. */
-interface Source extends HeldCell { has: boolean; value: number; label?: string; changedAt: number; readonly number: number; readonly receptions: Receptions; readonly lanes: Lane[] }
+/** The samples of a Signal in the order they were received. */
+interface Received { readonly series: ReceivedSeries; /** Where that is not the order of the series. */ readonly order?: Uint32Array }
+function receivedOrder(series: ReceivedSeries): Received {
+  let last = -1; let ascending = true;
+  for (let index = 0; ascending && index < series.length; index++) { const ordinal = series.frameOrdinal(index); if (ordinal >= 0) { ascending = ordinal >= last; last = ordinal; } }
+  if (ascending) return { series };
+  // What came without a frame stays behind what was received before it.
+  const place = new Float64Array(series.length); last = -1;
+  for (let index = 0; index < series.length; index++) { const ordinal = series.frameOrdinal(index); if (ordinal >= 0) last = ordinal; place[index] = last; }
+  return { series, order: Uint32Array.from(place, (_, index) => index).sort((a, b) => place[a] - place[b] || a - b) };
+}
 
-/**
- * The right side of `while`: whether it holds at a row, by the values received up to it, in the order they were received.
- * Asked for ascending rows only; it reads just the frames that bring its values.
- */
-export class MomentSide {
-  private readonly lanes: Lane[] = []; private readonly sources: Source[] = [];
-  private readonly byFrame = new Map<string, Source[]>(); private readonly byRow: Source[] = [];
-  private readonly ordinals: ArrayLike<number>; private next = 0; private now: number; private stamp = 0;
-  private readonly streams = new StreamNumbers(); private readonly subscribed: (readonly Source[])[] = [];
-  private readonly reader: ReturnType<ConditionLog['reader']>; private readonly keyOf: ReturnType<typeof receivedKeys>;
-  /** What happens between frames: the next sample of a Signal without frames, and when lanes may turn by themselves. */
-  private readonly events = new EventQueue<Lane | TimedSamples>();
-  private yes = 0; private unknown = 0; private dirty: Lane[] = [];
-
-  constructor(node: ConditionNode, combinations: readonly ConditionCombination[], private readonly log: ConditionLog) {
-    const plan = momentPlan(node, log.reference, log.end); const receptions = receptionsOf(node, log.names); const made = new Map<Receptions, Source>(); const numbers = new Map<string, number>();
-    for (const combination of combinations) {
-      const cells = new Map<SignalOperand, Source>();
-      const directions = new Set(conditionSignals(node, false).filter((operand) => !combination.ids.has(operand)));
-      const lane: Lane = { condition: new MomentCondition(plan, (operand) => cells.get(operand), directions), truth: 0, due: Infinity, stamp: 0 };
-      for (const [operand, wanted] of receptions(combination)) {
-        let source = made.get(wanted);
-        if (!source) {
-          let number = numbers.get(wanted.signal.id); if (number === undefined) { number = numbers.size; numbers.set(wanted.signal.id, number); }
-          source = { has: false, value: Number.NaN, changedAt: Number.NaN, number, receptions: wanted, lanes: [] }; made.set(wanted, source); if (!wanted.none) this.sources.push(source);
-        }
-        cells.set(operand, source); if (!source.lanes.includes(lane)) source.lanes.push(lane);
-      }
-      this.lanes.push(lane);
-    }
-    this.reader = log.reader([...numbers.keys()]); this.keyOf = receivedKeys(log.names);
-    const refs = new Map<string, ReceivedFrames>(); const rows: Uint32Array[] = [];
-    for (const source of this.sources) {
-      const { signal } = source.receptions; const { frameRef } = signal;
-      if (frameRef) { const key = frameKeyOf(frameRef); const list = this.byFrame.get(key); if (list) list.push(source); else this.byFrame.set(key, [source]); refs.set(key, frameRef); continue; }
-      const series = log.series(signal.id); if (!series) continue;
-      const received = seriesOrdinals(series, log.count); if (received.length) { rows.push(received); this.byRow.push(source); }
-      if (received.length < series.length) new TimedSamples(source, series).queue(this.events);
-    }
-    this.ordinals = mergedOrdinals([...[...refs.values()].map((ref) => log.ordinals(ref)), ...rows], log.count);
-    this.now = log.start; this.unknown = this.lanes.length;
-    for (const lane of this.lanes) this.judge(lane);
+/** Whose values the operands of a row condition read, each made once. */
+export class RowReceptions {
+  private readonly find: (operand: SignalOperand, signal: ConditionSignalName) => Receptions; private readonly received = new Map<string, Received | undefined>(); private readonly numbers = new Map<Receptions, number>();
+  constructor(node: ConditionNode, private readonly log: ConditionLog) { this.find = receptionsOf(node, log.names); }
+  of(operand: SignalOperand, signal: ConditionSignalName): Receptions { return this.find(operand, signal); }
+  numberOf(receptions: Receptions): number { let number = this.numbers.get(receptions); if (number === undefined) { number = this.numbers.size; this.numbers.set(receptions, number); } return number; }
+  /** Its value as last received, read from the start of the log on. */
+  last(receptions: Receptions): LastReceived {
+    const { id } = receptions.signal; let received = this.received.get(id);
+    if (!received && !this.received.has(id)) { const series = this.log.series(id); received = series && receivedOrder(series); this.received.set(id, received); }
+    return new LastReceived(receptions, receptions.none ? undefined : received, this.log);
   }
+}
 
-  /** Receives frames up to `ordinal` until `deadline` (as `performance.now()` counts); true once that is done. */
-  prepare(ordinal: number, deadline: number): boolean {
-    for (let read = 0; this.next < this.ordinals.length && this.ordinals[this.next] <= ordinal;) { this.receive(this.ordinals[this.next++]); if (++read % 256 === 0 && performance.now() >= deadline) return false; }
+/** The value of a Signal last received, for rows asked for in ascending order. */
+export class LastReceived implements HeldCell {
+  has = false; value = Number.NaN; label: string | undefined; changed = false; private next = 0; private readonly length: number;
+  constructor(readonly receptions: Receptions, private readonly received: Received | undefined, private readonly log: ConditionLog) { this.length = received?.series.length ?? 0; }
+  private at(): number { return this.received!.order ? this.received!.order[this.next] : this.next; }
+  /** The frame its next sample comes with (-1: none), and when. */
+  get ordinal(): number { return this.received!.series.frameOrdinal(this.at()); }
+  get time(): number { return this.received!.series.time(this.at()); }
+  /** Whether its next sample was received by then: with a frame up to `ordinal`, or measured up to `time`. */
+  due(ordinal: number, time: number): boolean {
+    if (this.next >= this.length) return false;
+    const own = this.ordinal; return own >= 0 ? own <= ordinal : compareTimes(this.time, time, this.log.reference) <= 0;
+  }
+  /** Receives the next sample; true when that changes anything. */
+  step(): boolean {
+    const { series } = this.received!; const index = this.at(); this.next++;
+    if (!series.usable(index)) return false;
+    if (!this.receptions.all) { const ordinal = series.frameOrdinal(index); if (!this.receptions.accepts(ordinal < 0 ? undefined : this.log.frame(ordinal))) return false; }
+    const value = series.value(index); const label = series.label(index); const changed = this.has && value !== this.value;
+    const news = !this.has || changed || changed !== this.changed || label !== this.label;
+    this.has = true; this.value = value; this.label = label; this.changed = changed; return news;
+  }
+  /** Receives everything up to then until `deadline` (as `performance.now()` counts); true once that is done. */
+  to(ordinal: number, time: number, deadline = Infinity): boolean {
+    for (let read = 0; this.due(ordinal, time);) { this.step(); if (++read % 1024 === 0 && performance.now() >= deadline) return false; }
     return true;
   }
+}
 
-  /** At row `ordinal` (everything up to and including that frame is received), at `time`. */
-  at(ordinal: number, time: number): Truth {
-    while (this.next < this.ordinals.length && this.ordinals[this.next] <= ordinal) this.receive(this.ordinals[this.next++]);
-    this.until(time);
-    return this.yes ? 1 : this.unknown || !this.lanes.length ? 0 : -1;
+/**
+ * A `for` of a row condition: what it reads from the rows of one frame, channel and direction is set by them (`frame`,
+ * `cells`), the rest is as last received. It is judged at every reception, so a row can tell since when it holds.
+ */
+export class RowHold {
+  private readonly condition: MomentCondition; private now: number; private live: boolean;
+  /** `history`: it may hold before its first row; `between`: also by itself, between two receptions. */
+  constructor(plan: MomentPlan, cells: ReadonlyMap<SignalOperand, HeldCell>, private readonly sources: readonly LastReceived[], rows: (node: ConditionNode) => Truth | undefined, private readonly frame: () => ConditionFrame | undefined, private readonly log: ConditionLog, history: boolean, private readonly between: boolean) {
+    this.condition = new MomentCondition(plan, (operand) => cells.get(operand), undefined, rows); this.now = log.start; this.live = history;
+    if (history) this.judge(log.start);
   }
+  met(node: ConditionNode): boolean { return this.condition.met(node); }
+  /** Lets everything up to then happen, the row itself left out, until `deadline`; true once that is done. */
+  before(ordinal: number, time: number, deadline: number): boolean { return this.receive(ordinal, time, deadline); }
+  /** At a row, its values set. */
+  at(ordinal: number, time: number): void { this.receive(ordinal, time, Infinity); this.live = true; this.judge(time); }
 
-  private receive(ordinal: number): void {
-    const frame = this.log.frame(ordinal); if (!frame) return;
-    this.until(frame.timestamp);
-    const stream = this.streams.of(frame);
-    const sources = this.subscribed[stream] ??= [...(this.byFrame.get(this.keyOf(frame)) ?? []), ...this.byRow].filter((source) => source.receptions.accepts(frame));
-    for (const source of sources) { const value = this.reader.readFrame(source.number, ordinal); if (value) this.set(source, value.number!, value.text); }
-    this.settle();
-  }
-
-  private set(source: Source, value: number, label: string | undefined): void {
-    if (source.has && value !== source.value) source.changedAt = this.now;
-    source.has = true; source.value = value; source.label = label;
-    for (const lane of source.lanes) this.touch(lane);
-  }
-  private touch(lane: Lane): void { if (lane.stamp !== this.stamp + 1) { lane.stamp = this.stamp + 1; this.dirty.push(lane); } }
-  private settle(): void { this.stamp++; if (!this.dirty.length) return; for (const lane of this.dirty) this.judge(lane); this.dirty.length = 0; }
-
-  /** Lets time pass up to and including `time`. */
-  private until(time: number): void {
+  private judge(time: number): void { if (time > this.now) this.now = time; this.condition.judge(this.now, this.frame()); }
+  private receive(ordinal: number, time: number, deadline: number): boolean {
     const { reference } = this.log;
-    while (this.events.length && compareTimes(this.events.time, time, reference) <= 0) {
-      const at = this.events.time; if (at > this.now) this.now = at;
-      while (this.events.length && compareTimes(this.events.time, at, reference) <= 0) {
-        const item = this.events.pop();
-        if (!(item instanceof TimedSamples)) { if (item.due <= at || compareTimes(item.due, at, reference) <= 0) { item.due = Infinity; this.touch(item); } continue; }
-        if (item.usable && item.source.receptions.accepts(undefined)) this.set(item.source, item.value, item.label);
-        item.advance(this.events);
+    for (let read = 1; ; read++) {
+      let first: LastReceived | undefined; let firstOrdinal = -1; let firstTime = Infinity;
+      for (const source of this.sources) {
+        if (!source.due(ordinal, time)) continue;
+        const at = source.time; const order = at - firstTime || source.ordinal - firstOrdinal; if (!first || order < 0) { first = source; firstOrdinal = source.ordinal; firstTime = at; }
       }
-      this.settle();
+      const turn = this.between && this.live ? this.condition.nextEvent() : Infinity;
+      if (turn !== Infinity && compareTimes(turn, time, reference) < 0 && (!first || compareTimes(turn, firstTime, reference) < 0)) this.judge(turn);
+      else if (first) {
+        let news = first.step();
+        for (const source of this.sources) while (source.due(ordinal, time) && source.ordinal === firstOrdinal && source.time === firstTime) news = source.step() || news;
+        if (news && this.live) this.judge(firstTime);
+      } else return true;
+      if (read % 256 === 0 && performance.now() >= deadline) return false;
     }
-    if (time > this.now) this.now = time;
-  }
-
-  private judge(lane: Lane): void {
-    const before = lane.truth; const truth = lane.condition.judge(this.now); lane.truth = truth;
-    if (before !== truth) { if (before === 1) this.yes--; else if (before === 0) this.unknown--; if (truth === 1) this.yes++; else if (truth === 0) this.unknown++; }
-    const due = lane.condition.nextEvent();
-    if (due !== lane.due) { lane.due = due; if (due !== Infinity) this.events.push(due, lane); }
-  }
-}
-
-/** The samples of a Signal measured apart from frames, one after the other. */
-class TimedSamples {
-  private index = -1;
-  constructor(readonly source: Source, private readonly series: ReceivedSeries) {}
-  get usable(): boolean { return this.series.usable(this.index); }
-  get value(): number { return this.series.value(this.index); }
-  get label(): string | undefined { return this.series.label(this.index); }
-  queue(events: EventQueue<Lane | TimedSamples>): void { this.advance(events); }
-  advance(events: EventQueue<Lane | TimedSamples>): void {
-    do this.index++; while (this.index < this.series.length && this.series.frameOrdinal(this.index) >= 0);
-    if (this.index < this.series.length) events.push(this.series.time(this.index), this);
-  }
-}
-
-/** Things by time, the earliest first; of the same time, the one put in first. */
-class EventQueue<T> {
-  private readonly heap: { readonly time: number; readonly order: number; readonly item: T }[] = []; private order = 0;
-  get length(): number { return this.heap.length; }
-  get time(): number { return this.heap[0].time; }
-  private before(a: number, b: number): boolean { const left = this.heap[a]; const right = this.heap[b]; return left.time < right.time || (left.time === right.time && left.order < right.order); }
-  private swap(a: number, b: number): void { const kept = this.heap[a]; this.heap[a] = this.heap[b]; this.heap[b] = kept; }
-  push(time: number, item: T): void {
-    this.heap.push({ time, order: this.order++, item });
-    for (let at = this.heap.length - 1; at > 0;) { const parent = (at - 1) >> 1; if (!this.before(at, parent)) break; this.swap(at, parent); at = parent; }
-  }
-  pop(): T {
-    const first = this.heap[0]; const last = this.heap.pop()!; if (!this.heap.length) return first.item;
-    this.heap[0] = last;
-    for (let at = 0; ;) { const left = at * 2 + 1; let least = at; if (left < this.heap.length && this.before(left, least)) least = left; if (left + 1 < this.heap.length && this.before(left + 1, least)) least = left + 1; if (least === at) break; this.swap(at, least); at = least; }
-    return first.item;
   }
 }
 

@@ -22,7 +22,7 @@ export interface ConditionCombination {
 }
 
 /** Operands that stand for the same Signals always take the same one of them. */
-interface Choice { readonly operands: SignalOperand[]; readonly signals: readonly ConditionSignalName[]; /** Those its filters leave. */ usable: readonly ConditionSignalName[]; readonly ids: ReadonlySet<string>; readonly byFrame: ReadonlyMap<string, readonly ConditionSignalName[]> }
+export interface Choice { readonly operands: SignalOperand[]; readonly signals: readonly ConditionSignalName[]; /** Those its filters leave. */ usable: readonly ConditionSignalName[]; readonly ids: ReadonlySet<string>; readonly byFrame: ReadonlyMap<string, readonly ConditionSignalName[]> }
 
 /**
  * The combinations of frames conditions are read with together (a start and an end condition take the same frames).
@@ -33,6 +33,11 @@ interface Choice { readonly operands: SignalOperand[]; readonly signals: readonl
  * leave out the frames they never fit.
  */
 export function conditionCombinations(nodes: readonly ConditionNode[], names: readonly ConditionSignalName[]): { readonly combinations: readonly ConditionCombination[] } | { readonly error: ConditionError } {
+  const choices = namedChoices(nodes, names); return 'error' in choices ? choices : combineChoices(choices.list, CONDITION_COMBINATION_LIMIT);
+}
+
+/** The names of conditions, and the Signals each may stand for. */
+export function namedChoices(nodes: readonly ConditionNode[], names: readonly ConditionSignalName[]): { readonly list: readonly Choice[] } | { readonly error: ConditionError } {
   const choices = new Map<string, Choice>();
   for (const node of nodes) {
     const resolved = resolveConditionSignals(node, names); if ('error' in resolved) return resolved;
@@ -47,7 +52,17 @@ export function conditionCombinations(nodes: readonly ConditionNode[], names: re
       choices.set(key, { operands: [operand], signals, usable: filters.length ? signals.filter(fits) : signals, ids: new Set(signals.map((item) => item.id)), byFrame });
     }
   }
-  const list = [...choices.values()]; const found: ConditionSignalName[][] = []; const picked: ConditionSignalName[] = [];
+  return { list: [...choices.values()] };
+}
+
+/**
+ * Every way the names stand for one Signal each. `own`: whether a row's Frame gives a name that Signal; a name it gives
+ * any stands for those alone. A name without a Signal left stands for none.
+ */
+export function combineChoices(all: readonly Choice[], limit: number, own?: (choice: Choice, signal: ConditionSignalName) => boolean): { readonly combinations: readonly ConditionCombination[] } | { readonly error: ConditionError } {
+  const list: Choice[] = [];
+  for (const choice of all) { const mine = own ? choice.usable.filter((signal) => own(choice, signal)) : []; if (mine.length) list.push({ ...choice, usable: mine }); else if (choice.usable.length) list.push(choice); }
+  const found: ConditionSignalName[][] = []; const picked: ConditionSignalName[] = [];
   const together = (index: number, signal: ConditionSignalName, other: number): boolean => {
     const a = list[index]; const b = list[other]; const second = picked[other];
     if (signal.id === second.id) return true;
@@ -62,10 +77,10 @@ export function conditionCombinations(nodes: readonly ConditionNode[], names: re
   let steps = 0;
   /** False when there are too many. */
   const choose = (index: number): boolean => {
-    if (index === list.length) { if (useful()) found.push([...picked]); return found.length <= CONDITION_COMBINATION_LIMIT; }
+    if (index === list.length) { if (useful()) found.push([...picked]); return found.length <= limit; }
     const { usable } = list[index];
     for (const signal of leader[index] < 0 ? usable : list[index].byFrame.get(signalFrameKey(picked[leader[index]]))!.filter((item) => usable.includes(item))) {
-      if (++steps > CONDITION_COMBINATION_LIMIT * 100) return false;
+      if (++steps > limit * 100) return false;
       let fits = true; for (let other = 0; fits && other < index; other++) fits = together(index, signal, other);
       if (!fits) continue;
       picked.push(signal); const within = choose(index + 1); picked.pop();
@@ -74,7 +89,7 @@ export function conditionCombinations(nodes: readonly ConditionNode[], names: re
     return true;
   };
   if (!choose(0)) {
-    return { error: tooManyCombinations(list.reduce((a, b) => b.signals.length > a.signals.length ? b : a).operands[0], CONDITION_COMBINATION_LIMIT) };
+    return { error: tooManyCombinations(list.reduce((a, b) => b.signals.length > a.signals.length ? b : a).operands[0], limit) };
   }
   const differing = list.map((_, index) => found.some((item) => item[index].id !== found[0][index].id));
   return {

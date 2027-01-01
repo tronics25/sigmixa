@@ -138,7 +138,11 @@ export function startHold(time: number, seconds: number, reference: TimeReferenc
 }
 
 /** A Signal's value as last received: what a condition at a point in time reads. */
-export interface HeldCell { readonly has: boolean; readonly value: number; readonly label?: string; readonly changedAt: number }
+export interface HeldCell {
+  readonly has: boolean; readonly value: number; readonly label?: string;
+  /** When it last changed (Visualize); or, for rows, whether the value received last was another than the one before. */
+  readonly changedAt?: number; readonly changed?: boolean;
+}
 
 /** What conditions at a point in time share, however many combinations of frames they are read with. */
 export interface MomentPlan {
@@ -159,32 +163,38 @@ export function momentPlan(node: ConditionNode, reference?: TimeReference, end?:
  * keeps what `for` needs between calls.
  */
 export class MomentCondition {
-  private readonly holds = new Map<ConditionNode, RunningHold>();
-  private time = -Infinity; private changing = false;
+  private readonly holds = new Map<ConditionNode, RunningHold>(); private readonly lasted = new Set<ConditionNode>();
+  private time = -Infinity; private changing = false; private frame?: ConditionFrame;
   /** When the condition became true: the start of a `for` that holds, else the last evaluated time. */
   since = Number.NaN;
 
-  /** `cells`: per Signal operand its value; one without a cell never has a value. */
-  constructor(private readonly plan: MomentPlan, private readonly cells: (operand: SignalOperand) => HeldCell | undefined, private readonly names: ReadonlySet<SignalOperand> = NO_OPERANDS) {}
+  /**
+   * `cells`: per Signal operand its value; one without a cell never has a value. `rows`: what rows say of the parts that
+   * only they can tell (undefined: of none); then `changes` holds from the value that changed to the next one.
+   */
+  constructor(private readonly plan: MomentPlan, private readonly cells: (operand: SignalOperand) => HeldCell | undefined, private readonly names: ReadonlySet<SignalOperand> = NO_OPERANDS, private readonly rows?: (node: ConditionNode) => Truth | undefined) {}
+
+  /** Whether a `for` of it has lasted long enough, as last judged. */
+  met(node: ConditionNode): boolean { return this.lasted.has(node); }
 
   /** The next time the answer may change by itself: the clock passes a written time, a `for` is met, or a change is over. */
   nextEvent(): number {
     const { reference, clock } = this.plan;
-    let next = clock.length && this.time > -Infinity ? nextClockChange(this.time, clock, (operand) => this.value(operand, undefined), reference) : Infinity;
+    let next = clock.length && this.time > -Infinity ? nextClockChange(this.time, clock, (operand) => this.value(operand, this.frame), reference) : Infinity;
     for (const { deadline } of this.holds.values()) if (compareTimes(deadline, this.time, reference) > 0) next = Math.min(next, deadline);
     return this.changing ? Math.min(next, timestampAtOrAfterTicks(timeTicks(this.time, reference) + 1, reference)) : next;
   }
 
   judge(time: number, frame?: ConditionFrame): Truth {
     if (compareTimes(time, this.time, this.plan.reference) < 0) this.holds.clear();
-    this.time = time; this.since = time; this.changing = false;
+    this.time = time; this.frame = frame; this.since = time; this.changing = false;
     const { node } = this.plan; const result = this.test(node, frame);
     if (node.kind === 'hold' && result === 1) this.since = this.holds.get(node)?.since ?? time;
     return result;
   }
 
   private test(node: ConditionNode, frame?: ConditionFrame): Truth {
-    if (!frame && this.plan.filters.has(node)) return 1;
+    if (this.rows) { const told = this.rows(node); if (told !== undefined) return told; } else if (!frame && this.plan.filters.has(node)) return 1;
     switch (node.kind) {
       // Every part is evaluated each time (not short-circuited), so each `for` sees every time.
       case 'and': { let all: Truth = 1; for (const item of node.items) { const one = this.test(item, frame); if (one < all) all = one; } return all; }
@@ -193,18 +203,21 @@ export class MomentCondition {
       case 'compare': return compareTruth(this.value(node.left, frame), node.operator, this.value(node.right, frame));
       case 'changes': {
         const held = this.cells(node.signal); if (!held?.has) return 0;
+        if (held.changedAt === undefined) return truthOf(held.changed === true);
         if (compareTimes(held.changedAt, this.time, this.plan.reference) !== 0) return -1;
         this.changing = true; return 1;
       }
       case 'hold': {
-        const inner = this.test(node.item, frame);
-        if (inner !== 1) { this.holds.delete(node); return inner; }
+        const inner = this.test(node.item, frame); this.lasted.delete(node);
+        // A row that does not tell ends no `for`.
+        if (inner !== 1) { if (inner === -1) this.holds.delete(node); return inner; }
         let hold = this.holds.get(node);
         if (!hold) { hold = startHold(this.time, node.seconds, this.plan.reference); this.holds.set(node, hold); }
-        return truthOf(compareTimes(this.time, hold.deadline, this.plan.reference) >= 0);
+        if (compareTimes(this.time, hold.deadline, this.plan.reference) < 0) return -1;
+        this.lasted.add(node); return 1;
       }
       // Parts of rows, which a point in time has not (`momentProblem`).
-      case 'present': case 'frames': case 'text': case 'state': case 'while': return 0;
+      case 'present': case 'frames': case 'text': case 'state': return 0;
     }
   }
 

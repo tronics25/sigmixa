@@ -458,7 +458,7 @@ export class ChunkedFrameStore implements FrameStore {
         for (const ordinal of this.appendedMatches.values()) this.cachedMatches.push(ordinal);
         this.appendedMatches = new OrdinalIndex(); this.scan = undefined; return;
       }
-      // A row may need much of the log read first (the right side of `while`): it waits for the next step.
+      // A row may need much of the log read first (the last values of other frames): it waits for the next step.
       if (deadline !== Infinity && this.cachedFilter?.condition?.trim() && this.cachedContext?.condition?.ready?.(next.value, deadline) === false) { this.waiting = next; return; }
       // A condition decides from the ordinal alone, before the frame is made.
       if (this.cachedFilter?.condition?.trim() && !this.cachedContext?.condition?.matches(next.value)) { if (++read % 256 === 0 && performance.now() >= deadline) return; continue; }

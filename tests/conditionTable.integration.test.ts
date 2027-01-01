@@ -10,7 +10,7 @@ import { emptyProject } from '../src/core/project/schema';
 
 const signal = (id: string, name: string) => ({ id, name, unit: '', byteOffset: 0, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'big', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 } });
 
-test('a Table condition reads rows by their own values; `while` reads another Signal\'s changes between the shown rows', async () => {
+test('a Table condition reads another Signal\'s changes between the shown rows', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sigmixa-condition-table-'));
   (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file(root) }];
   (vscode.workspace as any).getWorkspaceFolder = () => vscode.workspace.workspaceFolders![0];
@@ -27,9 +27,9 @@ test('a Table condition reads rows by their own values; `while` reads another Si
     await doc.whenReady(); doc.conditionNames(project, 1);
     const rows = (condition: string) => { doc.setTableCondition(condition); return (doc.signalTablePage(['door'], 0, 100) as { rows: readonly { timestamp: number }[] }).rows.map((row) => row.timestamp); };
     assert.deepEqual(rows(''), [0, 3], 'the shown rows');
-    assert.deepEqual(rows('[Door] while [Speed] > 0 for 3s'), [], 'Speed was 0 at 1 s: it has held only since 2.5 s at the 3 s row');
-    assert.deepEqual(rows('[Door] while [Speed] > 0 for 0.5s'), [3], 'since 2.5 s it has held for 0.5 s at 3 s');
-    assert.deepEqual(rows('[Speed] > 0'), [], 'no shown row carries Speed'); assert.deepEqual(rows('[Door] while [Speed] > 0'), [3], 'Speed is received after the row at 0 s');
+    assert.deepEqual(rows('[Door] and [Speed] > 0 for 3s'), [], 'Speed was 0 at 1 s: it has held only since 2.5 s at the 3 s row');
+    assert.deepEqual(rows('[Door] and [Speed] > 0 for 0.5s'), [3], 'since 2.5 s it has held for 0.5 s at 3 s');
+    assert.deepEqual(rows('[Speed] > 0'), [], 'no shown row carries Speed'); assert.deepEqual(rows('[Door] and [Speed] > 0'), [3], 'Speed is received after the row at 0 s');
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

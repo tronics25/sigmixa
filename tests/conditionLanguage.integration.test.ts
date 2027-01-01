@@ -65,11 +65,12 @@ const EXAMPLES_A: readonly (readonly [string, readonly number[]])[] = [
   ['[EEC2(ch:2)]', [7]], ['tag == "エンジン"', [2, 3, 5, 7]], ['tag == "エンジン" and [Speed] > 50', [2, 5, 7]], ['[*(tag:エンジン)].[Speed] > 50', [2, 5, 7]],
   ['tag == "エンジン" and tag == "重要"', [3, 7]], ['[*(tag:エンジン, tag:重要)]', [3, 7]], ['(tag == "重要" or tag == "変速機") and [Speed] > 50', [7]],
   ['tag != "エンジン"', [1, 4, 6]], ['tag != "重要" and [Speed] > 50', [2, 5]], ['tag != "*"', [6]], ['tag == "エン*"', [2, 3, 5, 7]],
-  ['[Speed] > 50 and [Torque] > 50', [5]], ['[Speed] > 50 or [Gear] == 2', [2, 4, 5, 7]], ['[Speed] > 50 and [Gear] == 2', []], ['[Speed] > 50 while [Gear] == 2', [5, 7]],
-  ['[EEC1] while [Gear] == 2', [5]], ['[EEC1] while not [Gear] == 2', [2]], ['not ([EEC1] while [Gear] == 2)', [1, 2, 3, 4, 6, 7]], ['frames while [Gear] == 2', [4, 5, 6, 7]],
-  ['frames while [Gear] == 2 for 2s', [6, 7]], ['frames while [Speed] > 50 and [Gear] == 2', [4, 5, 6, 7]], ['ch == 1 while [Gear] == 2', [4, 5, 6]], ['tag == "エンジン" while [Gear] == 2', [5, 7]],
-  ['[EEC1] while ch == 2 and [Gear] == 2', []], ['[EEC1] while time >= 3 and time <= 5', [5]], ['[EEC1].[Speed] > [EEC2].[Speed]', []],
-  ['([EEC1] or [EEC2]) while [EEC1].[Speed] > [EEC2].[Speed]', [3, 5]], ['[EEC2] while [EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]', [7]],
+  ['[Speed] > 50 and [Torque] > 50', [5]], ['[Speed] > 50 or [Gear] == 2', [2, 4, 5, 7]], ['[Speed] > 50 and [Gear] == 2', [4, 5, 7]], ['[Gear] == 2 and [Speed] > 50', [4, 5, 7]], ['[Speed(signal)] and [Speed] > 50 and [Gear] == 2', [5, 7]],
+  ['[EEC1] and [Gear] == 2', [5]], ['[EEC1] and not [Gear] == 2', [2]], ['not [EEC1] and [Gear] == 2', [4]], ['not ([EEC1] and [Gear] == 2)', [1, 3, 4, 6, 7]], ['frames and [Gear] == 2', [4, 5, 6, 7]],
+  ['frames and [Gear] == 2 for 2s', [6, 7]], ['[Speed] > 50 and [Gear] == 2 for 1s', [5]], ['frames and [Speed] > 50 and [Gear] == 2', [4, 5, 6, 7]], ['frames and [Gear] == "D*" or [Gear] == "D"', [4]],
+  ['ch == 1 and [Gear] == 2', [4]], ['ch == 2 and [Gear] == 2', []], ['ch == 1 and frames and [Gear] == 2', [4, 5, 6]], ['tag == "エンジン" and [Gear] == 2', []], ['[*(tag:エンジン)] and [Gear] == 2', [5, 7]], ['[EEC2(ch:2)] and [Gear] == 2', [7]],
+  ['dlc == 8 and [Gear] == 2', [4]], ['time >= 5 and [Gear] == 2', []], ['time >= 5 and [Gear] == 2 and [Speed]', [5, 6, 7]], ['[EEC1] and time >= 3 and time <= 5', [5]], ['[EEC1].[Speed] > [EEC2].[Speed]', [3, 5]],
+  ['[EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]', [7]], ['[Speed] changes and [Gear] == 2', [5]], ['[Gear] changes and [Speed] > 50', [4]], ['[Speed] > 50 and not [Gear] == 2', [2]],
 ];
 
 test('the agreed examples of the condition language: the same rows in the RAW Log, the Table, both finds and the CSV file', async () => {
@@ -77,12 +78,13 @@ test('the agreed examples of the condition language: the same rows in the RAW Lo
 });
 
 const LOG_B: readonly Line[] = [[1, 1, 0x100, [60]], [2, 1, 0x300, [2]], [3, 1, 0x100, [70]], [4, 1, 0x300, [2]], [5, 1, 0x100, [40]], [6, 1, 0x300, [2]]];
-test('two frames in turn: a row is judged by itself, and `while` by the values received up to it', async () => {
+test('two frames in turn: `and` joins what holds at the same time, whichever frame brings it', async () => {
   await withLog(LOG_B, async (log) => {
     for (const [text, expected] of [
       ['dlc == 8 and [Speed] > 50', [1, 3]], ['not ch == 2 and [Speed] > 50', [1, 3]], ['dir == Rx and [Speed] > 50 for 500ms', [3]], ['[Speed] > 50 or [Gear] == 3', [1, 3]],
-      ['dlc == 8 and not [Gear] == 3', [2, 4, 6]], ['[Speed] > 50', [1, 3]], ['[Speed] > 50 and [Gear] == 2', []], ['([Speed] or [Gear]) while [Speed] > 50 and [Gear] == 2', [2, 3, 4]],
-      ['id == 0x100 while [Gear] == 2', [3, 5]], ['[Speed] while [Gear] == 2', [3, 5]], ['([Speed] or [Gear]) while [Speed] > [Gear]', [2, 3, 4, 5, 6]],
+      ['dlc == 8 and not [Gear] == 3', [2, 4, 6]], ['[Speed] > 50', [1, 3]], ['[Speed] > 50 and [Gear] == 2', [2, 3, 4]], ['[Gear] == 2 and [Speed] > 50', [2, 3, 4]], ['[Speed] and [Speed] > 50 and [Gear] == 2', [3]], ['[EEC1] and [Gear] == 2', [3, 5]], ['frames and [Gear] == 2', [2, 3, 4, 5, 6]],
+      ['id == 0x100 and [Gear] == 2', []], ['time >= 3 and [Speed] > 50 and [Gear] == 2', [3, 4]], ['[Speed] > [Gear]', [2, 3, 4, 5, 6]], ['frames and [Speed] > 50 and [Gear] == 2', [2, 3, 4]],
+      ['[Speed] > 50 and [Gear] == 2 for 1s', [3, 4]], ['[Speed] > 50 and ([Gear] == 2 for 1s)', [3, 4]], ['not ([Speed] > 50 and [Gear] == 2)', [5]],
     ] as const) await same(log, text, expected);
     assert.deepEqual(await log.search('[Speed] > 50 and [Gear] == 2'), [[2, 5]], 'Visualize: both hold at the same time');
   });
@@ -100,7 +102,7 @@ test('names: options, wildcards, CAN IDs, nodes and literal brackets', async () 
       ['[A]]B] == 2', [9]], ['[18F00400].[Oil] == 3', [10]], ['[100]', [2, 5, 13]], ['[0x100]', [2, 5, 13]], ['[*(id:100)]', [2, 5, 13]], ['[*(id:18F00400)]', [10]], ['[*(id:100x)].[Speed] > 1', undefined],
       ['[*(pgn:F004)]', [10]], ['[*(sa:00, extended)]', [10]], ['[EEC1(dir:tx)]', [13]], ['[EEC1(CH:2, dir:TX)]', [13]], ['[EEC*]', [11]], ['[eec*].[Speed] > 50', [2, 5, 7]], ['[tag] == 9', [11]],
       ['node == "ECU_A"', [2, 5, 13]], ['node == "ecu_*"', [2, 3, 5, 7, 13]], ['[*(node:ECU_B)]', [3, 7]], ['tag != "*" and id == 0x600', [12]], ['[*] and not tag == "*"', [6, 9, 10, 11]], ['id == 256', [2, 5, 13]],
-      ['[Gear] == "D"', [4]], ['[Gear] == "D*"', []], ['frames and id == 0x600', [12]], ['FRAMES WHILE [Gear] == 2 and time > 10', [11, 12, 13]],
+      ['[Gear] == "D"', [4]], ['[Gear] == "D*"', []], ['frames and id == 0x600', [12]], ['FRAMES AND [Gear] == 2 AND time > 10', [11, 12, 13]],
     ] as const) if (expected) await same(log, text, expected, text.includes('0x600') || text.startsWith('FRAMES')); else assert.match(log.problem(text) ?? '', /fits the options/);
   }, frames);
 });
@@ -110,13 +112,11 @@ test('errors say what to write instead', async () => {
     for (const [text, message] of [
       ['[EEC1(ch:1, ch:2)]', /ch once.*\[EEC1\(ch:1\)\] or \[EEC1\(ch:2\)\]/], ['[EEC1].[Speed(ch:1)] > 1', /\[EEC1\(ch:1\)\]\.\[Speed\]/], ['[EEC1(extend)]', /\(extend\): not an option of \[EEC1\].*standard, extended/],
       ['[エンジン]', /tag == "エンジン"/], ['tag > 5', /== or != only.*\[tag\] > 5/], ['[EEC1(frame)] > 5', /is a Frame, which has no value/], ['[Speed] > "a"', /no order/], ['[EEC1] for 3s', /"for" needs a value condition/],
-      ['ch == 1 for 3s', /"for" needs a value condition/], ['[Speed] > 1 or ch == 1 for 3s', /every side/], ['[EEC1] while ch == 1', /needs a value condition.*use "and".*ch == 1/], ['[EEC1] while dlc == 8', /on the left.*dlc == 8 while/],
-      ['[EEC1] and while [Gear] == 2', /Remove "and"/], ['while [Gear] == 2', /frames while \[Gear\] == 2/], ['[(tag:X)]', /\[\*\(tag:X\)\] or tag == "X"/], ['[EEC1(id:0x)]', /id:100/], ['[EEC1] while [Gear] == 2 while [Gear] == 1', /once/],
-      ['([EEC1] while [Gear] == 2) for 3s', /cannot be put/], ['[EEC1] while ([EEC2] while [Gear] == 2)', /another "while"/], ['[EEC1] while [Gear] == 2 or ch == 1', /every side of "or"/], ['[EEC1] while "abc"', /left of "while"/],
+      ['ch == 1 for 3s', /"for" needs a value condition/], ['[Speed] > 1 or ch == 1 for 3s', /every side/], ['[EEC1] while [Gear] == 2', /"and" instead of "while"/], ['[Speed] > 50 while [Gear] == 2', /"and" instead of "while"/], ['([Speed] > 50 while [Gear] == 2)', /"and" instead of "while"/], ['[(tag:X)]', /\[\*\(tag:X\)\] or tag == "X"/], ['[EEC1(id:0x)]', /id:100/],
       ['frames > 5', /\[frames\]/], ['tag == 5', /quotes/], ['[Nothing] > 5', /not in this log/],
     ] as const) assert.match(log.problem(text) ?? 'no problem', message, text);
-    assert.match(log.problem('[EEC1] while [Gear] == 2', 'search') ?? '', /write only the condition: \[Gear\] == 2/);
-    assert.match(log.problem('[EEC1]', 'search') ?? '', /condition on a value/); assert.equal(log.problem('tag == "エンジン" and [Speed] > 50', 'search'), undefined);
+    for (const text of ['[EEC1]', 'frames', '[EEC1] and [Gear] == 2', 'frames and [Gear] == 2']) assert.match(log.problem(text, 'search') ?? '', /not needed here/, text);
+    assert.match(log.problem('ch == 1', 'search') ?? '', /condition on a value/); assert.equal(log.problem('while > 5'), '[while]: not in this log', 'a plain name'); assert.equal(log.problem('tag == "エンジン" and [Speed] > 50', 'search'), undefined);
     assert.match(log.problem('"abc" or [Speed] > 1', 'table') ?? '', /RAW Log rows only/); assert.equal(log.problem('"abc" or [Speed] > 1'), undefined);
   });
 });
@@ -127,8 +127,9 @@ test('`changes` and `for` follow the rows of one frame, channel and direction; a
     await same(log, '[A] > 0', [0, 2, 4, 6, 7]); await same(log, 'not [A] > 0', [2.5, 4.5, 5]);
     await same(log, '[A] > 0 for 2s', [2, 4]); await same(log, '[A] changes', [4, 5, 6]); await same(log, 'not [A] changes', [0, 2, 2.5, 4.5, 7]);
     await same(log, '([A] > 0 and time >= 1) for 2s', [4]);
-    await same(log, '[Mux] while [A] > 0', [0, 1, 2, 4, 6, 7]); await same(log, '[Mux] while ch == 1 and [A] > 0', [0, 1, 2, 2.5, 3, 4, 4.5, 6, 7]);
-    await same(log, '[Mux] while [A] changes', [2.5, 4, 4.5, 6]); await same(log, '[Mux] while ch == 2 and [A] == 0 for 2s', [4.5, 5, 6, 7]);
+    // Each channel and direction goes by its own last value.
+    await same(log, '[Mux] and [A] > 0', [0, 1, 2, 3, 4, 6, 7]); await same(log, '[Mux] and ch == 1 and [A] > 0', [0, 1, 2, 3, 4, 6, 7]); await same(log, '[Mux] and [A] > 0 for 2s', [2, 3, 4]);
+    await same(log, '[A] > 0 and [B] == 0', [1, 2, 3, 4, 6]); await same(log, '[Mux] and [A] changes', [4, 5, 6]); await same(log, '[Mux] and ch == 2 and [A] == 0 for 2s', [4.5]);
     assert.deepEqual(await log.search('ch == 2 and [A] == 0'), [[2.5, 7]]); assert.deepEqual(await log.search('dir == Tx and [A] == 7'), [[7, 7]]);
   }, [mux]);
 });
@@ -147,14 +148,15 @@ test('names that stand for several Signals: one at a time for the whole expressi
       const sorted = (items: number[][]) => items.map(String).sort(); assert.deepEqual(sorted(await log.search(`[Speed] > 50 and ${rest}`) as number[][]), sorted(alone.flat()), rest);
     }
   });
-  await withLog(LOG_A, async (log) => { await same(log, 'frames while [Speed] > 65 and [Torque] < 50', [7]); await same(log, 'frames while [Speed] > 50 and [Torque] > 50', [5, 6, 7]); });
+  await withLog(LOG_A, async (log) => { await same(log, 'frames and [Speed] > 65 and [Torque] < 50', [7]); await same(log, 'frames and [Speed] > 50 and [Torque] > 50', [5, 6]); });
 });
 
 test('bus events: no frames, with a time, channel and text of their own', async () => {
   const lines: Line[] = [...LOG_A.slice(0, 5), '5.500000 1 ErrorFrame', ...LOG_A.slice(5)];
   await withLog(lines, async (log) => {
     for (const [text, expected] of [
-      ['(frames or bus events) while [Gear] == "D"', [4, 5, 5.5, 6, 7]], ['ch == 1 while [Gear] == 2', [4, 5, 5.5, 6]], ['[EEC1] while [Gear] == 2', [5]], ['frames while [Gear] == 2', [4, 5, 6, 7]], ['bus events while [Gear] == 1', []],
+      ['(frames or bus events) and [Gear] == "D"', [4, 5, 5.5, 6, 7]], ['ch == 1 and [Gear] == 2', [4]], ['[EEC1] and [Gear] == 2', [5]], ['frames and [Gear] == 2', [4, 5, 6, 7]], ['bus events and [Gear] == 1', []],
+      ['bus events and [Speed] > 50', [5.5]], ['ch == 1 and bus events and [Gear] == 2', [5.5]], ['ch == 2 and bus events and [Gear] == 2', []], ['bus events and [Gear] == 2 for 1s', [5.5]], ['bus events and [Gear] == 2 for 2s', []], ['bus events and [Speed] changes', []],
       ['ch == 1 or [Speed] > 75', [1, 2, 3, 4, 5, 5.5, 6, 7]], ['not [EEC1]', [1, 3, 4, 6, 7]], ['not id == 0x100', [1, 3, 4, 6, 7]], ['"error" or [Speed] > 75', [5.5, 7]], ['not frames', [5.5]], ['bus events or [Gear] == 1', [1, 5.5]],
     ] as const) await same(log, text, expected, true);
     assert.deepEqual(log.box('bus events'), [5.5]); assert.deepEqual(log.box('frames'), [], '`frames` alone in the box is a keyword');
@@ -162,13 +164,12 @@ test('bus events: no frames, with a time, channel and text of their own', async 
   });
 });
 
-test('the RAW box takes no part out of an expression with `while`', async () => {
+test('the RAW box leaves CH, direction and `bus events` in a condition: they also choose its values and rows', async () => {
   await withLog(LOG_A, (log) => {
-    for (const text of ['ch == 1 and [EEC1] while [Gear] == 2 and time >= 5', '[EEC1] while ch == 1 and [Gear] == 2', 'time >= 2 and frames while [Gear] == 2 for 1s', '[EEC1] while [Gear] == 2 and ch == 1 and time <= 6']) {
-      assert.deepEqual(rawBoxFilter(text, Number), { condition: text }); assert.deepEqual(log.box(text), log.raw(text), text);
-    }
-    assert.deepEqual(rawBoxFilter('([EEC1] while [Gear] == 2) and ch == 1', Number), { condition: '([EEC1] while [Gear] == 2)', channel: 1 });
-    assert.deepEqual(log.box('([EEC1] while [Gear] == 2) and ch == 1'), [5]);
+    assert.deepEqual(rawBoxFilter('ch == 1 and [EEC1] and [Gear] == 2 and time >= 5', Number), { condition: 'ch == 1 and [EEC1] and [Gear] == 2', channel: 1, timeStart: 5 });
+    assert.deepEqual(rawBoxFilter('bus events and [Gear] == 2', Number), { condition: 'bus events and [Gear] == 2', decoded: 'bus' }); assert.deepEqual(rawBoxFilter('ch == 1 and dir == Rx', Number), { condition: '', channel: 1, direction: 'Rx' });
+    for (const text of ['ch == 1 and [EEC1] and [Gear] == 2 and time >= 5', 'ch == 2 and frames and [Gear] == 2', 'dir == Tx and frames and [Gear] == 2', 'time >= 2 and frames and [Gear] == 2 for 1s']) assert.deepEqual(log.box(text), log.raw(text), text);
+    assert.deepEqual(log.box('ch == 2 and frames and [Gear] == 2'), [], 'no Gear on CH 2'); assert.deepEqual(log.box('[EEC2(ch:2)] and [Gear] == 2'), [7]);
   });
 });
 
@@ -179,15 +180,15 @@ test('measured values without frames: every Table row is one of `frames`, and co
   try {
     await doc.whenReady(); const ids = doc.conditionNames().map(({ id }) => id);
     const rows = (text: string) => { doc.setTableCondition(text); return doc.signalTablePage(ids, 0, 100).rows.map((row) => row.timestamp); };
-    for (const [text, expected] of [['frames', [1, 2, 3, 4, 5]], ['[Speed] > 50', [1, 2, 4, 5]], ['not [Gear] == 2', [1, 5]], ['[Speed] > 50 and [Gear] == 2', []], ['[Speed] > 50 while [Gear] == 2', [4]], ['[Speed] > 50 for 1s', [2, 5]], ['frames while [Gear] >= 2 for 1s', [4, 5]], ['[Gear] changes', [3, 5]], ['id == 1 or [Speed] == 40', [3]]] as const) assert.deepEqual(rows(text), expected, text);
+    for (const [text, expected] of [['frames', [1, 2, 3, 4, 5]], ['[Speed] > 50', [1, 2, 4, 5]], ['not [Gear] == 2', [1, 5]], ['[Speed] > 50 and [Gear] == 2', [4]], ['[Speed] > 50 for 1s', [2, 5]], ['frames and [Gear] >= 2 for 1s', [4, 5]], ['[Gear] changes', [3, 5]], ['id == 1 or [Speed] == 40', [3]]] as const) assert.deepEqual(rows(text), expected, text);
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('keywords and state words beside `while` in the RAW box', async () => {
+test('keywords and state words beside a condition in the RAW box', async () => {
   await withLog([...LOG_A.slice(0, 5), '5.500000 1 ErrorFrame', ...LOG_A.slice(5)], (log) => {
     for (const [text, expected] of [
-      ['"EEC1" and ch == 1 while [Gear] == 2', [5]], ['ch == 1 and "EEC1" and ([Speed] while [Gear] == 2)', [5]], ['/EEC[12]/ and [Speed] while [Gear] == 2', [5, 7]], ['decoded and ([Speed] while [Gear] == 2) and time >= 6', [6, 7]],
-      ['decoded while [Gear] == 2', [4, 5, 6, 7]], ['bus events and (ch == 1 while [Gear] == 2)', [5.5]], ['(bus events while [Gear] == 2)', [5.5]], ['"while" or [EEC1] while [Gear] == 2', [5]],
+      ['"EEC1" and frames and [Gear] == 2', [5]], ['"EEC1" and [Gear] == 2', []], ['ch == 1 and "EEC1" and [Speed] and [Gear] == 2', [5]], ['/EEC[12]/ and [Speed] and [Gear] == 2', [5, 7]], ['decoded and [Speed] and [Gear] == 2 and time >= 6', [6, 7]],
+      ['decoded and frames and [Gear] == 2', [4, 5, 6, 7]], ['bus events and ch == 1 and [Gear] == 2', [5.5]], ['(bus events and [Gear] == 2)', [5.5]], ['"no such text" or [EEC1] and [Gear] == 2', [5]],
     ] as const) assert.deepEqual(log.box(text), expected, text);
     assert.deepEqual(rawBoxFilter('door while open', Number), { condition: '', keyword: 'door while open', regex: false });
   });
@@ -197,7 +198,7 @@ test('the rows of a Table condition are found in steps; another condition or an 
   const lines: Line[] = Array.from({ length: 30_000 }, (_, index) => [index / 1000, 1, [0x100, 0x200, 0x300][index % 3], [index % 7, 1]]);
   await withLog(lines, async ({ doc }) => {
     const ids = ['speed1', 'speed2', 'gear']; const total = () => doc.signalTablePage(ids, 0, 10).total;
-    doc.setTableCondition('[Speed] while [Gear] == 2'); const first = doc.tableRowsReady(ids); assert.ok(first instanceof Promise);
+    doc.setTableCondition('[Speed] and [Gear] == 2'); const first = doc.tableRowsReady(ids); assert.ok(first instanceof Promise);
     doc.setTableCondition('tag == "エンジン"'); const second = doc.tableRowsReady(ids); assert.notEqual(second, true);
     assert.equal(await first, false, 'the condition was replaced'); assert.equal(await second, true); assert.equal(doc.tableRowsReady(ids), true); assert.equal(total(), 20_000);
     // The tag is moved from EEC2 to TCU while the rows are looked for.
@@ -218,9 +219,9 @@ test('a CAN ID that is another Frame on each channel: a condition reads each cha
   // CH 3 is of no network: its 100 is no Frame at all.
   await withLog([[0, 1, 0x100, [60, 1]], [1, 2, 0x100, [1, 2]], [2, 1, 0x100, [10, 2]], [3, 2, 0x100, [0, 1]], [4, 3, 0x100, [60, 1]]], async (log) => {
     await same(log, '[Speed] > 50', [0]); await same(log, '[Door] == 1', [1]); await same(log, '[Counter] == 1', [0, 3]);
-    await same(log, '[VehicleSpeed].[Counter] == 2', [2]); await same(log, '[Speed] > 50 and [Counter] == 1', [0]); await same(log, '[Speed] > 50 and [Door] == 1', []);
+    await same(log, '[VehicleSpeed].[Counter] == 2', [2]); await same(log, '[Speed] > 50 and [Counter] == 1', [0]); await same(log, '[Speed] > 50 and [Door] == 1', [1]);
     await same(log, '[DoorState]', [1, 3], true); await same(log, '[VehicleSpeed]', [0, 2], true); await same(log, 'tag == "body"', [1, 3], true); await same(log, 'tag != "body"', [0, 2, 4], true);
-    await same(log, '[Speed] < 50 while [Door] == 1', [2]); await same(log, '[Counter] == 2 while [Speed] > 50', [1]);
+    await same(log, '[Speed] < 50 and [Door] == 1', [2]); await same(log, '[Counter] == 2 and [Speed] > 50', [1]);
     assert.deepEqual(await log.search('[Speed] > 50'), [[0, 2]]); assert.deepEqual(await log.search('[Door] == 1'), [[1, 3]]);
   }, frames, { networks });
 });

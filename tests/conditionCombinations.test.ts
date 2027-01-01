@@ -62,8 +62,8 @@ test('too many combinations are refused with a message, on the screen too', () =
   const many = (name: string, from: number, count: number) => Array.from({ length: count }, (_, index) => named(`${name}${index}`, from + index, name)[0]);
   const names = [...many('A', 0, 40), ...many('B', 100, 40), ...many('C', 200, 40)];
   assert.equal(conditionProblem('[A] > 1', names), undefined);
-  assert.equal(conditionProblem('[A] > 1 and [B] > 1', names), undefined, 'a row reads only its own frame');
-  assert.match(conditionProblem('[A] > 1 while [A] > 1 and [B] > 1', names)?.message ?? '', /More than 1,000 combinations of frames/);
+  assert.equal(conditionProblem('[A] > 1 and [B] > 1', names), undefined, 'a row of A reads its own A');
+  assert.match(conditionProblem('frames and [A] > 1 and [B] > 1', names)?.message ?? '', /More than 1,000 combinations of frames/);
   assert.match(conditionProblem('[A] > 1 and [B] > 1', names, { frameFields: false })?.message ?? '', /More than 1,000 combinations of frames/);
   assert.match(conditionPairProblem('[A] > 1', '[B] > 1', names) ?? '', /More than 1,000/);
   assert.equal(conditionPairProblem('[A] > 1', '[A] < 1', names), undefined);
@@ -136,8 +136,8 @@ test('RAW Log and Table: each source\'s rows by its own values, never by what an
       assert.deepEqual(rows('not [Speed] > 7'), ['1:200', '4:200'], '"not" of its own value');
       assert.deepEqual(rows('[Speed] != 10'), ['1:200', '4:200']);
       assert.deepEqual(rows('[Speed]'), ['0:100', '1:200', '3:100', '4:200'], 'a name alone: rows that carry it');
-      assert.deepEqual(rows('[Speed] > 7 and [Door] == 1'), [], 'no row carries both');
-      assert.deepEqual(rows('[Speed] > 7 while [Door] == 1'), ['3:100'], 'with another frame\'s value');
+      assert.deepEqual(rows('[Speed] > 7 and [Door] == 1'), ['2:300', '3:100'], 'with another frame\'s value; an ECU2 row goes by its own Speed');
+      assert.deepEqual(rows('[Speed] and [Speed] > 7 and [Door] == 1'), ['3:100']);
     }
     assert.deepEqual(raw('[Speed] > 7 and dir == Rx'), ['0:100', '3:100']);
     assert.deepEqual(raw('[ECU2].[Speed] > 4 and dir == Rx'), ['1:200', '4:200'], 'one frame: its rows only');
