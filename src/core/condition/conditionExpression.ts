@@ -169,8 +169,6 @@ export function parseCondition(text: string, options: ParseOptions = {}): Parsed
   const isAnd = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'and' || token.text === '&&');
   const isOr = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'or' || token.text === '||');
   const isNot = (token?: ConditionToken) => token?.kind === 'keyword' && (word(token) === 'not' || token.text === '!');
-  /** `while`, as other tools join conditions: here `and` does. */
-  const refuseWhile = () => { const token = peek(); if (token?.kind === 'signal' && word(token) === 'while') errorAt(token, 'Write "and" instead of "while".', '「while」の代わりに「and」と書いてください'); };
   /** Whether what was just read stands alone: nothing compares it. */
   const standsAlone = () => { const next = peek(); return !next || isAnd(next) || isOr(next) || word(next) === 'for' || (next.kind === 'paren' && next.text === ')'); };
   const spanned = <T extends ConditionNode>(node: T, from: number): T => { spans.set(node, { start: from, end: tokens[at - 1].end }); return node; };
@@ -210,7 +208,6 @@ export function parseCondition(text: string, options: ParseOptions = {}): Parsed
     if (!token) errorAt(undefined, 'The condition ends too early.', '条件が途中で終わっています');
     if (token!.kind === 'paren' && token!.text === '(') {
       at++; const node = expression();
-      refuseWhile();
       if (peek()?.kind !== 'paren' || peek()!.text !== ')') errorAt(peek(), 'Missing ")".', '「)」がありません');
       at++; return node;
     }
@@ -222,7 +219,6 @@ export function parseCondition(text: string, options: ParseOptions = {}): Parsed
       return spanned({ kind: 'changes', signal: left as SignalOperand }, from);
     }
     if (options.signalPresence && left.kind === 'signal' && standsAlone()) return spanned({ kind: 'present', signal: left }, from);
-    refuseWhile();
     if (next?.kind !== 'operator' || next.text === '&') errorAt(next, next ? `Expected a comparison (> >= < <= == !=) before "${next.text}".` : 'Add a comparison, e.g. > 100.', next ? `「${next.text}」の前に比較（> >= < <= == !=）が必要です` : '比較を書いてください（例 > 100）');
     at++; const operator = (next!.text === '=' ? '==' : next!.text) as CompareOperator;
     const rightToken = peek(); const right = operand();
@@ -294,7 +290,6 @@ export function parseCondition(text: string, options: ParseOptions = {}): Parsed
 
   try {
     const node = expression();
-    refuseWhile();
     if (at < tokens.length) errorAt(tokens[at], `Unexpected "${tokens[at].text}". Join conditions with and / or.`, `「${tokens[at].text}」は読めません。条件は and / or でつないでください`);
     return { tokens, node };
   } catch (caught) {

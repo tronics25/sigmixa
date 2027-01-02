@@ -117,7 +117,7 @@ test('errors say what to write instead', async () => {
     for (const [text, message] of [
       ['[EEC1(ch:1, ch:2)]', /ch once.*\[EEC1\(ch:1\)\] or \[EEC1\(ch:2\)\]/], ['[EEC1].[Speed(ch:1)] > 1', /\[EEC1\(ch:1\)\]\.\[Speed\]/], ['[EEC1(extend)]', /\(extend\): not an option of \[EEC1\].*standard, extended/],
       ['[エンジン]', /tag == "エンジン"/], ['tag > 5', /== or != only.*\[tag\] > 5/], ['[EEC1(frame)] > 5', /is a Frame, which has no value/], ['[Speed] > "a"', /no order/], ['[EEC1] for 3s', /"for" needs a value condition/],
-      ['ch == 1 for 3s', /"for" needs a value condition/], ['[Speed] > 1 or ch == 1 for 3s', /every side/], ['[EEC1] while [Gear] == 2', /"and" instead of "while"/], ['[Speed] > 50 while [Gear] == 2', /"and" instead of "while"/], ['([Speed] > 50 while [Gear] == 2)', /"and" instead of "while"/], ['[(tag:X)]', /\[\*\(tag:X\)\] or tag == "X"/], ['[EEC1(id:0x)]', /id:100/],
+      ['ch == 1 for 3s', /"for" needs a value condition/], ['[Speed] > 1 or ch == 1 for 3s', /every side/], ['[EEC1] while [Gear] == 2', /comparison .* before "while"/], ['[Speed] > 50 while [Gear] == 2', /Unexpected "while"/], ['([Speed] > 50 while [Gear] == 2)', /Missing "\)"/], ['[(tag:X)]', /\[\*\(tag:X\)\] or tag == "X"/], ['[EEC1(id:0x)]', /id:100/],
       ['frames > 5', /\[frames\]/], ['tag == 5', /quotes/], ['[Nothing] > 5', /not in this log/],
     ] as const) assert.match(log.problem(text) ?? 'no problem', message, text);
     for (const text of ['[EEC1]', 'frames', '[EEC1] and [Gear] == 2', 'frames and [Gear] == 2']) assert.match(log.problem(text, 'search') ?? '', /not needed here/, text);

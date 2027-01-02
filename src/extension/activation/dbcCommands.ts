@@ -50,7 +50,7 @@ export async function importDbcCommand(store: ProjectStore, frameEditor: FrameDe
       target = chosen;
       // Asked only where the CAN IDs are taken: on a channel of its own the new network can have them too.
       if (target === fresh && planDbcImport(project, result, target, 'skip', file.fsPath).conflicts) {
-        const channels = await vscode.window.showInputBox({ title: `${title}: ${fresh.name}`, prompt: t('Some CAN IDs are already defined. Channels of this network, such as 1, 3 (empty: all channels)', 'CAN ID が既存の定義と重なります。このネットワークの CH（例: 1, 3。空欄はすべての CH）'),
+        const channels = await vscode.window.showInputBox({ title: `${title}: ${fresh.name}`, prompt: t('Some CAN IDs are already defined. Enter the channels of this network, such as 1, 3 (empty: all channels)', 'CAN ID が既存の定義と重なります。このネットワークの CH を入力してください（例: 1, 3。空欄はすべての CH）'),
           validateInput: (value) => parseChannels(value) ? undefined : t('Enter channel numbers separated by commas.', 'CH の番号をカンマで区切って入力してください。') });
         if (channels === undefined) return;
         const list = parseChannels(channels); if (list?.length) target = { ...fresh, channels: list };
