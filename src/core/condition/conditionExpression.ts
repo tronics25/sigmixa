@@ -493,7 +493,12 @@ export function conditionSignals(node: ConditionNode | undefined, includePresenc
 }
 
 /** The received frames of one definition: of a CAN ID or, where it is another Frame (or none) depending on the channel, of the CAN ID on these channels. */
-export interface ReceivedFrames { readonly canId: number; readonly extended: boolean; readonly channels?: readonly number[] }
+export interface ReceivedFrames {
+  readonly canId: number; readonly extended: boolean; readonly channels?: readonly number[];
+  /** The channels and directions they came on. */
+  readonly routes?: readonly FrameRoute[];
+}
+export interface FrameRoute { readonly channel: number; readonly direction: 'Rx' | 'Tx' }
 
 /** A Signal a condition can name: its own name, and what its frame (or group) can be called. */
 export interface ConditionSignalName {

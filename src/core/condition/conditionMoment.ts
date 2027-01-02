@@ -1,7 +1,7 @@
 import { MomentCondition, type ConditionFrame, type ConditionSeries, type ConditionValue, type HeldCell, type MomentPlan, type Truth } from './conditionEngine';
 import type { ConditionCombination } from './conditionCombinations';
 import { asksReception, filterPossible, filterTruth, fitsReception, FrameFacts } from './conditionFilter';
-import { operandFilters, resolveConditionSignals, type ConditionNode, type ConditionSignalName, type ReceivedFrames, type SignalOperand } from './conditionExpression';
+import { operandFilters, resolveConditionSignals, type ConditionNode, type ConditionSignalName, type FrameRoute, type ReceivedFrames, type SignalOperand } from './conditionExpression';
 import type { TimeReference } from '../time/timeFormat';
 import { compareTimes } from '../time/timeLiteral';
 
@@ -40,25 +40,26 @@ export class StreamNumbers {
 /** Whose values an operand reads: a Signal, from the receptions that fit the filters around it and its own options. */
 export class Receptions {
   readonly all: boolean; readonly none: boolean;
-  constructor(readonly signal: ConditionSignalName, private readonly operand: SignalOperand, private readonly filters: readonly ConditionNode[], private readonly facts: FrameFacts) {
+  constructor(readonly signal: ConditionSignalName, private readonly operand: SignalOperand, private readonly filters: readonly ConditionNode[], private readonly facts: FrameFacts, private readonly route?: FrameRoute) {
     const states = filters.map((filter) => signal.frameRef ? filterPossible(filter, facts, signal) : { yes: true, no: true });
-    this.none = states.some((state) => !state.yes); this.all = !this.none && !asksReception(operand) && states.every((state) => !state.no);
+    this.none = states.some((state) => !state.yes); this.all = !this.none && !route && !asksReception(operand) && states.every((state) => !state.no);
   }
   accepts(frame: ConditionFrame | undefined): boolean {
     if (this.all) return true;
     if (this.none || !fitsReception(this.operand, frame)) return false;
+    if (this.route && (frame?.channel !== this.route.channel || frame.direction !== this.route.direction)) return false;
     return this.filters.every((filter) => filterTruth(filter, this.facts, frame) === 1);
   }
 }
 
 /** The receptions an operand of a condition reads of a Signal; the same ones are the same object. */
-function receptionsOf(node: ConditionNode, names: readonly ConditionSignalName[]): (operand: SignalOperand, signal: ConditionSignalName) => Receptions {
+function receptionsOf(node: ConditionNode, names: readonly ConditionSignalName[]): (operand: SignalOperand, signal: ConditionSignalName, route?: FrameRoute) => Receptions {
   const resolved = resolveConditionSignals(node, names); const facts = new FrameFacts(node, 'error' in resolved ? { signals: new Map(), frames: new Map() } : resolved, names);
   const filters = operandFilters(node); const made = new Map<string, Receptions>(); const scopes: (readonly ConditionNode[])[] = []; const keys = new Map<SignalOperand, string>();
   const scopeOf = (scope: readonly ConditionNode[]) => { const at = scopes.findIndex((item) => item.length === scope.length && item.every((filter, index) => filter === scope[index])); return at < 0 ? scopes.push(scope) - 1 : at; };
-  return (operand, signal) => {
+  return (operand, signal, route) => {
     const scope = filters.get(operand) ?? []; let key = keys.get(operand); if (key === undefined) { key = `${scopeOf(scope)}:${operand.options?.channel ?? ''}:${operand.options?.direction ?? ''}`; keys.set(operand, key); }
-    const whole = `${key}:${signal.id}`; let receptions = made.get(whole); if (!receptions) { receptions = new Receptions(signal, operand, scope, facts); made.set(whole, receptions); }
+    const whole = `${key}:${route ? `${route.channel}${route.direction}` : ''}:${signal.id}`; let receptions = made.get(whole); if (!receptions) { receptions = new Receptions(signal, operand, scope, facts, route); made.set(whole, receptions); }
     return receptions;
   };
 }
@@ -83,7 +84,7 @@ export function momentSeries(node: ConditionNode, log: ConditionLog): (combinati
   return (combination) => {
     const byId = new Map(combination.signals.map((signal) => [signal.id, signal]));
     return (signalId, operand) => {
-      const signal = byId.get(signalId); const wanted = signal && receptions(operand, signal); if (!wanted) return undefined;
+      const signal = byId.get(signalId); const wanted = signal && receptions(operand, signal, combination.routes?.get(operand)); if (!wanted) return undefined;
       const before = made.get(wanted);
       if (before) {
         // Read again by another combination: from now on only where its value changes.

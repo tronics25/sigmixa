@@ -30,7 +30,7 @@ import { BREADCRUMB_STYLES, crumbLink } from '../shared/breadcrumb';
 import { chosenTimeMode, onTimeDisplayChange, setTimeDisplayMode, setTimeReference, setTimeSpanEnd, timeCellText, timeColumnHeading, timeColumnTitle, timeCopyText, timeLabel, timeRangeLabel, timeReference, boxTimestamp, timeFormatActions, isShownTimeMode } from '../shared/timeDisplay';
 import { rawTimeBoundText } from './rawTimeBounds';
 import { timestampOfTimeLiteral } from '../../core/time/timeLiteral';
-import { rawBoxFilter, rawBoxParts, rawFormPart, rawFrameFilter, rawRangeInvalid, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
+import { rawBoxFilter, rawBoxParts, rawConditionProblem, rawFormPart, rawFrameFilter, rawRangeInvalid, rawRepeatedPart, rawTimeRange, type RawFormPart } from './rawFormParts';
 import { createRawFormControls } from './rawFormOwner';
 import { FIND_BAR_STYLES, FindBar } from '../shared/findBar';
 import { markedRuns, rawFindTargets, type RawFindCell, type RawFindTargets } from './rawFind';
@@ -217,7 +217,7 @@ ${DATA_TABLE_STYLES}${CHOICE_GROUP_STYLES}${SIGNAL_LEGEND_STYLES}${CHART_LANES_S
   <div id="search-box" class="search-box grow"><input id="search" type="search" placeholder="${t('Condition or keyword', '条件・キーワード')}" aria-label="${t('Filter RAW Log by a condition or a keyword', '条件またはキーワードでRAWログを絞り込み')}"></div>
   <div id="content-mode" class="content-mode" role="group" aria-label="${t('CONTENT display', 'CONTENT表示')}"><button type="button" data-content-mode="raw">RAW</button><button type="button" data-content-mode="decoded">Decoded</button></div>
   <button id="cancel">${t('Cancel parsing', '解析を中止')}</button>
-  <span id="selection-status" class="status selection-status" hidden></span><span id="result-status" class="status"></span><span id="filter-error" class="status" style="color:var(--vscode-errorForeground)" hidden></span><span id="status" class="status">${t('Opening…', '読み込み中…')}</span>
+  <span id="selection-status" class="status selection-status" hidden></span><span id="result-status" class="status"></span><span id="filter-error" class="status" style="color:var(--vscode-errorForeground);white-space:normal" hidden></span><span id="status" class="status">${t('Opening…', '読み込み中…')}</span>
   <button id="raw-find-open" type="button" class="find-open">${t('Find', '検索')}</button>
 </div>
 <div id="active-filters" class="active-filters" hidden aria-live="polite"></div>
@@ -750,8 +750,8 @@ function rawProblem(text: string): ReturnType<typeof conditionProblem> {
     return { message, japanese, start: part.start, end: part.end, text: t(message, japanese) };
   }
   for (const part of parts) {
-    if (part.field) {
-      const keyword = part.field;
+    const keyword = part.field;
+    if (keyword) {
       if (keyword.field === 'from' || keyword.field === 'to') {
         const read = timestampOfTimeLiteral(keyword.bound.value, timeReference());
         if ('error' in read) return { ...read.error, start: part.start, end: part.end, text: t(read.error.message, read.error.japanese) };
@@ -761,18 +761,9 @@ function rawProblem(text: string): ReturnType<typeof conditionProblem> {
         return { message, japanese, start: part.start, end: part.end, text: t(message, japanese) };
       }
       if (keyword.field === 'keyword' && keyword.regex) try { void new RegExp(keyword.value, 'i'); } catch { return { message: 'Invalid Regular Expression', japanese: '正規表現が不正です', start: part.start, end: part.end, text: t('Invalid Regular Expression', '正規表現が不正です') }; }
-      continue;
     }
-    const problem = conditionProblem(part.text, conditionNames);
-    if (problem) return { ...problem, start: problem.start + part.start, end: problem.end + part.start };
   }
-  // The parts are read together as one condition (their names may stand for too many combinations of frames).
-  const conditions = parts.filter((part) => !part.field);
-  if (conditions.length > 1) {
-    const problem = conditionProblem(conditions.map((part) => part.text).join(' and '), conditionNames);
-    if (problem) return { ...problem, start: conditions[0].start, end: conditions[conditions.length - 1].end };
-  }
-  return undefined;
+  return rawConditionProblem(text, conditionNames);
 }
 const RAW_FIELDS = [
   { label: 'dir', detail: t('direction · Tx, Rx', '方向 · Tx, Rx'), insert: 'dir' }, { label: 'ch', detail: t('channel', 'チャネル'), insert: 'ch' },

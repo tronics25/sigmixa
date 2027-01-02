@@ -1,5 +1,6 @@
 import { FrameFacts, filterPossible } from './conditionFilter';
-import { conditionSignals, distinctFrame, isFilter, joinedByAnd, resolveConditionSignals, signalFrameKey, type ConditionError, type ConditionNode, type ConditionSignalName, type SignalOperand } from './conditionExpression';
+import { conditionSignals, distinctFrame, isFilter, joinedByAnd, operandFilters, resolveConditionSignals, signalFrameKey, type ConditionError, type ConditionNode, type ConditionSignalName, type FrameRoute, type SignalOperand } from './conditionExpression';
+import { sourceProblem, sourcesOf } from './conditionSources';
 
 /**
  * A condition at a point in time over more combinations is refused. One name alone makes a combination per frame that
@@ -19,6 +20,8 @@ export interface ConditionCombination {
   readonly signals: readonly ConditionSignalName[];
   /** The frames that tell this combination from the others, as they are written in a condition. */
   readonly frames: readonly string[];
+  /** The channel and direction an operand is read from, where its frame came on several. */
+  readonly routes?: ReadonlyMap<SignalOperand, FrameRoute>;
 }
 
 /** Operands that stand for the same Signals always take the same one of them. */
@@ -30,10 +33,43 @@ export interface Choice { readonly operands: SignalOperand[]; readonly signals: 
  * Signals that come in the same frame are read from the same frame: two frames that both have both Signals are never
  * mixed (`[EngineSpeed] > 1000 and [Torque] > 50` with two engines: each engine's own values). Signals of frames that do
  * not have each other's Signals are combined in every way. Filters joined by `and` to a whole condition (`tag == "X" and …`)
- * leave out the frames they never fit.
+ * leave out the frames they never fit. A frame that came on several channels or in both directions is read from each
+ * apart. What does not say which frame is meant beside another is an error (`sourceProblem`).
  */
-export function conditionCombinations(nodes: readonly ConditionNode[], names: readonly ConditionSignalName[]): { readonly combinations: readonly ConditionCombination[] } | { readonly error: ConditionError } {
-  const choices = namedChoices(nodes, names); return 'error' in choices ? choices : combineChoices(choices.list, CONDITION_COMBINATION_LIMIT);
+export function conditionCombinations(nodes: readonly ConditionNode[], names: readonly ConditionSignalName[], texts?: readonly string[]): { readonly combinations: readonly ConditionCombination[] } | { readonly error: ConditionError } {
+  const problem = sourceProblem(nodes, names, texts); if (problem) return { error: problem };
+  const choices = namedChoices(nodes, names); if ('error' in choices) return choices;
+  const made = combineChoices(choices.list, CONDITION_COMBINATION_LIMIT); return 'error' in made ? made : byRoute(made.combinations, nodes, names);
+}
+
+/** Each combination once per channel and direction its frames came on. */
+function byRoute(combinations: readonly ConditionCombination[], nodes: readonly ConditionNode[], names: readonly ConditionSignalName[]): { readonly combinations: readonly ConditionCombination[] } | { readonly error: ConditionError } {
+  if (!names.some((item) => (item.frameRef?.routes?.length ?? 0) > 1)) return { combinations };
+  const routes = new Map<SignalOperand, (signal: ConditionSignalName) => readonly FrameRoute[]>();
+  for (const node of nodes) {
+    const resolved = resolveConditionSignals(node, names); if ('error' in resolved) return resolved;
+    const facts = new FrameFacts(node, resolved, names); const filters = operandFilters(node);
+    for (const operand of conditionSignals(node, false)) routes.set(operand, (signal) => sourcesOf(operand, [signal], filters.get(operand) ?? [], facts, names).flatMap(({ route }) => route ?? []));
+  }
+  const result: ConditionCombination[] = [];
+  for (const combination of combinations) {
+    const byId = new Map(combination.signals.map((signal) => [signal.id, signal])); const groups = new Map<string, { readonly operands: SignalOperand[]; readonly routes: readonly FrameRoute[] }>();
+    for (const [operand, id] of combination.ids) {
+      const signal = byId.get(id)!; const list = routes.get(operand)!(signal); if (list.length < 2) continue;
+      const key = JSON.stringify([signalFrameKey(signal), list]); const group = groups.get(key); if (group) group.operands.push(operand); else groups.set(key, { operands: [operand], routes: list });
+    }
+    let made: readonly ConditionCombination[] = [combination];
+    for (const group of groups.values()) {
+      const channels = new Set(group.routes.map(({ channel }) => channel)).size > 1; const directions = new Set(group.routes.map(({ direction }) => direction)).size > 1;
+      if (result.length + made.length * group.routes.length > CONDITION_COMBINATION_LIMIT) return { error: tooManyCombinations(group.operands[0], CONDITION_COMBINATION_LIMIT) };
+      made = made.flatMap((item) => group.routes.map((route) => ({
+        ...item, routes: new Map([...item.routes ?? [], ...group.operands.map((operand) => [operand, route] as const)]),
+        frames: [...item.frames, [channels ? `CH${route.channel}` : '', directions ? route.direction : ''].filter(Boolean).join(' ')],
+      })));
+    }
+    result.push(...made);
+  }
+  return { combinations: result };
 }
 
 /** The names of conditions, and the Signals each may stand for. */

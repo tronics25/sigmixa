@@ -25,12 +25,18 @@ const combined = (names: readonly ConditionSignalName[], ...texts: string[]) => 
 };
 const ENGINES = [...named('ECU1', 0x100, 'Speed', 'Torque'), ...named('ECU2', 0x200, 'Speed', 'Torque'), ...named('Body', 0x300, 'Door')];
 
-test('Signals of the same frames are read from one frame; an unrelated frame\'s Signal goes with each', () => {
+test('Signals of the same frames are read from one frame; beside another frame a name has to be of one', () => {
+  const problem = (names: readonly ConditionSignalName[], text: string) => conditionProblem(text, names, { frameFields: false })?.message;
   assert.deepEqual(combined(ENGINES, '[Speed] > 1'), ['Speed@100', 'Speed@200']);
   assert.deepEqual(combined(ENGINES, '[Speed] > 1 and [Torque] > 5'), ['Speed@100 Torque@100', 'Speed@200 Torque@200'], 'one engine\'s speed never meets the other\'s torque');
   assert.deepEqual(combined(ENGINES, '[Speed] > 1 and [Speed] < 9'), ['Speed@100 Speed@100', 'Speed@200 Speed@200']);
-  assert.deepEqual(combined(ENGINES, '[Speed] > 1 and [Door] == 1'), ['Speed@100 Door@300', 'Speed@200 Door@300']);
-  assert.deepEqual(combined([...ENGINES, ...named('Rear', 0x400, 'Door')], '[Speed] > 1 and [Door] == 1'), ['Speed@100 Door@300', 'Speed@100 Door@400', 'Speed@200 Door@300', 'Speed@200 Door@400']);
+  assert.equal(problem(ENGINES, '[Door] == 1 and [Speed] > 1'), '[Speed] comes from 2 sources, so with [Door] it is not clear which one is meant. Write one: [ECU1].[Speed], [ECU2].[Speed]');
+  assert.deepEqual(combined(ENGINES, '[ECU2].[Speed] > 1 and [Door] == 1'), ['Speed@200 Door@300']);
+  assert.deepEqual(combined(ENGINES, '[Speed] > 1 or [Door] == 1'), ['Speed@100 Door@300', 'Speed@200 Door@300'], 'the sides of `or` are judged one by one');
+  assert.match(problem(ENGINES, '([Speed] > 1 or [Door] == 1) for 1s')!, /^\[Speed\] comes from 2 sources, so with \[Door\]/, 'a `for` lasts over both sides');
+  assert.match(problem(ENGINES, '[Speed] > [Door]')!, /^\[Speed\] comes from 2 sources/); assert.match(problem(ENGINES, 'not ([Speed] > 1 or [Door] == 1)')!, /^\[Speed\] comes/); assert.equal(problem(ENGINES, 'not ([Speed] > 1 and [Door] == 1)'), undefined);
+  assert.match(problem(ENGINES, '[ECU1].[Speed] > 1 and [Speed] < 9')!, /^\[Speed\] comes from 2 sources, so with \[ECU1\]\.\[Speed\]/);
+  assert.match(problem([...ENGINES, ...named('Rear', 0x400, 'Door')], '[Speed] > 1 and [Door] == 1')!, /^\[Speed\] comes from 2 sources/, 'the first of the two');
   assert.deepEqual(combined(ENGINES, '[ECU1].[Speed] > [ECU2].[Speed]'), ['Speed@100 Speed@200'], 'written frames are compared as written');
 });
 
@@ -39,6 +45,7 @@ test('a start and an end condition take the same frames', () => {
   const result = conditionCombinations(nodes, ENGINES); assert.ok('combinations' in result);
   assert.deepEqual(result.combinations.map((item) => [...item.ids.values()]), [['Speed@100', 'Torque@100'], ['Speed@200', 'Torque@200']]);
   assert.deepEqual(result.combinations.map((item) => item.frames), [['ECU1'], ['ECU2']]);
+  assert.match(conditionPairProblem('[Door] == 1', '[Speed] > 1', ENGINES) ?? '', /^\[Speed\] comes from 2 sources, so with \[Door\]/);
 });
 
 test('a frame that lacks one of the Signals still counts for the other; one that only has not sent it is never lent another\'s', () => {
@@ -62,10 +69,9 @@ test('too many combinations are refused with a message, on the screen too', () =
   const many = (name: string, from: number, count: number) => Array.from({ length: count }, (_, index) => named(`${name}${index}`, from + index, name)[0]);
   const names = [...many('A', 0, 40), ...many('B', 100, 40), ...many('C', 200, 40)];
   assert.equal(conditionProblem('[A] > 1', names), undefined);
-  assert.equal(conditionProblem('[A] > 1 and [B] > 1', names), undefined, 'a row of A reads its own A');
-  assert.match(conditionProblem('frames and [A] > 1 and [B] > 1', names)?.message ?? '', /More than 1,000 combinations of frames/);
-  assert.match(conditionProblem('[A] > 1 and [B] > 1', names, { frameFields: false })?.message ?? '', /More than 1,000 combinations of frames/);
-  assert.match(conditionPairProblem('[A] > 1', '[B] > 1', names) ?? '', /More than 1,000/);
+  assert.equal(conditionProblem('[A] > 1 and [B] > 1', names)?.message, '[A] comes from 40 sources, so with [B] it is not clear which one is meant. Write one: [A0].[A], [A1].[A], [A2].[A], … (40)');
+  assert.equal(conditionProblem('[A] > 1 or [B] > 1', names), undefined, 'a row of A reads its own A');
+  assert.match(conditionProblem('[A] > 1 or [B] > 1', names, { frameFields: false })?.message ?? '', /More than 1,000 combinations of frames/);
   assert.equal(conditionPairProblem('[A] > 1', '[A] < 1', names), undefined);
   assert.equal(combined(many('A', 0, CONDITION_COMBINATION_LIMIT), '[A] > 1').length, CONDITION_COMBINATION_LIMIT);
   // Frames with the same Signals stay one combination each, however many Signals are read.
@@ -136,8 +142,9 @@ test('RAW Log and Table: each source\'s rows by its own values, never by what an
       assert.deepEqual(rows('not [Speed] > 7'), ['1:200', '4:200'], '"not" of its own value');
       assert.deepEqual(rows('[Speed] != 10'), ['1:200', '4:200']);
       assert.deepEqual(rows('[Speed]'), ['0:100', '1:200', '3:100', '4:200'], 'a name alone: rows that carry it');
-      assert.deepEqual(rows('[Speed] > 7 and [Door] == 1'), ['2:300', '3:100'], 'with another frame\'s value; an ECU2 row goes by its own Speed');
-      assert.deepEqual(rows('[Speed] and [Speed] > 7 and [Door] == 1'), ['3:100']);
+      assert.deepEqual(rows('[Speed] > 7 and [Door] == 1'), [], 'whose Speed is meant at a Door is not said');
+      assert.deepEqual(rows('[ECU1].[Speed] > 7 and [Door] == 1'), ['2:300', '3:100']); assert.deepEqual(rows('[ECU2].[Speed] > 7 and [Door] == 1'), []);
+      assert.deepEqual(rows('[Speed] and [ECU1].[Speed] > 7 and [Door] == 1'), ['3:100', '4:200']);
     }
     assert.deepEqual(raw('[Speed] > 7 and dir == Rx'), ['0:100', '3:100']);
     assert.deepEqual(raw('[ECU2].[Speed] > 4 and dir == Rx'), ['1:200', '4:200'], 'one frame: its rows only');

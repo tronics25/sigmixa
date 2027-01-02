@@ -1,6 +1,6 @@
 import { combineChoices, CONDITION_COMBINATION_LIMIT, namedChoices, type Choice } from './conditionCombinations';
 import { compareTruth, momentPlan, operandValue, truthOf, type ConditionFrame, type ConditionValue, type HeldCell, type MomentPlan, type Truth } from './conditionEngine';
-import { ANY, asksReception, constant, filterTruth, fitsReception, FrameFacts, NEITHER, possible } from './conditionFilter';
+import { ANY, asksReception, constant, filterTruth, fitsReception, FrameFacts, NEITHER, possible, type Possible } from './conditionFilter';
 import { compareOperands, conditionFrames, conditionParts, conditionSignals, frameKeyOf, isFilterComparison, resolveConditionSignals, signalFrameKey, walkCondition, type ConditionError, type ConditionNode, type ConditionSignalName, type ResolvedCondition, type SignalOperand } from './conditionExpression';
 import { LastReceived, mergedOrdinals, RowHold, RowReceptions, seriesOrdinals, StreamNumbers, type ConditionLog, type Receptions } from './conditionMoment';
 import { conditionClockComparisons, conditionTimeValues } from './conditionTime';
@@ -186,7 +186,9 @@ export class RowCondition {
       if (cell instanceof OwnValue) { values.set(operand, cell); continue; }
       let source = sources.get(cell.receptions); if (!source) { source = this.receptions.last(cell.receptions); sources.set(cell.receptions, source); } values.set(operand, source);
     }
-    const history = possible(node, (part) => constants.has(part) ? constant(constants.get(part)!) : ofRow(part) || conditionSignals(part, false).some((operand) => values.get(operand) instanceof OwnValue) ? NEITHER : ANY).yes;
+    const before = (part: ConditionNode): Possible => constants.has(part) ? constant(constants.get(part)!) : ofRow(part) || conditionSignals(part, false).some((operand) => values.get(operand) instanceof OwnValue) ? NEITHER : ANY;
+    // A `for` inside it may have begun before the first row too.
+    let history = false; walkCondition(node, (item) => { if (item.kind === 'hold') history ||= possible(item, before).yes; });
     const rows = (part: ConditionNode): Truth | undefined => constants.get(part) ?? (part.kind === 'present' || part.kind === 'text' || part.kind === 'state' ? stream.said.get(part) ?? 0 : undefined);
     const hold = new RowHold(plan, values, [...sources.values()], rows, () => stream.frame, this.log, history, between); this.sharedHolds.set(key, hold); return hold;
   }

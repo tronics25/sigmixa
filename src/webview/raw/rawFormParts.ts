@@ -1,5 +1,6 @@
-import { parseCondition, walkCondition } from '../../core/condition/conditionExpression';
+import { parseCondition, walkCondition, type ConditionSignalName } from '../../core/condition/conditionExpression';
 import { splitConditionParts } from '../shared/conditionForm';
+import { conditionProblem } from '../shared/conditionInput';
 import { rawTimeBound, stricterTimeBound, type RawTimeBound } from './rawTimeBounds';
 import type { FrameFilter } from '../../core/frame/frameStore';
 
@@ -99,6 +100,20 @@ export function rawBoxParts(text: string): { readonly parts: readonly { readonly
   };
 }
 
+/** The parts that are read as one condition: beside one, CH and direction also choose whose values it reads, and `bus events` which rows it shows. */
+function conditionPartsOf<P extends { readonly field?: RawFormPart }>(parts: readonly P[]): readonly P[] {
+  return parts.some((part) => !part.field) ? parts.filter(({ field }) => !field || field.field === 'ch' || field.field === 'dir' || (field.field === 'decoded' && field.value === 'bus')) : [];
+}
+/** The first problem of the box's condition, at its place in the box: each part as it is written, then all of them as they are read, together. */
+export function rawConditionProblem(text: string, names: readonly ConditionSignalName[]): ReturnType<typeof conditionProblem> {
+  const { parts, or } = rawBoxParts(text); if (or) return conditionProblem(text, names);
+  const kept = conditionPartsOf(parts);
+  for (const part of kept) { const written = part.field ? undefined : parseCondition(part.text, { signalPresence: true }).error; if (written) return { ...conditionProblem(part.text, names)!, start: written.start + part.start, end: written.end + part.start }; }
+  const problem = kept.length ? conditionProblem(kept.map((part) => part.text).join(' and '), names) : undefined; if (!problem) return undefined;
+  const placed = (at: number, isEnd: boolean) => { let from = 0; for (const part of kept) { const length = part.text.length; if (at < from + length || (isEnd && at === from + length)) return part.start + Math.max(0, at - from); from += length + ' and '.length; } return kept[kept.length - 1].end; };
+  return { ...problem, start: placed(problem.start, false), end: placed(problem.end, true) };
+}
+
 /**
  * The RAW Log's filter, from the box's text alone (the form only shows and edits that text). With `or` the whole text is
  * the condition; else each form field's part filters and the rest is the condition. `toTimestamp`: the log timestamp of
@@ -111,8 +126,7 @@ export function rawBoxFilter(text: string, toTimestamp: (literal: string) => num
   const pick = <F extends RawFormPart['field']>(field: F) => fields.find((part): part is Extract<RawFormPart, { field: F }> => part?.field === field);
   const { from, to } = rawTimeRange(fields, toTimestamp);
   const dir = pick('dir'); const ch = pick('ch'); const decoded = pick('decoded'); const keyword = pick('keyword');
-  // Beside a condition, CH and direction also choose whose values it reads, and `bus events` which rows it shows.
-  const kept = parts.some((part) => !part.field) ? parts.filter(({ field }) => !field || field.field === 'ch' || field.field === 'dir' || (field.field === 'decoded' && field.value === 'bus')) : [];
+  const kept = conditionPartsOf(parts);
   return {
     condition: kept.map((part) => part.text).join(' and '),
     ...(dir ? { direction: dir.value } : {}), ...(ch ? { channel: Number(ch.value) } : {}), ...(decoded ? { decoded: decoded.value } : {}),

@@ -11,7 +11,7 @@ const signalsOf = (frame: ManualFrameDefinition) => [...frame.signals, ...(frame
 /** What a received Frame can be called. A J1939 Frame is received with CAN IDs other than its own: each is written as `[0CF00421]`. */
 function frameNaming(frame: ManualFrameDefinition, frameRef: ReceivedFrames): Required<Pick<ConditionSignalName, 'frame' | 'frameIds' | 'frameRef'>> {
   const id = `0x${formatCanId(frameRef.canId, frameRef.extended)}`; const frameIds = matchesByPgn(frame) ? [frameRef.canId.toString(16).toUpperCase().padStart(8, '0'), id] : [id];
-  return { frame: frame.name?.trim() || frameIds[0], frameIds, frameRef: { canId: frameRef.canId, extended: frameRef.extended, ...(frameRef.channels ? { channels: frameRef.channels } : {}) } };
+  return { frame: frame.name?.trim() || frameIds[0], frameIds, frameRef: { canId: frameRef.canId, extended: frameRef.extended, ...(frameRef.channels ? { channels: frameRef.channels } : {}), ...(frameRef.routes ? { routes: frameRef.routes } : {}) } };
 }
 
 /** The received frames of one definition, and that definition (none: not defined). */

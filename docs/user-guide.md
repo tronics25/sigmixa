@@ -245,7 +245,7 @@ Put the names of Frames and Signals in `[ ]`.
 | `[EEC*]` | Every name that starts with EEC |
 | `[EEC1(ch:1)]` | EEC1 received on channel 1 |
 
-A Signal name that several Frames use is checked in all of them; add the Frame name to choose one.
+A Signal name that several Frames use is checked in all of them. To combine it with a Signal of another Frame, write which one is meant (see [Combining conditions](#combining-conditions)).
 
 Options in `( )` after a Frame name narrow it further: `standard`, `extended`, `pgn`, `id:100`, `pgn:F004`, `sa:21`, `ch:1`, `dir:rx`, `tag:Engine`, `node:ECU1`. Separate several with commas; all of them must match. Write `*` for any name, for example `[*(pgn:F004)].[Speed] > 50`. `frame` or `signal` reads the name only as that. `id`, `pgn` and `sa` in `( )` are hexadecimal. `pgn:1801` is PGN `1800` to DA `01`; `pgn:1800` is to any DA.
 
@@ -286,7 +286,11 @@ Where a CAN ID is another Frame on each channel (see [Networks](#networks)), eve
 
 **Which rows are shown.** Where the condition holds, the rows that carry a Signal, or are of a Frame, that you named in `[ ]`. To choose others, add their name with `and`: `[EEC1]`, `[Speed]`, or `frames` for every Frame. A condition without values, such as `ch == 1`, shows every row that matches.
 
-**The same Signal name in several Frames.** A row goes by the value of its own Frame. Add the Frame name to choose one.
+**The same Signal from several sources.** A name can stand for several sources: Frames that have a Signal of that name, a PGN sent from several source addresses, or a CAN ID received on several channels or in both directions.
+
+- By itself, or with Signals that come in the same Frames, every source is searched, each by its own values: `[EEC1].[Speed] > 50 and [EEC1].[Torque] > 80`. So are the two sides of an `or` outside a `for`.
+- With a Signal of another Frame, or with `frames` or `bus events`, write which source is meant: `[EEC1(sa:00)].[Speed] > 50 and [Gear] == 2`. Until you do, nothing is searched, and the message lists what you can write. Only the sources in the log count, so with one source the name is enough.
+- Choose with the Frame name, `sa:00`, `node:ECU1`, `ch:1` or `dir:rx`. `ch == 1 and …` chooses the channel for the whole condition.
 
 **Fields.** `id`, `ch`, `dir`, `tag` and `node` narrow both the rows and the values: `ch == 1 and [Gear] == "D"` looks only at the Gear of channel 1. `dlc`, `data[n]`, `time` and text narrow the rows only.
 
@@ -294,7 +298,7 @@ To see bus events such as error frames as well, write `(frames or bus events) an
 
 ### Finding intervals in Visualize
 
-Condition search in Visualize finds stretches of time, not rows. `[Speed] > 50 and [Gear] == 2` finds where both hold at the same time. Names alone, such as `[EEC1]` or `frames`, choose rows and are not used there. For an interval that starts and ends on different conditions, give a start and an end condition.
+Condition search in Visualize finds stretches of time, not rows. `[Speed] > 50 and [Gear] == 2` finds where both hold at the same time. Names alone, such as `[EEC1]` or `frames`, choose rows and are not used there. For an interval that starts and ends on different conditions, give a start and an end condition. A name of several sources gives the intervals of each, and the start and the end count as combined: with Signals of different Frames, write which source is meant.
 
 ### Typing help
 

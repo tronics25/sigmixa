@@ -142,11 +142,13 @@ Seven frames and an error frame, few enough to check each result by eye. Write a
 | `tag == "Engine" and [Speed] > 50` | 2, 5, 7 | Frames by their tag |
 | `[*(tag:Engine, tag:Important)]` | 3, 7 | Frames with both tags |
 | `[Speed] > 50 and [Torque] > 50` | 5 | both in the same row |
-| `[Speed] > 50 and [Gear] == 2` | 4, 5, 7 | both hold at the same time: the rows of Speed and of Gear |
+| `[EEC1].[Speed] > 50 and [Gear] == 2` | 4, 5 | both hold at the same time: the rows of Speed and of Gear |
 | `[EEC1] and [Gear] == 2` | 5 | only the rows of `EEC1` |
 | `(frames or bus events) and [Gear] == "D"` | 4, 5, 5.5, 6, 7 | every row, the error frame too (RAW Log only) |
 | `frames and [Gear] == 2 for 2s` | 6, 7 | the Gear has been 2 for two seconds |
-| `[EEC1].[Speed] > [EEC2].[Speed]` | 3, 5 | two Frames compared by their last values |
+| `[EEC1].[Speed] > [EEC2(ch:1)].[Speed]` | 3, 5 | two Frames compared by their last values |
 | `[EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]` | 7 | two channels of one Frame compared |
 
 A Signal the row does not carry is read at its last received value, so `and` joins what holds at the same time. The rows shown are those of a Signal or Frame named in `[ ]`.
+
+`[Speed] > 50 and [Gear] == 2` is refused: `Speed` comes from `EEC1` and from `EEC2` on two channels, and the message lists the three ways to write which one is meant.

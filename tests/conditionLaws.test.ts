@@ -27,17 +27,19 @@ const NAMES: ConditionSignalName[] = FRAMES.flatMap(({ canId, name, signals, tag
 });
 
 function randomLog(random: Random): ConditionLog {
-  let time = 0; const frames: ConditionFrame[] = [];
+  let time = 0; const frames: ConditionFrame[] = []; const oneRoute = random.chance(0.5);
   for (let count = 4 + random.below(26); frames.length < count;) {
     time += random.pick([0, 0.5, 1, 1, 2]);
-    frames.push({ canId: random.pick([0x100, 0x100, 0x200, 0x200, 0x300, 0x300, 0x400, 0x500]), extended: false, channel: 1 + random.below(2), direction: random.chance(0.8) ? 'Rx' : 'Tx', dlcCode: random.pick([2, 8]), data: Uint8Array.from([random.below(4), random.below(4), random.below(2)]), timestamp: time });
+    frames.push({ canId: random.pick([0x100, 0x100, 0x200, 0x200, 0x300, 0x300, 0x400, 0x500]), extended: false, channel: oneRoute ? 1 : 1 + random.below(2), direction: oneRoute || random.chance(0.8) ? 'Rx' : 'Tx', dlcCode: random.pick([2, 8]), data: Uint8Array.from([random.below(4), random.below(4), random.below(2)]), timestamp: time });
   }
+  const routesOf = (canId: number) => [...new Map(frames.filter((frame) => frame.canId === canId).map(({ channel, direction }) => [`${channel}${direction}`, { channel, direction }])).values()];
   const valueAt = (id: string, ordinal: number) => {
     const [name, ref] = id.split('@'); const frame = frames[ordinal]; if (frame?.canId !== Number(ref) || (name === 'T' && frame.data[2] === 0)) return undefined;
     return { number: frame.data[name === 'T' ? 1 : 0] };
   };
   return {
-    count: frames.length, frame: (ordinal) => frames[ordinal], names: NAMES, reference: undefined, start: 0, end: time,
+    count: frames.length, frame: (ordinal) => frames[ordinal],
+    names: NAMES.map((name) => ({ ...name, frameRef: { ...name.frameRef!, routes: routesOf(name.frameRef!.canId) } })), reference: undefined, start: 0, end: time,
     canRefs: [...new Set(frames.map((frame) => frame.canId))].map((canId) => ({ canId, extended: false })),
     ordinals: ({ canId }) => Uint32Array.from(frames.flatMap((frame, ordinal) => frame.canId === canId ? [ordinal] : [])),
     series: (id): ReceivedSeries => {
@@ -50,7 +52,7 @@ function randomLog(random: Random): ConditionLog {
 
 /** The rows a condition matches; undefined when it is not allowed. `steps`: read in many short steps. */
 function rows(text: string, log: ConditionLog, steps = false): number[] | undefined {
-  const { node } = readCondition(text, 'raw', NAMES, undefined, log.end); if (!node) return undefined;
+  const { node } = readCondition(text, 'raw', log.names, undefined, log.end); if (!node) return undefined;
   const condition = RowCondition.of(node, log)!; const reader = log.reader(condition.signalIds);
   condition.use({ special: () => false, read: (row, signal) => reader.readFrame(signal, row), carries: (row, signal) => reader.carriesFrame(signal, row), ordinalOf: (row) => row });
   const matcher = new ConditionFrameMatcher(condition, log.count, (ordinal) => log.frame(ordinal)); const found: number[] = [];
@@ -60,7 +62,7 @@ function rows(text: string, log: ConditionLog, steps = false): number[] | undefi
 
 const OPERATORS = ['>', '>=', '<', '<=', '==', '!='];
 const compare = (random: Random, name: string) => `${name} ${random.pick(OPERATORS)} ${random.below(4)}`;
-const SIGNALS = ['[S]', '[T]', '[G]', '[F1].[S]', '[F2].[T]', '[F1(ch:1)].[S]', '[S(dir:rx)]'];
+const SIGNALS = ['[S]', '[T]', '[G]', '[F1].[S]', '[F2].[T]', '[F1(ch:1)].[S]', '[S(dir:rx)]', '[F1(ch:1, dir:rx)].[S]', '[F2(ch:1, dir:rx)].[S]', '[F3(ch:1, dir:rx)].[G]'];
 const value = (random: Random) => random.chance(0.15) ? `${random.pick(SIGNALS)} changes` : random.chance(0.1) ? '[F1].[S] > [F1].[T]' : compare(random, random.pick(SIGNALS));
 const filter = (random: Random) => random.pick(['ch == 1', 'ch != 2', 'dir == Rx', 'dir == Tx', 'id == 0x100', 'tag == "X"', 'tag != "Y"', 'node == "N1"', '[F1]', '[F3]', '[S(frame)]', '[F2(ch:2)]', '[S]', 'frames']);
 const own = (random: Random) => random.chance(0.2) ? random.pick(['dlc == 8', 'data[0] > 1', 'time >= 5', 'time < 9']) : random.chance(0.5) ? value(random) : filter(random);
@@ -170,32 +172,32 @@ function byRule(node: ConditionNode, log: ConditionLog): number[] {
 }
 
 test('RAW Log rows are those of the rule, checked against a plain search backwards', () => {
-  const random = randomFrom(20270101); let found = 0; let others = 0; let holds = 0;
-  for (let round = 0; round < 2500; round++) {
+  const random = randomFrom(20270101); let found = 0; let others = 0; let holds = 0; let refused = 0;
+  for (let round = 0; round < 4000; round++) {
     const log = randomLog(random);
     for (let count = 0; count < 4; count++) {
       let text = expression(random, own); if (random.chance(0.3)) text = `${random.pick(['frames', '[F1]', '[S]', 'not [F2]'])} and ${text}`;
-      const { node } = readCondition(text, 'raw', NAMES, undefined, log.end); assert.ok(node, text);
+      const { node, error } = readCondition(text, 'raw', log.names, undefined, log.end); if (!node) { assert.match(error!.message, / sources/, text); refused++; continue; }
       const actual = rows(text, log)!; const expected = byRule(node, log);
       if (JSON.stringify(actual) !== JSON.stringify(expected)) assert.deepEqual(actual, expected, `round ${round}: ${text}\n${showLog(log)}`);
       assert.deepEqual(rows(text, log, true), expected, `in steps: ${text}`);
       found += expected.length; if (text.includes(' for ')) holds += expected.length; if (/\[G\].*\[S\]|\[S\].*\[G\]/.test(text)) others += expected.length;
     }
   }
-  assert.ok(found > 20_000 && others > 1000 && holds > 1000, `${found} ${others} ${holds}`);
+  assert.ok(found > 20_000 && others > 1000 && holds > 1000 && refused > 1000 && refused < 10_000, `${found} ${others} ${holds} ${refused}`);
 });
 
 test('the order of `and` and `or` does not matter, and both ways to choose frames give the same rows', () => {
   const random = randomFrom(20261226); const either = (a: number[], b: number[]) => [...new Set([...a, ...b])].sort((x, y) => x - y);
   for (let round = 0; round < 400; round++) {
-    const log = randomLog(random); const same = (a: string, b: string) => { const first = rows(a, log) ?? []; const second = rows(b, log) ?? []; if (JSON.stringify(first) !== JSON.stringify(second)) assert.deepEqual(first, second, `round ${round}: ${a}  =  ${b}\n${showLog(log)}`); };
+    const log = randomLog(random); const same = (a: string, b: string) => { const first = rows(a, log); const second = rows(b, log); if (JSON.stringify(first) !== JSON.stringify(second)) assert.deepEqual(first, second, `round ${round}: ${a}  =  ${b}\n${showLog(log)}`); };
     for (let pair = 0; pair < 6; pair++) {
       const [a, b, c] = [0, 0, 0].map(() => expression(random, own));
       same(`${a} and ${b}`, `${b} and ${a}`); same(`${a} and (${b} and ${c})`, `(${c} and ${a}) and ${b}`); same(`${a} or ${b}`, `${b} or ${a}`); same(`not (${a} or ${b})`, `not (${b} or ${a})`);
-      assert.deepEqual(rows(`${a} or ${b}`, log), either(rows(a, log)!, rows(b, log)!), `${a}  OR  ${b}`);
+      const [ofA, ofB] = [rows(a, log), rows(b, log)]; assert.deepEqual(rows(`${a} or ${b}`, log), ofA && ofB && either(ofA, ofB), `${a}  OR  ${b}`);
       const [x, y] = [expression(random, value), expression(random, value)]; same(`not (${x} and ${y})`, `not ${x} or not ${y}`); same(`not (${x} or ${y})`, `not ${x} and not ${y}`);
     }
-    for (const signal of ['S', 'T', 'G']) for (const tag of ['X', 'Y', 'Z']) same(`tag == "${tag}" and [${signal}] > 0`, `[*(tag:${tag})].[${signal}] > 0`);
+    for (const signal of ['S', 'T', 'G']) for (const tag of ['X', 'Y', 'Z']) { const first = rows(`tag == "${tag}" and [${signal}] > 0`, log); assert.deepEqual(first, rows(`[*(tag:${tag})].[${signal}] > 0`, log) ?? []); }
     same('ch == 1 and [S] > 0', '[S(ch:1)] > 0'); same('dir == Tx and [S] > 0', '[S(dir:tx)] > 0');
   }
 });
@@ -215,4 +217,20 @@ test('the RAW box gives the rows of its text read whole', () => {
     assert.deepEqual(kept, whole, text);
   }
   assert.ok(split > 200, String(split));
+});
+
+test('what a refused condition is told to write can be written, and a name of several sources is each of them', () => {
+  const random = randomFrom(20270102); let fixed = 0; let apart = 0;
+  for (let round = 0; round < 1500; round++) {
+    const log = randomLog(random); let text = expression(random, own);
+    for (let step = 0; ; step++) {
+      const { node, error } = readCondition(text, 'raw', log.names, undefined, log.end); if (node) { if (step) fixed++; break; }
+      const ways = / Write one: (.*?)(?:, … .*)?$/.exec(error!.message)?.[1].split(/, (?=\[)/); assert.ok(ways?.length, `${text}: ${error!.message}`); assert.ok(step < 20, text);
+      text = text.slice(0, error!.start) + random.pick(ways!) + text.slice(error!.end);
+    }
+    const of = (name: string) => `${name} ${text.length % 2 ? '> 0' : '< 2'}${round % 3 ? '' : ' for 1s'}`; const named = log.names.filter(({ name }) => name === 'S');
+    const each = named.flatMap(({ frame, frameRef }) => frameRef!.routes!.map(({ channel, direction }) => rows(of(`[${frame}(ch:${channel}, dir:${direction.toLowerCase()})].[S]`), log)!));
+    assert.deepEqual(rows(of('[S]'), log), [...new Set(each.flat())].sort((a, b) => a - b)); if (each.length > 2) apart++;
+  }
+  assert.ok(fixed > 100 && apart > 300, `${fixed} ${apart}`);
 });

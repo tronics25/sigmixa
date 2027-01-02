@@ -91,6 +91,15 @@ class OrdinalIndex {
   }
 }
 
+/** The frames of one CAN ID, and the channels and directions they came on. */
+class CanRefIndex extends OrdinalIndex {
+  private last = -1; private readonly routes = new Set<number>();
+  came(channel: number, sent: boolean): void { const route = channel * 2 + (sent ? 1 : 0); if (route !== this.last) { this.last = route; this.routes.add(route); } }
+  receptions(): readonly { readonly channel: number; readonly direction: CanFrame['direction'] }[] {
+    return [...this.routes].sort((a, b) => a - b).map((route) => ({ channel: Math.floor(route / 2), direction: route % 2 ? 'Tx' : 'Rx' }));
+  }
+}
+
 const bytesToHex = (data: Uint8Array): string => Array.from(data, (byte) => byte.toString(16).padStart(2, '0')).join(' ');
 
 /** How long a page request may read frames for a filter; the rest is read in the background. */
@@ -210,7 +219,7 @@ export class ChunkedFrameStore implements FrameStore {
   private cachedFilterKey: string | undefined;
   private cachedFilter: FrameFilter | undefined;
   private cachedContext: FrameQueryContext | undefined;
-  private readonly canRefIndexes = new Map<string, OrdinalIndex>();
+  private readonly canRefIndexes = new Map<string, CanRefIndex>();
   private readonly channelIndexes = new Map<number, OrdinalIndex>();
   private readonly directionIndexes = new Map<CanFrame['direction'], OrdinalIndex>();
   /** Whether `channelIndexes` and `directionIndexes` are made yet (`indexRoutes`). */
@@ -301,7 +310,8 @@ export class ChunkedFrameStore implements FrameStore {
       this.storeId(chunk, at, ordinal, frame);
       chunk.length++;
       this.count++;
-      appendIndex(this.canRefIndexes, canKey(frame.canId, frame.extended), ordinal);
+      const canRef = canKey(frame.canId, frame.extended); let canIndex = this.canRefIndexes.get(canRef); if (!canIndex) { canIndex = new CanRefIndex(); this.canRefIndexes.set(canRef, canIndex); }
+      canIndex.push(ordinal); canIndex.came(frame.channel, frame.direction === 'Tx');
       if (this.routeIndexed) { appendIndex(this.channelIndexes, frame.channel, ordinal); appendIndex(this.directionIndexes, frame.direction, ordinal); }
       if (this.cachedFilterKey !== undefined && matches(frame, ordinal, this.cachedFilter, this.cachedContext, this.cachedSearchPattern)) (this.scan ? this.appendedMatches : this.cachedMatches).push(ordinal);
     }
@@ -317,7 +327,7 @@ export class ChunkedFrameStore implements FrameStore {
     const prefix = this.rememberPrefix(idPrefix, sourceId);
     const end = idPrefix.charCodeAt(idPrefix.length - 1);
     if (idPrefix && !(end >= 48 && end <= 57)) this.lastPrefix = { prefix: idPrefix, sourceId, index: prefix };
-    const canIndexes = new Map<number, OrdinalIndex>(); const channelIndexes = new Map<number, OrdinalIndex>();
+    const canIndexes = new Map<number, CanRefIndex>(); const channelIndexes = new Map<number, OrdinalIndex>();
     const directionIndex = (direction: CanFrame['direction']) => { let index = this.directionIndexes.get(direction); if (!index) { index = new OrdinalIndex(); this.directionIndexes.set(direction, index); } return index; };
     let rxIndex: OrdinalIndex | undefined; let txIndex: OrdinalIndex | undefined;
     // Column by column, as far as the last chunk has room; then the next chunk.
@@ -353,8 +363,8 @@ export class ChunkedFrameStore implements FrameStore {
         const flags = packed.flags[index]; const canId = packed.canIds[index]; const channel = this.routeIndexed ? packed.channels[index] : 0;
         const canRef = canId * 2 + (flags & FLAG_EXTENDED);
         let canIndex = canIndexes.get(canRef);
-        if (!canIndex) { const key = canKey(canId, (flags & FLAG_EXTENDED) !== 0); canIndex = this.canRefIndexes.get(key); if (!canIndex) { canIndex = new OrdinalIndex(); this.canRefIndexes.set(key, canIndex); } canIndexes.set(canRef, canIndex); }
-        canIndex.push(ordinal);
+        if (!canIndex) { const key = canKey(canId, (flags & FLAG_EXTENDED) !== 0); canIndex = this.canRefIndexes.get(key); if (!canIndex) { canIndex = new CanRefIndex(); this.canRefIndexes.set(key, canIndex); } canIndexes.set(canRef, canIndex); }
+        canIndex.push(ordinal); canIndex.came(packed.channels[index], (flags & FLAG_TX) !== 0);
         if (this.routeIndexed) {
           let channelIndex = channelIndexes.get(channel);
           if (!channelIndex) { channelIndex = this.channelIndexes.get(channel); if (!channelIndex) { channelIndex = new OrdinalIndex(); this.channelIndexes.set(channel, channelIndex); } channelIndexes.set(channel, channelIndex); }
@@ -482,6 +492,9 @@ export class ChunkedFrameStore implements FrameStore {
   canRefs(): readonly { readonly canId: number; readonly extended: boolean }[] {
     return [...this.canRefIndexes.keys()].map((key) => ({ canId: Number(key.slice(2)), extended: key.startsWith('e') }));
   }
+
+  /** The channels and directions a CAN ID came on, in order. */
+  canRefReceptions(canId: number, extended: boolean) { return this.canRefIndexes.get(canKey(canId, extended))?.receptions() ?? []; }
 
   /** The ordinals of one CAN ID's frames in file order, read live: frames appended later show up in `length` and `at`. */
   canRefOrdinals(canId: number, extended: boolean): { readonly length: number; at(index: number): number } | undefined {
@@ -691,7 +704,7 @@ export class ChunkedFrameStore implements FrameStore {
 
   private canRefIndexesFor(refs: readonly { readonly canId: number; readonly extended: boolean }[]): readonly OrdinalIndex[] {
     const unique = new Set(refs.map((ref) => canKey(ref.canId, ref.extended)));
-    return [...unique].map((key) => this.canRefIndexes.get(key)).filter((index): index is OrdinalIndex => Boolean(index));
+    return [...unique].map((key) => this.canRefIndexes.get(key)).filter((index): index is CanRefIndex => Boolean(index));
   }
 
   /**

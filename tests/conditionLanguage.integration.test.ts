@@ -8,7 +8,7 @@ import { RawLogDocument } from '../src/extension/editors/rawLogDocument';
 import { PluginRegistry } from '../src/core/plugin/pluginHost';
 import { emptyProject } from '../src/core/project/schema';
 import { conditionProblem } from '../src/webview/shared/conditionInput';
-import { rawBoxFilter, rawFrameFilter } from '../src/webview/raw/rawFormParts';
+import { rawBoxFilter, rawConditionProblem, rawFrameFilter } from '../src/webview/raw/rawFormParts';
 
 const signal = (id: string, name: string, byteOffset: number, more = {}) => ({ id, name, unit: '', byteOffset, bitOffset: 0, lengthBits: 8, signedness: 'unsigned', byteOrder: 'big', conversion: { type: 'scale-offset', lsb: 1, lsbText: '1', offset: 0 }, ...more });
 const frame = (id: string, name: string, canId: number, signals: readonly object[], more = {}) => ({ id, name, canId, extended: false, frameLength: 8, origin: { type: 'manual' }, signals, ...more });
@@ -42,7 +42,12 @@ async function withLog(lines: readonly Line[], run: (log: Log) => Promise<void> 
       tableFind: async (text) => (await doc.signalTableFind(ids, text, undefined, 'count'))!.total,
       csv: async (text) => { const out = path.join(root, 'out.csv'); await doc.prepareSignalCsv(ids, undefined, text)(out); return fs.readFileSync(out, 'utf8').trim().split(/\r?\n/).length - 1; },
       search: async (text) => (await doc.findConditionIntervals({ start: text, margin: 0 }, () => false))?.intervals.map(({ start, end }) => [start, end]),
-      problem: (text, place) => conditionProblem(text, names, place === 'table' ? { frameFields: 'direction' } : place === 'search' ? { frameFields: false } : {})?.message,
+      problem: (text, place) => {
+        const problem = conditionProblem(text, names, place === 'table' ? { frameFields: 'direction' } : place === 'search' ? { frameFields: false } : {});
+        // The RAW box checks its text in parts: the same answer, at the same place.
+        if (!place && rawBoxFilter(text, Number).condition) { const box = rawConditionProblem(text, names); assert.deepEqual(box && [box.message, box.start, box.end], problem && [problem.message, problem.start, problem.end], `box: ${text}`); }
+        return problem?.message;
+      },
     });
   } finally { doc.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 }
@@ -65,12 +70,12 @@ const EXAMPLES_A: readonly (readonly [string, readonly number[]])[] = [
   ['[EEC2(ch:2)]', [7]], ['tag == "エンジン"', [2, 3, 5, 7]], ['tag == "エンジン" and [Speed] > 50', [2, 5, 7]], ['[*(tag:エンジン)].[Speed] > 50', [2, 5, 7]],
   ['tag == "エンジン" and tag == "重要"', [3, 7]], ['[*(tag:エンジン, tag:重要)]', [3, 7]], ['(tag == "重要" or tag == "変速機") and [Speed] > 50', [7]],
   ['tag != "エンジン"', [1, 4, 6]], ['tag != "重要" and [Speed] > 50', [2, 5]], ['tag != "*"', [6]], ['tag == "エン*"', [2, 3, 5, 7]],
-  ['[Speed] > 50 and [Torque] > 50', [5]], ['[Speed] > 50 or [Gear] == 2', [2, 4, 5, 7]], ['[Speed] > 50 and [Gear] == 2', [4, 5, 7]], ['[Gear] == 2 and [Speed] > 50', [4, 5, 7]], ['[Speed(signal)] and [Speed] > 50 and [Gear] == 2', [5, 7]],
+  ['[Speed] > 50 and [Torque] > 50', [5]], ['[Speed] > 50 or [Gear] == 2', [2, 4, 5, 7]], ['[EEC1].[Speed] > 50 and [Gear] == 2', [4, 5]], ['[Gear] == 2 and [EEC1].[Speed] > 50', [4, 5]], ['[EEC2(ch:2)].[Speed] > 50 and [Gear] == 2', [7]], ['ch == 1 and [EEC2].[Speed] < 50 and [Gear] == 2', [4]],
   ['[EEC1] and [Gear] == 2', [5]], ['[EEC1] and not [Gear] == 2', [2]], ['not [EEC1] and [Gear] == 2', [4]], ['not ([EEC1] and [Gear] == 2)', [1, 3, 4, 6, 7]], ['frames and [Gear] == 2', [4, 5, 6, 7]],
-  ['frames and [Gear] == 2 for 2s', [6, 7]], ['[Speed] > 50 and [Gear] == 2 for 1s', [5]], ['frames and [Speed] > 50 and [Gear] == 2', [4, 5, 6, 7]], ['frames and [Gear] == "D*" or [Gear] == "D"', [4]],
+  ['frames and [Gear] == 2 for 2s', [6, 7]], ['[EEC1].[Speed] > 50 and [Gear] == 2 for 1s', [5]], ['frames and [EEC1].[Speed] > 50 and [Gear] == 2', [4, 5, 6, 7]], ['[EEC1] and [Speed] > 50', [2, 5]], ['frames and [Gear] == "D*" or [Gear] == "D"', [4]],
   ['ch == 1 and [Gear] == 2', [4]], ['ch == 2 and [Gear] == 2', []], ['ch == 1 and frames and [Gear] == 2', [4, 5, 6]], ['tag == "エンジン" and [Gear] == 2', []], ['[*(tag:エンジン)] and [Gear] == 2', [5, 7]], ['[EEC2(ch:2)] and [Gear] == 2', [7]],
-  ['dlc == 8 and [Gear] == 2', [4]], ['time >= 5 and [Gear] == 2', []], ['time >= 5 and [Gear] == 2 and [Speed]', [5, 6, 7]], ['[EEC1] and time >= 3 and time <= 5', [5]], ['[EEC1].[Speed] > [EEC2].[Speed]', [3, 5]],
-  ['[EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]', [7]], ['[Speed] changes and [Gear] == 2', [5]], ['[Gear] changes and [Speed] > 50', [4]], ['[Speed] > 50 and not [Gear] == 2', [2]],
+  ['dlc == 8 and [Gear] == 2', [4]], ['time >= 5 and [Gear] == 2', []], ['time >= 5 and [Gear] == 2 and [Speed]', [5, 6, 7]], ['[EEC1] and time >= 3 and time <= 5', [5]], ['[EEC1].[Speed] > [EEC2(ch:1)].[Speed]', [3, 5]],
+  ['[EEC2(ch:2)].[Speed] > [EEC2(ch:1)].[Speed]', [7]], ['[EEC1].[Speed] changes and [Gear] == 2', [5]], ['[Gear] changes and [EEC1].[Speed] > 50', [4]], ['[EEC1].[Speed] > 50 and not [Gear] == 2', [2]],
 ];
 
 test('the agreed examples of the condition language: the same rows in the RAW Log, the Table, both finds and the CSV file', async () => {
@@ -139,16 +144,7 @@ test('names that stand for several Signals: one at a time for the whole expressi
   await withLog([[1, 1, 0x100, [10, 90]], [2, 1, 0x100, [50, 1]], [3, 1, 0x100, [1, 1]]], async (log) => {
     await same(log, '[Wheel*] > 5', [1, 2]); await same(log, '[Wheel*] > 5 and [Wheel*] < 20', [1]); await same(log, '[Wheel*] > 40 and [Wheel*] < 60', [2]); await same(log, 'not [Wheel*] > 5', [2, 3]); await same(log, 'data[0] == [WheelL]', [1, 2, 3]);
   }, [wheels]);
-  // The Gear is read with both Speeds: each result ends and is timed as when its frame is written.
-  const shared: Line[] = [[1, 1, 0x100, [60]], [1.5, 1, 0x200, [70]], [2, 1, 0x300, [2]], [3, 1, 0x300, [2]], [4, 1, 0x100, [60]], [5, 1, 0x300, [1]], [6, 1, 0x300, [2]], [7, 1, 0x200, [1]], [8, 1, 0x300, [2]], [9, 1, 0x100, [1]], [10, 1, 0x300, [1]]];
-  await withLog(shared, async (log) => {
-    for (const rest of ['[Gear] == 2', '[Gear] == 2 for 1.5s', '[Gear] changes', 'not [Gear] == 2']) {
-      const alone = [await log.search(`[EEC1].[Speed] > 50 and ${rest}`), await log.search(`[EEC2].[Speed] > 50 and ${rest}`)] as number[][][];
-      assert.ok(alone[0].length && alone[1].length, rest);
-      const sorted = (items: number[][]) => items.map(String).sort(); assert.deepEqual(sorted(await log.search(`[Speed] > 50 and ${rest}`) as number[][]), sorted(alone.flat()), rest);
-    }
-  });
-  await withLog(LOG_A, async (log) => { await same(log, 'frames and [Speed] > 65 and [Torque] < 50', [7]); await same(log, 'frames and [Speed] > 50 and [Torque] > 50', [5, 6]); });
+  await withLog(LOG_A, async (log) => { await same(log, 'frames and [EEC1].[Speed] > 65 and [EEC1].[Torque] > 50', [5, 6, 7]); await same(log, 'frames and [EEC2(ch:2)].[Speed] > 65 and [EEC2(ch:2)].[Torque] < 50', [7]); });
 });
 
 test('bus events: no frames, with a time, channel and text of their own', async () => {
@@ -156,7 +152,7 @@ test('bus events: no frames, with a time, channel and text of their own', async 
   await withLog(lines, async (log) => {
     for (const [text, expected] of [
       ['(frames or bus events) and [Gear] == "D"', [4, 5, 5.5, 6, 7]], ['ch == 1 and [Gear] == 2', [4]], ['[EEC1] and [Gear] == 2', [5]], ['frames and [Gear] == 2', [4, 5, 6, 7]], ['bus events and [Gear] == 1', []],
-      ['bus events and [Speed] > 50', [5.5]], ['ch == 1 and bus events and [Gear] == 2', [5.5]], ['ch == 2 and bus events and [Gear] == 2', []], ['bus events and [Gear] == 2 for 1s', [5.5]], ['bus events and [Gear] == 2 for 2s', []], ['bus events and [Speed] changes', []],
+      ['bus events and [EEC1].[Speed] > 50', [5.5]], ['ch == 1 and bus events and [Gear] == 2', [5.5]], ['ch == 2 and bus events and [Gear] == 2', []], ['bus events and [Gear] == 2 for 1s', [5.5]], ['bus events and [Gear] == 2 for 2s', []], ['bus events and [EEC1].[Speed] changes', []],
       ['ch == 1 or [Speed] > 75', [1, 2, 3, 4, 5, 5.5, 6, 7]], ['not [EEC1]', [1, 3, 4, 6, 7]], ['not id == 0x100', [1, 3, 4, 6, 7]], ['"error" or [Speed] > 75', [5.5, 7]], ['not frames', [5.5]], ['bus events or [Gear] == 1', [1, 5.5]],
     ] as const) await same(log, text, expected, true);
     assert.deepEqual(log.box('bus events'), [5.5]); assert.deepEqual(log.box('frames'), [], '`frames` alone in the box is a keyword');
@@ -219,9 +215,9 @@ test('a CAN ID that is another Frame on each channel: a condition reads each cha
   // CH 3 is of no network: its 100 is no Frame at all.
   await withLog([[0, 1, 0x100, [60, 1]], [1, 2, 0x100, [1, 2]], [2, 1, 0x100, [10, 2]], [3, 2, 0x100, [0, 1]], [4, 3, 0x100, [60, 1]]], async (log) => {
     await same(log, '[Speed] > 50', [0]); await same(log, '[Door] == 1', [1]); await same(log, '[Counter] == 1', [0, 3]);
-    await same(log, '[VehicleSpeed].[Counter] == 2', [2]); await same(log, '[Speed] > 50 and [Counter] == 1', [0]); await same(log, '[Speed] > 50 and [Door] == 1', [1]);
+    await same(log, '[VehicleSpeed].[Counter] == 2', [2]); await same(log, '[Speed] > 50 and [VehicleSpeed].[Counter] == 1', [0]); assert.match(log.problem('[Speed] > 50 and [Counter] == 1')!, /^\[Counter\] comes from 2 sources.* Write one: \[VehicleSpeed\]\.\[Counter\], \[DoorState\]\.\[Counter\]$/); await same(log, '[Speed] > 50 and [Door] == 1', [1]);
     await same(log, '[DoorState]', [1, 3], true); await same(log, '[VehicleSpeed]', [0, 2], true); await same(log, 'tag == "body"', [1, 3], true); await same(log, 'tag != "body"', [0, 2, 4], true);
-    await same(log, '[Speed] < 50 and [Door] == 1', [2]); await same(log, '[Counter] == 2 and [Speed] > 50', [1]);
+    await same(log, '[Speed] < 50 and [Door] == 1', [2]); await same(log, '[DoorState].[Counter] == 2 and [Speed] > 50', [1]);
     assert.deepEqual(await log.search('[Speed] > 50'), [[0, 2]]); assert.deepEqual(await log.search('[Door] == 1'), [[1, 3]]);
   }, frames, { networks });
 });
@@ -235,4 +231,37 @@ test('J1939 conditions: 1801 is PGN 1800 to 01, and a node is the one that sent 
     await same(log, '[Level] > 2', [0, 1, 3, 4], true); await same(log, '[Any].[Level] > 2', [1], true); await same(log, '[ToOne].[Level] > 2', [0], true);
     await same(log, 'node == "Engine"', [2, 3], true); await same(log, 'node == "Trans"', [0, 1, 4], true);
   }, frames, { database: { nodes } });
+});
+
+test('a name of several sources beside another frame: it is asked which one is meant, in words that can be used as they are', async () => {
+  const pgn = (id: string, name: string, canId: number, signals: readonly object[], more = {}) => frame(id, name, canId, signals, { extended: true, j1939: true, ...more });
+  const frames = [pgn('eec1', 'EEC1', 0x0cf004fe, [signal('speed', 'Speed', 0), signal('torque', 'Torque', 1)], { transmitter: 'Engine1', extraTransmitters: ['Engine2'] }), frame('tcu', 'TCU', 0x300, [signal('gear', 'Gear', 0)])];
+  const more = { database: { nodes: [['Engine1', 0], ['Engine2', 0x21]].map(([name, address]) => ({ name, attributes: { NmStationAddress: address } })) } };
+  const A = 0x0cf00400; const B = 0x0cf00421; const both: Line[] = [[1, 1, 0x300, [2]], [2, 1, A, [60, 90]], [3, 1, B, [40, 10]], [4, 1, 0x300, [2]], [5, 1, A, [60, 90]], [6, 1, 0x300, [2]], [7, 1, B, [40, 10]], [8, 1, 0x300, [2]]];
+  await withLog(both, async (log) => {
+    // By itself, or with Signals of the same frame: every source, each by its own values.
+    await same(log, '[Speed] > 50', [2, 5], true); await same(log, '[EEC1].[Speed] < 50', [3, 7], true); await same(log, '[EEC1]', [2, 3, 5, 7], true); await same(log, '[EEC1].[Speed] > 50 and [EEC1].[Torque] < 50', [], true); await same(log, '[Speed] > 50 and [Torque] > 50', [2, 5], true);
+    await same(log, '[Speed] > 50 or [Gear] == 9', [2, 5], true); await same(log, '[EEC1] and [Gear] == 2', [2, 3, 5, 7], true); await same(log, '[EEC1] and [Speed] > 50', [2, 5], true); await same(log, '[Speed] > 50 for 3s', [5], true);
+    assert.deepEqual(await log.search('[Speed] > 50'), [[2, 8]]); assert.deepEqual(await log.search('[Speed] < 50'), [[3, 8]]);
+    const asked = (other: string) => `[EEC1].[Speed] comes from 2 sources, so with ${other} it is not clear which one is meant. Write one: [EEC1(sa:00)].[Speed], [EEC1(sa:21)].[Speed]`;
+    for (const place of [undefined, 'table', 'search'] as const) for (const text of ['[EEC1].[Speed] > 50 and [Gear] == 2', '[Gear] == 2 and [EEC1].[Speed] > 50', 'not ([EEC1].[Speed] > 50 or [Gear] == 2)', '[EEC1].[Speed] > 50 and [Gear] == 2 for 2s', '([EEC1].[Speed] > 50 or [Gear] == 2) for 2s', '[EEC1].[Speed] > [Gear]', '[EEC1].[Speed] changes and [Gear] == 2']) assert.equal(log.problem(text, place), asked('[Gear]'), `${place}: ${text}`);
+    assert.equal(log.problem('frames and [EEC1].[Speed] > 50'), asked('frames')); assert.equal(log.problem('bus events and [EEC1].[Speed] > 50'), asked('bus events')); assert.equal(log.problem('[Gear] and [EEC1].[Speed] > 50'), asked('[Gear]')); assert.equal(log.problem('[EEC1(sa:00)].[Speed] > [EEC1].[Speed]'), asked('[EEC1(sa:00)].[Speed]'));
+    assert.deepEqual([log.raw('[EEC1].[Speed] > 50 and [Gear] == 2'), log.table('[EEC1].[Speed] > 50 and [Gear] == 2'), await log.search('[EEC1].[Speed] > 50 and [Gear] == 2')], [[], [], undefined]);
+    assert.deepEqual(await log.doc.findConditionIntervals({ start: '[EEC1].[Speed] > 50', end: '[Gear] == 2', margin: 0 }, () => false), undefined, 'an end of another frame');
+    // The name is marked in the box, wherever it is and however it is spaced.
+    const marked = (text: string) => { const { start, end } = rawConditionProblem(text, log.doc.conditionElements())!; return text.slice(start, end); };
+    for (const text of ['time >= 2 and [Gear] == 2   and   [EEC1].[Speed] > 50', 'ch == 1 and ([Gear] == 2 and [EEC1].[Speed] > 50) and decoded', 'bus events  and [EEC1].[Speed] > 50']) assert.equal(marked(text), '[EEC1].[Speed]', text);
+    // Written so, by its source address, its node, its CAN ID, or a filter of everything.
+    for (const name of ['[EEC1(sa:00)].[Speed]', '[EEC1(node:Engine1)].[Speed]', '[CF00400].[Speed]', '[*(sa:00)].[Speed]']) { await same(log, `${name} > 50 and [Gear] == 2`, [2, 4, 5, 6, 8], true); assert.deepEqual(await log.search(`${name} > 50 and [Gear] == 2`), [[2, 8]]); }
+    await same(log, '[EEC1(sa:21)].[Speed] > 50 and [Gear] == 2', [], true); await same(log, '[EEC1(sa:21)].[Speed] < 50 and [Gear] == 2', [3, 4, 6, 7, 8], true); await same(log, '[EEC1(sa:00)].[Speed] > [EEC1(sa:21)].[Speed]', [3, 5, 7], true);
+  }, frames, more);
+  await withLog(both.filter((line) => line[2] !== B), async (log) => { await same(log, '[Speed] > 50 and [Gear] == 2', [2, 4, 5, 6, 8], true); }, frames, more); // one source in this log: nothing to write
+  // The same source address on two channels, and sent as well as received.
+  await withLog([[1, 1, 0x300, [2]], [2, 1, A, [60]], [3, 2, A, [40]], [4, 1, 0x300, [2]], [5, 1, A, [60]], [6, 2, A, [40]], [7, 2, A, [70], 'Tx']], async (log) => {
+    assert.match(log.problem('[Speed] > 50 and [Gear] == 2')!, /comes from 3 sources.* Write one: \[EEC1\(ch:1\)\]\.\[Speed\], \[EEC1\(ch:2, dir:rx\)\]\.\[Speed\], \[EEC1\(dir:tx\)\]\.\[Speed\]$/);
+    await same(log, '[EEC1(ch:1)].[Speed] > 50 and [Gear] == 2', [2, 4, 5], true); await same(log, 'ch == 1 and [Speed] > 50 and [Gear] == 2', [2, 4, 5], true); await same(log, 'ch == 1 and ([Speed] > 50 and [Gear] == 2)', [2, 4, 5], true); await same(log, '[Speed] > 50', [2, 5, 7], true); await same(log, '[Speed] > 50 for 3s', [5], true);
+    // Visualize reads each channel and direction apart too: CH 2 does not end what CH 1 holds.
+    assert.deepEqual((await log.doc.findConditionIntervals({ start: '[Speed] > 50', margin: 0 }, () => false))!.intervals, [{ start: 2, end: 7, frame: 'CH1 Rx' }, { start: 7, end: 7, frame: 'CH2 Tx' }]);
+    assert.deepEqual(await log.search('[Speed] > 50 for 3s'), [[2, 7]]); assert.deepEqual(await log.search('[EEC1(ch:1)].[Speed] > 50 for 3s'), [[2, 7]]); assert.deepEqual(await log.search('[Speed] > 50 and [Torque] == 0'), [[2, 7], [7, 7]]);
+  }, frames, more);
 });

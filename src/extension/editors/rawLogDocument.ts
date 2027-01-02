@@ -1782,10 +1782,11 @@ export class RawLogDocument implements vscode.CustomDocument {
   private definedFrames(): readonly DefinedFrames[] {
     const key = `${this.projectRevision}:${this.store.generation}:${this.store.size}`; if (this.definedCache?.key === key) return this.definedCache.frames;
     const frames = this.store.canRefs().flatMap((ref): DefinedFrames[] => {
-      const split = this.splitChannels(ref.canId, ref.extended); if (!split) return [{ ...ref, definition: this.canStream(ref).definition }];
+      const split = this.splitChannels(ref.canId, ref.extended); const routes = this.store.canRefReceptions(ref.canId, ref.extended);
+      if (!split) return [{ ...ref, routes, definition: this.canStream(ref).definition }];
       const channels = new Map<ManualFrameDefinition | undefined, number[]>();
       for (const channel of split) { const definition = this.definitions.lookup(ref.canId, ref.extended, channel); const list = channels.get(definition); if (list) list.push(channel); else channels.set(definition, [channel]); }
-      return [...channels].map(([definition, list]) => ({ ...ref, channels: list, definition }));
+      return [...channels].map(([definition, list]) => ({ ...ref, channels: list, routes: routes.filter(({ channel }) => list.includes(channel)), definition }));
     });
     this.definedCache = { key, frames }; return frames;
   }

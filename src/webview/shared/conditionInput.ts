@@ -26,10 +26,10 @@ export function conditionProblem(text: string, names: readonly ConditionSignalNa
   return error && { ...error, text: t(error.message, error.japanese) };
 }
 
-/** The problem two valid conditions read together have (a start and an end condition: too many combinations of frames). */
+/** The problem two valid conditions read together have (a start and an end condition: it is not clear which Frame one of them means). */
 export function conditionPairProblem(first: string, second: string, names: readonly ConditionSignalName[]): string | undefined {
   const nodes = [first, second].flatMap((text) => parseCondition(text, { signalPresence: true }).node ?? []);
-  const combined = conditionCombinations(nodes, names);
+  const combined = conditionCombinations(nodes, names, nodes.length === 2 ? [first, second] : undefined);
   return 'error' in combined ? t(combined.error.message, combined.error.japanese) : undefined;
 }
 
